@@ -224,6 +224,99 @@ def ridges():
         r = random.Random(seed); out.append(dict(base=base, amp=amp, scale=scale, phase=[round(r.random() * 6.28, 4) for _ in range(4)], color=col, lit=lit))
     return out
 
+# ---- 시대마다 다른 적. 모두 오른쪽을 본다 ----
+def oval(cx, cy, rx, ry, cols):
+    for j in range(-ry, ry + 1):
+        for i in range(-rx, rx + 1):
+            if (i / (rx + .3)) ** 2 + (j / (ry + .3)) ** 2 <= 1: px(cx + i, cy + j, cols[0] if j < -ry * .4 else cols[2] if j > ry * .5 else cols[1])
+def bear(x, step=0):
+    m.L.sprite(x, GY - 10, ['...........b.b..','..llllll..bbbbb.','.lbbbbbbbbbbebbn','.bbbbbbbbbbbbbbb','bbbbbbbbbbbbbb..','bbbbbbbbbbbb....','.dbbbbbbbbbd....'] + (['..dd.bb..dd.bb..','..d...b..d...b..','..dd..bb.dd..bb.'] if step else ['.bb.dd..bb.dd...','.b..d...b..d....','.bb.dd..bb.dd...']), {'b':'6e4a32','l':'8a6243','d':'4f3424','e':'1d1a22','n':'1d1a22'})
+def mammoth(x, step=0, up=False):
+    fur = ('9a6b45','7d5336','5c3c29')
+    for i, a in ((5, 0), (10, 1), (17, 0), (21, 1)):
+        o = (1 if a == step else -1) if step < 2 else 0
+        rect(x + i + o, GY - 7, 4, 7, fur[2] if a else fur[1]); rect(x + i + o, GY - 1, 4, 1, 'd9c6ad')
+    oval(x + 13, GY - 12, 12, 7, fur); oval(x + 9, GY - 17, 6, 3, fur)
+    y = GY - (19 if up else 17); oval(x + 25, y, 5, 5, fur); rect(x + 23, y - 7, 4, 3, fur[0]); rect(x + 20, y - 1, 3, 5, fur[2]); px(x + 27, y - 1, '1d1a22')
+    for k in range(11):
+        if up: px(x + 30 + k // 2, y + 2 - k, fur[1]); px(x + 31 + k // 2, y + 2 - k, fur[1])
+        else: px(x + 30 + (k > 7), y + 2 + k, fur[1]); px(x + 31 + (k > 7), y + 2 + k, fur[1])
+    for k in range(9): px(x + 28 + k, y + 5 + int(3 * math.sin(k / 8 * math.pi)), 'f7ebcd'); px(x + 28 + k, y + 6 + int(3 * math.sin(k / 8 * math.pi)), 'd9c6ad')
+    for i in range(3, 24, 2): px(x + i, GY - 5 + i % 3, fur[2])
+def giant(x, step=0, up=False):
+    skin, dark, hide = '8fae6a', '6d8a50', '7a5236'
+    for i, a in ((3, 0), (9, 1)): o = 0 if step == 2 else (1 if a == step else -1); rect(x + i + o, GY - 7, 4, 7, dark if a else skin); rect(x + i + o, GY - 1, 5, 1, '4f6a3c')
+    oval(x + 8, GY - 14, 7, 7, (skin, skin, dark)); rect(x + 2, GY - 11, 13, 5, hide); rect(x + 2, GY - 11, 13, 1, 'a87a48')
+    for i in range(2, 15, 3): px(x + i, GY - 6, hide)
+    rect(x + 6, GY - 26, 8, 7, skin); rect(x + 6, GY - 26, 8, 2, '3a2f2a'); rect(x + 11, GY - 23, 2, 1, 'fff3b0'); px(x + 12, GY - 23, '1d1a22'); rect(x + 10, GY - 20, 4, 1, 'f7ebcd'); rect(x + 4, GY - 23, 2, 2, dark)
+    if up: rect(x + 13, GY - 25, 3, 9, skin); war.poly([('8b6240', [(x + 15, GY - 25), (x + 22, GY - 36)]), ('6b4a32', [(x + 16, GY - 25), (x + 24, GY - 36)])]); oval(x + 23, GY - 36, 3, 3, ('a87a48','8b6240','6b4a32'))
+    else: rect(x + 13, GY - 18, 3, 8, skin); war.poly([('8b6240', [(x + 15, GY - 10), (x + 22, GY - 4)]), ('6b4a32', [(x + 15, GY - 9), (x + 22, GY - 3)])]); oval(x + 23, GY - 4, 3, 3, ('a87a48','8b6240','6b4a32'))
+def pirate(x, look, step=0):
+    hat, shirt, arm = (('2b2430','d9483b','cutlass'), ('c23b36','f2efe6','cutlass'), ('2b2430','3a5f7a','musket'))[look]
+    m.L.sprite(x, GY - 9, ['.hhh.','.hfk.','.fff.','.ccc.','fcccf','.ccc.','.lll.'] + (['..l..','..l..'] if step else ['.l.l.','.l.l.']), {'h':hat,'f':'d9a07a','k':'1d1a22','c':shirt,'l':'4a3a34'})
+    if hat == '2b2430': rect(x - 1, GY - 9, 7, 1, hat); px(x + 2, GY - 9, 'f0c04a')
+    else: px(x - 1, GY - 8, hat); rect(x + 1, GY - 5, 3, 1, 'd9483b')
+    if arm == 'cutlass':
+        for k in range(6): px(x + 5 + (k > 1) + (k > 4), GY - 5 - k, 'e6eef6')
+    else: rect(x + 3, GY - 6, 7, 1, '6b4a32'); rect(x + 8, GY - 7, 4, 1, 'aab6c4')
+def rifle(x, step=0):
+    m.L.sprite(x, GY - 9, ['.hhh.','hhhh.','.fff.','.ccc.','ccccf','.ccc.','.lll.'] + (['..l..','..k..'] if step else ['.l.l.','.k.k.']), {'h':'59603f','f':'e0ac84','c':'6f7650','l':'59603f','k':'2b2430'})
+    rect(x + 3, GY - 6, 7, 1, '2b2430'); px(x + 5, GY - 5, '2b2430'); px(x, GY - 6, 'd9483b')
+def flash(x, y):
+    for i, j, c in ((0,0,'fff3b0'),(1,0,'fff3b0'),(2,0,'ffd05a'),(1,-1,'ffd05a'),(1,1,'ffd05a'),(3,0,'ff9a3a'),(2,-2,'ff9a3a'),(2,2,'ff9a3a')): px(x + i, y + j, c)
+def cannon(x, fired=False):
+    x -= 2 * fired
+    rect(x + 1, GY - 5, 9, 2, '7a5236')
+    for k in range(13): rect(x + 2 + k, GY - 8 - k // 5, 1, 4 if k < 4 else 3, '3a3f4c'); px(x + 2 + k, GY - 8 - k // 5, '6c7485')
+    m.L.sprite(x + 3, GY - 6, ['.kkk..','k.y.k.','kyyyk.','k.y.k.','.kkk..'], {'k':'4a3328','y':'a87a48'}); rect(x + 5, GY - 1, 1, 1, '4a3328')
+    if fired: flash(x + 16, GY - 9)
+def tank(x, step=0, fired=False):
+    m.L.sprite(x, GY - 11, ['........llllll............','.......lggggggl...........','.......gggrgggmmmmmmmmmmmm','.......dggggggd...........','...lllllllllllllllllll....','.gggggggggggggggggggggggg.','.dddddddddddddddddddddddd.','kkkkkkkkkkkkkkkkkkkkkkkkkk',('kwwkkwwkkwwkkwwkkwwkkwwkkk','kkwwkkwwkkwwkkwwkkwwkkwwkk')[step],'.kwwkkwwkkwwkkwwkkwwkkwwk.','..kkkkkkkkkkkkkkkkkkkkkk..'], {'l':'a3a878','g':'7f865a','d':'5b6142','m':'4a4f3a','r':'d9483b','k':'2b2a30','w':'77757f'})
+    if fired: flash(x + 26, GY - 9)
+def jet(x, glow=0):
+    m.L.sprite(x, GY - 8, ['n.......................','nn......................','nnn.......ccc...........','.lllllllllcccllll.......','.ggggggggggggggggggggggl','.dddrdddddddddddddd.....','......ggggg.............','....ggg.................'], {'n':'5d6675','l':'b3bcc9','g':'8d97a6','d':'6b7484','c':'5fb0cb','r':'d9483b'})
+    for i in range(3 + 2 * glow): px(x - i, GY - 4, ('fff3b0','ffd05a','ff9a3a','ff9a3a','ef5a2c')[i])
+def carrier(x):
+    for j in range(11): rect(x + 2 + j // 2, GY - 11 + j, 104 - j - j // 3, 1, 'a4aebb' if j < 1 else '7d8796' if j < 6 else '667080' if j < 9 else '8a3a36')
+    rect(x, GY - 13, 112, 2, '4a505c'); rect(x, GY - 13, 112, 1, '6c7485')
+    for i in range(6, 106, 8): rect(x + i, GY - 13, 4, 1, 'f2efe6')
+    for i in range(10, 98, 6): px(x + i, GY - 7, '3a4150')
+    rect(x + 62, GY - 24, 16, 11, '8d97a6'); rect(x + 62, GY - 24, 16, 1, 'c3ccd8'); rect(x + 60, GY - 28, 12, 4, '7d8796'); rect(x + 61, GY - 27, 10, 1, 'a9d8ea'); rect(x + 66, GY - 36, 1, 8, '5d6675'); rect(x + 63, GY - 34, 7, 1, '5d6675'); rect(x + 74, GY - 30, 3, 6, '667080')
+    for i in range(64, 77, 3): px(x + i, GY - 20, 'ffe9a6')
+    rect(x + 67, GY - 36, 4, 3, 'd9483b')
+    for a in (8, 24, 40, 88): m.L.sprite(x + a, GY - 17, ['n...........','nn...cc.....','gggggggggggl','..ddddd.....'], {'n':'5d6675','g':'aab4c2','l':'c9d1dc','d':'7d8796','c':'5fb0cb'})
+def pirateship(x):
+    """검은 돛을 단 배. 갤리온의 돛 색만 바꾼다."""
+    galleon(x, GY); dark = {bytes.fromhex(a): bytes.fromhex(b) for a, b in (('f7efe0','3a3540'), ('dccfb4','2b2430'), ('d9483b','1d1a22'))}
+    for q in np.argwhere(m.L.a > 0):
+        c = dark.get(bytes(m.L.c[tuple(q)].astype(np.uint8)))
+        if c: m.L.c[tuple(q)] = list(c)
+    m.L.sprite(x + 17, GY - 24, ['.www.','wkwkw','wwwww','.www.','w.w.w'], {'w':'f2efe6','k':'2b2430'})
+
+def overlord(x, wave=0, cast=False):
+    """뿔 투구와 붉은 망토의 거대한 정복자. 떠 있어서 발밑이 비어 있다."""
+    for j in range(30):
+        w = 6 + j * 9 // 30; sway = int(2 * math.sin(j / 6 + wave * 2.1) * j / 30)
+        rect(x + 12 - w - j // 6 + sway, GY - 34 + j, w * 2 - 2, 1, ('9a2338','7a1a30','5c1428')[(j // 4 + (j % 3 == 0)) % 3])
+    for i in (7, 14): rect(x + i, GY - 14, 5, 11, '2b2a3a'); rect(x + i, GY - 14, 2, 11, '45435c'); rect(x + i - 1, GY - 4, 7, 3, '6a5a8c')
+    rect(x + 6, GY - 31, 14, 13, '35334a'); rect(x + 6, GY - 31, 14, 2, '5a5878'); rect(x + 7, GY - 18, 12, 4, '2b2a3a'); rect(x + 7, GY - 18, 12, 1, 'd9a53a')
+    rect(x + 11, GY - 27, 4, 4, 'c77dff'); rect(x + 12, GY - 26, 2, 2, 'f4e2ff')
+    for i in (2, 18): rect(x + i, GY - 33, 6, 5, '6a5a8c'); rect(x + i, GY - 33, 6, 1, '9b8ac4')
+    rect(x + 9, GY - 40, 8, 8, '45435c'); rect(x + 9, GY - 40, 8, 2, '6a5a8c'); rect(x + 11, GY - 36, 6, 1, 'f4e2ff'); px(x + 13, GY - 36, 'c77dff')
+    for i, d in ((8, -1), (17, 1)):
+        for k in range(6): px(x + i + d * (k // 2), GY - 40 - k, 'd9a53a' if k < 4 else 'f7d880')
+    rect(x + 2, GY - 28, 4, 11, '45435c'); rect(x + 1, GY - 18, 5, 4, '6a5a8c')
+    if cast: rect(x + 20, GY - 28, 10, 4, '45435c'); rect(x + 29, GY - 29, 4, 6, '6a5a8c'); rect(x + 33, GY - 28, 3, 4, 'f4e2ff')
+    else: rect(x + 20, GY - 28, 4, 11, '45435c'); rect(x + 20, GY - 18, 5, 4, '6a5a8c')
+def beam(x, n):
+    for k in range(n):
+        for j in range(-2, 3): px(x + k, GY - 26 + k // 2 + j, 'f4e2ff' if abs(j) < 1 else 'd9a6ff' if abs(j) < 2 else 'a04ee6')
+def hero(x, look, wave=0):
+    """날아다니는 영웅. 앞으로 뻗은 주먹과 나부끼는 망토."""
+    suit, cape, hair = (('2f9f8a','f2b705','4a3328'), ('f0803a','3a3f7a','241c22'), ('8f5fd0','f2f5f8','a8562f'))[look]
+    for k in range(6): rect(x + k, GY - 6 + (k < 3 and wave) - (k > 3), 1, 3, cape)
+    m.L.sprite(x, GY - 6, ['..........hh...','.......cccff...','lllllcccccccccf','kkllllccccc....'], {'h':hair,'f':'e8b88a','c':suit,'l':suit,'k':cape})
+
 # ---- 움직이는 것 ----
 X0 = 200
 def sprites(atlas):
@@ -280,8 +373,16 @@ def sprites(atlas):
     for arm in ('bow', 'spear'): add(f'guard/{arm}', 5, lambda: war.soldier(X0, 0, False, False, arm), lambda: war.soldier(X0, 0, False, False, arm, 1))
     add('treb', 26, *[lambda a=a: treb(X0, a) for a in (205, 165, 110, 60)]); add('siege', 20, lambda: war.siege_tower(X0)); add('ballista', 14, lambda: war.ballista(X0)); add('knight', 13, lambda: knight(X0))
     add('dragon', 1, *[lambda k=k: war.dragon(X0, GY - 20, k) for k in (1, .4, -.4, .3)])
+    for name, w, fn in (('bear', 15, bear), ('foe/rifle', 6, rifle)): add(name, w, lambda: fn(X0), lambda: fn(X0, 1))
+    for name, w, fn in (('mammoth', 32, mammoth), ('giant', 17, giant)): add(name, w, lambda: fn(X0), lambda: fn(X0, 1), lambda: fn(X0, 2, True))
+    for i in range(3): add(f'foe/pirate/{i}', 6, lambda: pirate(X0, i), lambda: pirate(X0, i, 1))
+    add('cannon', 15, lambda: cannon(X0), lambda: cannon(X0), lambda: cannon(X0, True)); add('tank', 26, lambda: tank(X0), lambda: tank(X0, 1), lambda: tank(X0, 0, True))
+    add('jet', 24, lambda: jet(X0), lambda: jet(X0, 1)); add('carrier', 112, lambda: carrier(X0)); add('pirateship', 40, lambda: pirateship(X0))
+    add('overlord', 26, lambda: overlord(X0), lambda: overlord(X0, 1), lambda: overlord(X0, 2, True))
+    for i in range(3): add(f'hero/{i}', 15, lambda: hero(X0, i), lambda: hero(X0, i, 1))
     # 스스로 빛나는 것
     for name, w, h in (('small', 4, 5), ('mid', 8, 9), ('big', 14, 14)): add(f'glow/fire/{name}', w, *[lambda s=s: war.fire(X0, GY - 1, w, h, s) for s in (0, 5, 9)])
+    add('glow/beam', 40, *[lambda n=n: beam(X0, n) for n in (14, 28, 44)])
     add('glow/breath', 20, *[lambda n=n: war.breath(X0, GY - 20, n) for n in (8, 14, 20)])
     return out
 

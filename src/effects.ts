@@ -1,7 +1,7 @@
-/** 잠깐 나타났다 사라지는 것들: 먼지, 불꽃놀이, 연기, 화살. */
+/** 잠깐 나타났다 사라지는 것들: 먼지, 불꽃놀이, 연기, 화살과 포탄. */
 import { BAYER, GY, RISE, clamp, noise } from "./art";
 
-type Kind = "dust" | "burst" | "smoke" | "soot" | "arrow" | "stone" | "spark";
+type Kind = "dust" | "burst" | "smoke" | "soot" | "arrow" | "stone" | "spark" | "tracer" | "shell" | "bomb" | "blast";
 type Effect = { kind: Kind; x: number; y: number; toX: number; toY: number; born: number; life: number; seed: number };
 const COLORS = [
   ["#ffd05a", "#fff3b0"],
@@ -48,6 +48,22 @@ export class Effects {
         }
       } else if (e.kind === "spark") {
         for (let k = 0; k < 8; k++) if ((k + Math.floor(age * 12)) % 3) dot(e.x + (noise(k, e.seed, 303) - 0.5) * 22, e.y - noise(k, e.seed, 304) * 24, "#fff3b0");
+      } else if (e.kind === "blast") {
+        const r = 3 + Math.sqrt(age) * 7;
+        for (let k = 0; k < 30; k++) {
+          if (noise(k, e.seed, 307) < age * 1.1 - 0.15) continue;
+          const a = noise(k, e.seed, 308) * Math.PI * 2;
+          const far = noise(k, e.seed, 309) * r;
+          const heat = far / r + age;
+          dot(e.x + Math.cos(a) * far, e.y + Math.sin(a) * far * 0.8 - age * 4, heat < 0.45 ? "#fff3b0" : heat < 0.8 ? "#ffd05a" : heat < 1.15 ? "#ff8a3a" : "#5f5a66", 2, 2);
+        }
+      } else if (e.kind === "tracer" || e.kind === "shell") {
+        const x = e.x + (e.toX - e.x) * age;
+        const y = e.y + (e.toY - e.y) * age;
+        const s = Math.sign(e.toX - e.x);
+        for (let k = 0; k < 4; k++) dot(x - s * k * 2, y, k < 2 ? "#fff3b0" : "#ffb347", 2, e.kind === "shell" ? 2 : 1);
+      } else if (e.kind === "bomb") {
+        dot(e.x + (e.toX - e.x) * age, e.y + (e.toY - e.y) * age * age, "#2b2a30", 2, 4);
       } else if (e.kind === "smoke" || e.kind === "soot") {
         const r = 1.2 + age * 2.6;
         const cx = e.x + age * 11;

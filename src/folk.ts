@@ -34,6 +34,7 @@ export class Folk {
       this.era = era;
       this.people = [];
       this.boats = [];
+      this.lastBoat = -1e9;
       this.animals = land.era.animals.map(([sprite, x, range], i) => {
         const at = land.x(x);
         return { sprite, x: at, from: at - range, to: at + range, target: at, speed: 3, wait: random(0, 9), flip: i % 2 > 0, hidden: false, seed: i, person: false, lane: this.lane(land, i, 0) };
@@ -50,7 +51,7 @@ export class Folk {
     this.people.length = count;
   }
 
-  update(land: Land, now: number, dt: number, dark: number, weather: Weather, war: boolean, pc: Pc | null) {
+  update(land: Land, now: number, dt: number, dark: number, weather: Weather, war: boolean, atSea: boolean, pc: Pc | null) {
     const homes = land.era.homes.map((x) => land.x(x));
     const wet = weather === "rain" || weather === "snow";
     for (const w of [...this.people, ...this.animals]) {
@@ -83,15 +84,15 @@ export class Folk {
         w.flip = far < 0;
       }
     }
-    this.sail(land, now, dt, pc);
+    this.sail(land, now, dt, atSea, pc);
     if (now > this.flock.next) {
       this.flock.x += 7 * dt;
       if (this.flock.x > land.width + 30) this.flock = { x: -30, y: random(8, 20) + RISE, next: now + random(20_000, 90_000) };
     }
   }
 
-  /** 받는 양만큼 배가 들어오고, 보내는 양만큼 나간다. */
-  private sail(land: Land, now: number, dt: number, pc: Pc | null) {
+  /** 받는 양만큼 배가 들어오고, 보내는 양만큼 나간다. 적의 배가 오면 모두 달아난다. */
+  private sail(land: Land, now: number, dt: number, enemy: boolean, pc: Pc | null) {
     const kind = land.era.boat;
     const dock = land.shore + 105;
     const out = land.width + 6;
@@ -102,6 +103,13 @@ export class Folk {
       this.boats.push({ sprite, x: going === "in" ? out : dock, y, going, until: 0 });
       this.lastBoat = now;
     };
+    if (enemy) {
+      for (const boat of this.boats) Object.assign(boat, { going: "out", x: boat.x + 50 * dt });
+      this.boats = this.boats.filter((b) => b.x <= out);
+      this.lastBoat = now;
+      return;
+    }
+    if (!this.boats.length && this.lastBoat > 0) launch("in", 9);
     if (!this.boats.length && dock + 30 < land.width) this.boats.push({ sprite: kind, x: Math.min(dock + 30, land.width - widthOf(kind) - 4), y: 9, going: "stay", until: now + 60_000 });
     if (now - this.lastBoat > 7000) {
       if (count("in") < down) launch("in", 8 + (this.boats.length % 2) * 6);

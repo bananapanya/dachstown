@@ -184,19 +184,19 @@ function frame() {
     fires: burning.map((b) => b.x),
     site: land.site ? land.site.x : null,
   };
-  folk.update(land, now, dt, light.dark, weather, war.battle?.phase === "fight", pc);
+  folk.update(land, now, dt, light.dark, weather, war.battle?.phase === "fight", war.atSea, pc);
   dogs.update(scene);
 
   ctx.clearRect(0, 0, land.width, H);
   ctx.drawImage(land.canvas, 0, 0);
   water();
-  machines(now, pc?.cpu ?? 1);
+  machines(now, dt, pc?.cpu ?? 1);
   folk.drawSea(ctx, sheet, land, tick, light.dark);
   cargo(pc?.memory ?? 1);
   if (trophies > 0) for (let i = 0; i < Math.min(3, trophies); i++) sheet.draw(ctx, "skull", 0, land.x(land.era.bell) + 26 + i * 17);
   folk.draw(ctx, sheet, tick);
   fires(now, pc?.cpu ?? 1);
-  war.draw(ctx, sheet, glow, now, tick);
+  war.draw(ctx, sheet, hero, glow, now, tick);
   effects.draw(ctx, now, light.dark > 0.6);
   ctx.drawImage(land.bell, ...land.bellAt);
   bell(now);
@@ -221,7 +221,7 @@ function water() {
 }
 
 /** 도는 것과 굴뚝. CPU가 바쁠수록 빠르고 짙다. */
-function machines(now: number, cpu: number) {
+function machines(now: number, dt: number, cpu: number) {
   for (const s of land.standing) {
     const { rotor, smoke } = s.piece;
     if (rotor) {
@@ -233,18 +233,27 @@ function machines(now: number, cpu: number) {
       for (const [x, y] of smoke) effects.add("smoke", s.x + x - s.piece.x, y, 2600, now);
     }
   }
-  if (land.era.path === "road") traffic(now);
+  if (land.era.path === "road") traffic(now, dt, war.battle?.phase === "fight");
 }
 const smoked = new Map<object, number>();
 
-function traffic(now: number) {
+/** 전투 중에 서둘러 빠져나간 거리와, 빠져나가서 아직 돌아오지 않은 차. */
+let rush = 0;
+const fled = new Set<string>();
+
+function traffic(now: number, dt: number, fight: boolean) {
+  if (fight && fled.size < 5) rush += 90 * dt;
   const [from, to] = [land.x(292), land.x(722)];
   const t = now / 1000;
   const lane = to - from;
   ["car0", "bus0", "car1", "bus1", "car2"].forEach((car, i) => {
     const left = i % 2 === 1;
-    const at = (t * (13 + i * 2) + i * lane * 0.23) % (lane + 200);
-    if (at > lane - 26) return;
+    const at = (t * (13 + i * 2) + i * lane * 0.23 + rush) % (lane + 200);
+    if (at > lane - 26) {
+      if (fight) fled.add(car);
+      else fled.delete(car);
+    }
+    if (at > lane - 26 || fled.has(car)) return;
     sheet.draw(ctx, car, 0, left ? to - 26 - at : from + at, left ? 11 : 7, left);
   });
   // 기차는 역에 서 있다가 터널로 들어갔다 나온다.
