@@ -1,0 +1,68 @@
+name: build
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', '**/*.md']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24', cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - run: cargo fmt --check && cargo clippy --release --locked -- -D warnings
+        shell: bash
+        working-directory: src-tauri
+      - run: npx tauri build --bundles nsis -- --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DachsTown-windows
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24', cache: npm }
+      - run: npm ci
+      - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - run: npm run build
+      - run: cargo clippy --release --locked -- -D warnings
+        working-directory: src-tauri
+      - run: npx tauri build --bundles dmg --target universal-apple-darwin -- --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DachsTown-macos
+          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+      # 개발 실행에서는 투명해도 DMG 설치본에서 흰 창이 되는 문제(tauri#13415)를 화면으로 확인한다.
+      - name: Run the app installed from the DMG
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/dmg src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          cp -R /tmp/dmg/DachsTown.app /Applications/
+          mkdir shots
+          screencapture -x shots/before.png
+          DACHSTOWN_MODE=work /Applications/DachsTown.app/Contents/MacOS/dachstown > shots/log.txt 2>&1 &
+          sleep 12
+          screencapture -x shots/after1.png
+          sleep 1.3
+          screencapture -x shots/after2.png
+          pgrep -x dachstown
+          ps -axo pid,time,%cpu,rss,comm | grep -iE 'dachstown|WebKit' | grep -v grep | tee shots/ps1.txt
+          sleep 20
+          ps -axo pid,time,%cpu,rss,comm | grep -iE 'dachstown|WebKit' | grep -v grep | tee shots/ps2.txt
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: macos-screenshots, path: shots }

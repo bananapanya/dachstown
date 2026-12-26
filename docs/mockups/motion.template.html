@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DachsTown 움직임 시안</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#20242f;color:#e8ebf2;font:15px/1.5 "Segoe UI","Malgun Gothic",sans-serif}
+main{max-width:1960px;margin:auto;padding:20px}h2{font-size:15px;margin:22px 0 8px;font-weight:600}
+canvas{display:block;image-rendering:pixelated;background:#fbfbfd}#zoom{width:100%;touch-action:none;cursor:grab}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}button{font:inherit;color:inherit;background:#343b4d;border:0;border-radius:6px;padding:7px 14px;cursor:pointer}
+button:hover{background:#424b62}button[aria-pressed=true]{background:#e0a93a;color:#1d1a12}button:focus-visible,input:focus-visible{outline:2px solid #8fd6ea;outline-offset:2px}
+input[type=range]{flex:1;min-width:160px;accent-color:#e0a93a}.wrap{overflow-x:auto}.desk{width:1920px;background:#fbfbfd;position:relative}
+.desk .code{height:90px;background:repeating-linear-gradient(#0000 0 11px,#c6cede 11px 18px);clip-path:polygon(60px 0,620px 0,620px 40%,840px 40%,840px 70%,480px 70%,480px 100%,60px 100%)}
+.task{height:44px;background:#e2e8f2;display:flex;gap:20px;justify-content:center;align-items:center}.task i{width:24px;height:24px;background:#96a6c4}
+body.dark .desk,body.dark canvas{background:#1e2230}body.dark .task{background:#181b26}body.dark .code{opacity:.3}
+</style>
+<main>
+<div class="bar" id="ch"></div>
+<div class="bar" style="margin-top:10px"><button id="play">일시정지</button><input type="range" id="seek" min="0" step="1" value="0" aria-label="재생 위치"><button id="follow" aria-pressed="true">장면 따라가기</button><button id="dark" aria-pressed="false">어두운 배경</button></div>
+<h2>확대 (끌어서 옮기기)</h2><canvas id="zoom" width="320" height="64"></canvas>
+<h2>실제 크기 (1920픽셀 화면 기준)</h2><div class="wrap"><div class="desk"><div class="code"></div><canvas id="real" width="960" height="64" style="width:1920px;height:128px"></canvas><div class="task"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div></div>
+</main>
+<script>
+/*DATA*/
+const $=id=>document.getElementById(id),z=$('zoom').getContext('2d'),r=$('real').getContext('2d');
+const CAM=[[0,330],[8,330],[9.5,380],[15,340],[16.5,130],[19.5,150],[24,170],[26,190],[28,390],[33,400],[36,400],[40,280],[47,290],[50,330]];
+let f=0,on=true,follow=true,cam=330,last=0,ready=false;
+const imgs=SHEETS.map(s=>{const i=new Image;i.src=s;return i});
+const btns=CH.map(([t,n])=>{const b=document.createElement('button');b.textContent=n;b.onclick=()=>{f=Math.round(t*FPS);cam=want();draw()};$('ch').append(b);return b});
+$('seek').max=N-1;
+function want(){const t=f/FPS;let i=CAM.findIndex(c=>c[0]>t);if(i<1)return CAM[CAM.length-1][1];const[a,x]=CAM[i-1],[b,y]=CAM[i],k=(t-a)/(b-a);return x+(y-x)*k*k*(3-2*k)}
+function draw(){if(!ready)return;if(follow)cam=want();const s=imgs[f/PER|0],y=f%PER*64;r.clearRect(0,0,960,64);r.drawImage(s,0,y,960,64,0,0,960,64);z.clearRect(0,0,320,64);z.drawImage(s,Math.round(cam),y,320,64,0,0,320,64);
+$('seek').value=f;let c=0;CH.forEach(([t],i)=>{if(f>=t*FPS)c=i});btns.forEach((b,i)=>b.setAttribute('aria-pressed',i===c))}
+function setPlay(v){on=v;$('play').textContent=v?'일시정지':'재생'}
+$('play').onclick=()=>setPlay(!on);$('seek').oninput=e=>{setPlay(false);f=+e.target.value;draw()};
+$('follow').onclick=()=>{follow=!follow;$('follow').setAttribute('aria-pressed',follow);draw()};
+$('dark').onclick=()=>$('dark').setAttribute('aria-pressed',document.body.classList.toggle('dark'));
+let drag=null;$('zoom').onpointerdown=e=>{drag=[e.clientX,cam];follow=false;$('follow').setAttribute('aria-pressed',false);$('zoom').setPointerCapture(e.pointerId)};
+$('zoom').onpointermove=e=>{if(drag){cam=Math.max(0,Math.min(640,drag[1]-(e.clientX-drag[0])*320/$('zoom').clientWidth));draw()}};$('zoom').onpointerup=$('zoom').onpointercancel=()=>drag=null;
+Promise.all(imgs.map(i=>i.decode().then(()=>createImageBitmap(i)))).then(b=>{b.forEach((v,i)=>imgs[i]=v);ready=true;draw();requestAnimationFrame(function go(n){const k=Math.floor((n-last)*FPS/1000);if(k>0){last=k>FPS?n:last+k*1000/FPS;if(on){f=(f+Math.min(k,FPS))%N;draw()}}requestAnimationFrame(go)})});
+</script></html>
