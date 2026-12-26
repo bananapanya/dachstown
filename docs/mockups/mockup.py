@@ -309,7 +309,7 @@ def lamp(x, y, c='ffe08a', r=0):
 def windows(x, y, w, h, sx, sy, ww, wh, day, seed, lit=.6, cols=('ffd977','ffe9a6','ffc35a')):
     for j, yy in enumerate(range(y, y + h - wh + 1, sy)):
         for i, xx in enumerate(range(x, x + w - ww + 1, sx)):
-            on = noise(i, j, seed) < lit; c = cols[int(noise(i, j, seed + 1) * len(cols))]
+            on = noise(i, j, seed) < lit; c = cols[min(len(cols) - 1, int(noise(i, j, seed + 1) * len(cols)))]
             for a in range(ww):
                 for b in range(wh):
                     L.px(xx + a, yy + b, day[(i + j) % len(day)])

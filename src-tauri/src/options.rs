@@ -15,6 +15,8 @@ pub struct Options {
     pub weather: String,
     pub war: Often,
     pub pc: bool,
+    /// 항구 전광판에 PC 지표를 숫자로 적는다.
+    pub board: bool,
     pub show: bool,
 }
 
@@ -28,6 +30,7 @@ impl Default for Options {
             weather: auto(),
             war: Often::Normal,
             pc: true,
+            board: true,
             show: true,
         }
     }

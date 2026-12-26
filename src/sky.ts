@@ -13,6 +13,10 @@ export type Light = {
   mul: Rgb;
   /** 노을빛이 도는 정도. */
   warm: number;
+  /** 새벽안개. */
+  mist: number;
+  /** 재로 뒤덮인 정도. 세상이 끝난 뒤에만 있다. */
+  gloom: number;
   cloud: [Rgb, Rgb];
   sun: { x: number; y: number } | null;
   moon: { x: number; y: number; phase: number } | null;
@@ -29,8 +33,8 @@ const key = (top: string, mid: string, low: string, mul: Rgb, warm: number, dark
   cloud: [rgb(cloud[0]), rgb(cloud[1])],
 });
 const DAY = key("5fb0ea", "9fd6f4", "e3f5f6", [1, 1, 1], 0, 0, ["ffffff", "dcebf5"]);
-const DAWN = key("6f7cc4", "f0a9ad", "ffe0b0", [0.92, 0.82, 0.86], 0.06, 0.35, ["ffe3d6", "e3a7b5"]);
-const DUSK = key("5a4f9a", "ee7f7a", "ffd08a", [1.02, 0.78, 0.74], 0.1, 0.5, ["ffd9b8", "e58f8f"]);
+const DAWN = key("6f7cc4", "f2a6a4", "ffe2a8", [0.9, 0.84, 0.9], 0.07, 0.4, ["ffe3d6", "e3a7b5"]);
+const DUSK = key("4f4f9e", "f5835f", "ffc25e", [0.98, 0.8, 0.76], 0.13, 0.5, ["ffd9a8", "ee8a72"]);
 const NIGHT = key("0d1436", "1b2a5c", "3a5288", [0.34, 0.42, 0.72], 0, 1, ["3d4f82", "2c3b69"]);
 
 function blend(a: Key, b: Key, t: number): Key {
@@ -52,7 +56,7 @@ export function daylight(date: Date) {
   return { rise: 6.4 + winter * 1.25, set: 18.7 - winter * 1.3 };
 }
 
-export function lightAt(hour: number, date: Date, weather: Weather, width: number): Light {
+export function lightAt(hour: number, date: Date, weather: Weather, width: number, gloom = 0): Light {
   const { rise, set } = daylight(date);
   const keys: [number, Key][] = [
     [rise - 1.1, NIGHT],
@@ -72,12 +76,26 @@ export function lightAt(hour: number, date: Date, weather: Weather, width: numbe
     const grey = (c: Rgb, t: number) => mix(c, mix(rgb("aab4c0"), rgb("1c2338"), now.dark), t);
     now = {
       ...now,
-      top: grey(now.top, 0.6),
-      mid: grey(now.mid, 0.6),
-      low: grey(now.low, 0.45),
-      mul: now.mul.map((v) => v * 0.86) as Rgb,
-      warm: now.warm * 0.4,
-      cloud: [grey(now.cloud[0], 0.55), grey(now.cloud[1], 0.7)],
+      top: grey(now.top, 0.75),
+      mid: grey(now.mid, 0.75),
+      low: grey(now.low, 0.6),
+      mul: now.mul.map((v, k) => v * (weather === "rain" ? [0.76, 0.82, 0.9] : [0.88, 0.92, 0.98])[k]) as Rgb,
+      warm: now.warm * 0.3,
+      cloud: [grey(now.cloud[0], 0.7), grey(now.cloud[1], 0.9)],
+    };
+  } else if (weather === "cloud") {
+    const dull = (c: Rgb, t: number) => mix(c, mix(rgb("c3ccd6"), rgb("232b44"), now.dark), t);
+    now = { ...now, top: dull(now.top, 0.45), mid: dull(now.mid, 0.4), low: dull(now.low, 0.25), mul: now.mul.map((v, k) => v * [0.92, 0.94, 0.97][k]) as Rgb, warm: now.warm * 0.6 };
+  }
+  if (gloom) {
+    now = {
+      top: mix(now.top, rgb("231c22"), gloom),
+      mid: mix(now.mid, rgb("4a322c"), gloom),
+      low: mix(now.low, rgb("a0522d"), gloom),
+      mul: mix(now.mul, [0.62, 0.5, 0.46], gloom),
+      warm: now.warm * (1 - gloom),
+      dark: now.dark + (0.7 - now.dark) * gloom,
+      cloud: [mix(now.cloud[0], rgb("4f403c"), gloom), mix(now.cloud[1], rgb("332a2c"), gloom)],
     };
   }
   const arc = (t: number) => ({ x: Math.round(width * (0.06 + 0.88 * t)), y: Math.round(GY - 11 - 37 * Math.sin(Math.PI * t)) });
@@ -89,8 +107,10 @@ export function lightAt(hour: number, date: Date, weather: Weather, width: numbe
   return {
     hour,
     ...now,
-    sun: sunAt > 0 && sunAt < 1 ? arc(sunAt) : null,
-    moon: moonAt < 1 ? { ...arc(moonAt), phase } : null,
+    gloom,
+    mist: weather === "rain" || weather === "snow" ? 0 : clamp(1 - Math.abs(hour - rise - 0.3) / 1.5) * (1 - gloom),
+    sun: sunAt > 0 && sunAt < 1 && gloom < 0.5 ? arc(sunAt) : null,
+    moon: moonAt < 1 && gloom < 0.5 ? { ...arc(moonAt), phase } : null,
   };
 }
 
@@ -121,7 +141,7 @@ export function paintSky(out: Float32Array, width: number, light: Light, weather
     }
   }
   const wet = weather === "rain" || weather === "snow";
-  if (light.dark > 0.55 && !wet) {
+  if (light.dark > 0.55 && !wet && !light.gloom) {
     // 도시 불빛이 밝은 시대에는 별이 줄어든다.
     const count = (width / 4) * (glare ? 0.4 : 1) * ((light.dark - 0.55) / 0.45);
     const colors = ["ffffff", "aebce8", "ffe9b0", "7f90c8"].map(rgb);
@@ -154,6 +174,13 @@ export function paintSky(out: Float32Array, width: number, light: Light, weather
         const d = Math.floor((92 - Math.hypot((x - width * 0.42) / 1.6, y - 88 - RISE)) / 1.6);
         if (d >= 0 && d < 6) put(x, y, colors[d], 0.45);
       }
+  }
+  if (wet || light.gloom > 0.5) {
+    // 낮게 드리운 구름장. 아래쪽이 울퉁불퉁하다.
+    for (let x = 0; x < width; x++) {
+      const low = 25 + 4 * Math.sin((x - drift * 2) / 23) + 3 * Math.sin((x - drift * 3) / 9 + 1) + 2 * Math.sin(x / 61);
+      for (let y = 0; y < low; y++) put(x, y, light.cloud[1], y > low - 3 ? 0.35 : 0.6);
+    }
   }
   const dense = weather === "clear" ? 137 : 74;
   const span = Math.ceil((width + 80) / dense) * dense;

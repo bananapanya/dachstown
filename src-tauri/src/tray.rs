@@ -72,6 +72,14 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         options.pc,
         None::<&str>,
     )?;
+    let board = CheckMenuItem::with_id(
+        app,
+        "board",
+        "지표 전광판 (CPU·GPU·메모리·네트워크)",
+        true,
+        options.board,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(app, "quit", "종료", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &PredefinedMenuItem::separator(app)?])?;
     let mut items: Vec<CheckMenuItem<Wry>> = Vec::new();
@@ -86,7 +94,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         }
         menu.append(&submenu)?;
     }
-    menu.append_items(&[&pc, &PredefinedMenuItem::separator(app)?, &quit])?;
+    menu.append_items(&[&pc, &board, &PredefinedMenuItem::separator(app)?, &quit])?;
     TrayIconBuilder::with_id("tray")
         .icon(app.default_window_icon().expect("앱 아이콘").clone())
         .tooltip("DachsTown")
@@ -111,6 +119,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
                     }
                 }
                 None if id == "show" => options.show = show.is_checked().unwrap_or(true),
+                None if id == "board" => options.board = board.is_checked().unwrap_or(true),
                 None => options.pc = pc.is_checked().unwrap_or(true),
             }
             options.save(&shared.data);

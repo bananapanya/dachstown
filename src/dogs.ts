@@ -37,7 +37,7 @@ type Dog = {
   pups: number[];
 };
 
-export type Scene = { land: Land; now: number; dt: number; tick: number; /** 싸움이 벌어지는 앞줄. */ front: number | null; /** 불이 난 자리. */ fires: number[]; /** 짓고 있는 자리. */ site: number | null };
+export type Scene = { land: Land; now: number; dt: number; tick: number; /** 싸움이 벌어지는 앞줄. */ front: number | null; /** 불이 난 자리. */ fires: number[]; /** 짓고 있는 자리. */ site: number | null; /** 세상이 끝나는 동안 숨을 자리. */ shelter: number | null };
 
 export class Dogs {
   private list: Dog[] = [];
@@ -87,7 +87,7 @@ export class Dogs {
     if (goal === "bell") return bellLane(land.era) + 1;
     if (goal === "front") return 7;
     if (goal === "fire") return 2;
-    return land.era.path === "road" ? 16 + (seed % 5) : 11 + (seed % 3) * 4;
+    return land.era.path === "road" ? 19 + (seed % 5) : 11 + (seed % 3) * 4;
   }
 
   private goal(dog: Dog, scene: Scene): [string, number | null] {
@@ -96,6 +96,7 @@ export class Dogs {
     const { doing, spot } = dog.session;
     if (dog.gone) return ["home", this.home(land, dog.seed)];
     if (doing === "wait") return ["bell", land.x(era.bell) - 5];
+    if (scene.shelter !== null) return ["shelter", scene.shelter + (dog.seed % 40)];
     if (dog.carry === "plank" && scene.site !== null) return ["site", scene.site - 6];
     if (doing === "work" && spot) return [spot, land.x(era.spots[spot])];
     if (scene.front !== null && doing === "idle") {
@@ -119,7 +120,7 @@ export class Dogs {
     this.list = this.list.filter((dog) => !(dog.gone && Math.abs(dog.x - dog.target) < 2 && dog.goal === "home"));
     for (const dog of this.list) {
       const [goal, at] = this.goal(dog, scene);
-      const urgent = goal === "bell" || goal === "front" || goal === "fire" || dog.gone;
+      const urgent = goal === "bell" || goal === "front" || goal === "fire" || goal === "shelter" || dog.gone;
       if (goal !== dog.goal && !urgent && now - dog.moved < SETTLE) {
         crowd.set(dog.goal, (crowd.get(dog.goal) ?? 0) + 1);
       } else {
@@ -199,7 +200,7 @@ export class Dogs {
         ctx.fillStyle = k % 2 ? "#8fd6ea" : "#d0f2ff";
         ctx.fillRect(Math.round(x) + 13 + k * 2, GY - 3 - Math.floor((k * (9 - k)) / 3) + (tick % 2), 1, 1);
       }
-    } else if (session.doing === "work") pose = this.work(ctx, dog, tick);
+    } else if (session.doing === "work" && dog.goal !== "shelter") pose = this.work(ctx, dog, tick);
     else if (session.doing === "think") {
       dots(Math.floor(now / 350) % 4);
       pose = (tick + seed) % 40 < 6 ? Pose.Wag : Pose.Stand;

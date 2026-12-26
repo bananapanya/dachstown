@@ -1,5 +1,6 @@
 /** 땅과 건물. 무엇이 서 있는지 정하고, 하늘과 합쳐 배경 한 장을 만든다. */
 import { ART, BAYER, ERAS, GY, H, TOWN, clamp, mix, noise, pen, rgb, surface, type Era, type Piece, type Rgb } from "./art";
+import type { Path } from "./state";
 import { paintSky, type Light, type Weather } from "./sky";
 
 /** 시안의 폭과, 화면이 넓거나 좁을 때 늘고 줄어드는 숲의 자리. */
@@ -15,7 +16,23 @@ const NEAR = H - GY;
 
 export type Standing = { piece: Piece; x: number; /** 서 있는 비율. 1이면 다 지어졌다. */ up: number; ruined: boolean };
 /** 화면에 세울 마을. `points`와 `damage`는 보여 주는 값이라 실제와 다를 수 있다. */
-export type Plan = { era: string; points: number; damage: number };
+export type Plan = { era: string; points: number; damage: number; path: Path; /** 세상이 끝나며 무너진 비율. */ ruin: number };
+
+/** 도트가 무엇인지. 그리는 순서와 눈, 그림자, 물빛이 여기서 갈린다. */
+const enum Kind {
+  Sky,
+  Far,
+  Thing,
+  Grass,
+  Bell,
+  Front,
+  Floor,
+  Water,
+}
+const solid = (kind: number) => kind === Kind.Thing || kind === Kind.Bell || kind === Kind.Front;
+const smooth = (t: number) => clamp(t) ** 2 * (3 - 2 * clamp(t));
+/** 마을 한가운데를 지나는 길이 땅에서 앞으로 나온 도트. */
+const ROAD = 12.5;
 
 export const nextEra = (id: string) => ERAS[ERAS.findIndex((e) => e.id === id) + 1];
 export const eraOf = (points: number) => ERAS.filter((e) => e.at <= points).at(-1)!.id;
@@ -29,17 +46,18 @@ export class Land {
   /** 지금 짓고 있는 건물. */
   site: Standing | null = null;
   canvas = surface(1, H);
-  /** 종. 사람과 차보다 앞에 있어 따로 그린다. */
-  bell = surface(1, 1);
-  bellAt: [number, number] = [0, 0];
+  /** 종과 앞줄 건물. 사람보다 앞에 있어 따로 그린다. */
+  bell = surface(1, H);
+  front = surface(1, H);
+  private ruin = 0;
   private color = new Uint8ClampedArray(0);
-  /** 0 하늘, 1 먼 풍경, 2 앞, 3 풀밭, 4 종. */
   private depth = new Uint8Array(0);
   private lit = new Uint8ClampedArray(0);
   /** 불이 켜지는 어두움. 창문마다 달라 하나씩 켜진다. 0이면 불빛이 없다. */
   private when = new Float32Array(0);
   private glow = new Float32Array(0);
   private sky = new Float32Array(0);
+  private shade = new Float32Array(0);
 
   /** 시안의 x를 화면의 x로. */
   x(x: number) {
@@ -49,6 +67,27 @@ export class Land {
   /** 땅에서 `d`도트 앞의 물가. 가까울수록 오른쪽으로 벌어진다. */
   coast(d: number) {
     return this.shore + 1.2 * Math.sin(d * 1.7) + d * 1.1 + (d > 0 ? d * d * 0.035 : 0);
+  }
+
+  /** 산 어귀에서 내려와 마을을 지나 다리로 올라가는 길. 가운데가 땅에서 앞으로 나온 도트와 반폭이다. */
+  road(x: number): [number, number] {
+    const mid = ROAD * smooth((x - 104) / 56) * (1 - smooth((x - this.shore + 32) / 28));
+    return [mid, 1.2 + mid * 0.22];
+  }
+
+  /** 다리가 서 있으면 오른쪽 끝. 짐과 차가 항구까지 건너간다. */
+  get bridgeEnd() {
+    const bridge = this.standing.find((s) => s.piece.name.endsWith("bridge") && s.up === 1);
+    return bridge ? bridge.x + bridge.piece.w - 4 : null;
+  }
+
+  /** 길 위를 다니는 것이 설 자리. 다리에서는 상판을 따라 올라간다. */
+  deck(x: number) {
+    const bridge = this.standing.find((s) => s.piece.name.endsWith("bridge"));
+    const [mid] = this.road(x);
+    if (!bridge || x < bridge.x) return mid;
+    const t = clamp((x - bridge.x) / bridge.piece.w);
+    return Math.min(mid, this.era.path === "road" ? -4 : -4 - 4 * Math.sin(Math.PI * t));
   }
 
   resize(width: number) {
@@ -64,15 +103,20 @@ export class Land {
     this.when = new Float32Array(size);
     this.glow = new Float32Array(size);
     this.sky = new Float32Array(size * 3);
+    this.shade = new Float32Array(size);
+    this.bell = surface(width, H);
+    this.front = surface(width, H);
   }
 
   build(plan: Plan) {
     this.era = ART.eras[plan.era];
+    this.ruin = plan.ruin;
     this.standing = [];
     this.site = null;
     let next: Piece | null = null;
     let last = 0;
     for (const piece of this.era.pieces) {
+      if (piece.path && piece.path !== plan.path) continue;
       if (piece.until !== undefined && plan.points >= piece.until) continue;
       if (piece.at > plan.points) {
         if (!next || piece.at < next.at) next = piece;
@@ -80,11 +124,12 @@ export class Land {
       }
       last = Math.max(last, piece.at);
       const rank = piece.breaks ?? 99;
-      const ruined = rank < LANDMARK ? plan.damage >= rank : rank < 99 && plan.damage >= LANDMARK;
-      const up = !ruined ? 1 : rank < LANDMARK ? 0 : (6 - plan.damage) / 3;
+      const fallen = noise(piece.x, piece.w, 409) < plan.ruin && piece.name !== "bell";
+      const ruined = fallen || (rank < LANDMARK ? plan.damage >= rank : rank < 99 && plan.damage >= LANDMARK);
+      const up = !ruined ? 1 : fallen || rank < LANDMARK ? 0 : (6 - plan.damage) / 3;
       this.standing.push({ piece, x: this.x(piece.x), up, ruined });
     }
-    if (next && !next.back) this.site = { piece: next, x: this.x(next.x), up: (plan.points - last) / (next.at - last), ruined: false };
+    if (next && !next.back && !plan.ruin) this.site = { piece: next, x: this.x(next.x), up: (plan.points - last) / (next.at - last), ruined: false };
 
     this.color.fill(0);
     this.depth.fill(0);
@@ -97,16 +142,16 @@ export class Land {
     this.blit(ART.mountain, ART.mountain.x);
     this.ground();
     this.trees(plan.era);
-    // 짓는 중인 건물도 앞뒤 순서는 다 지어졌을 때와 같다.
-    for (const piece of this.era.pieces) {
+    // 짓는 중인 건물도 앞뒤 순서는 다 지어졌을 때와 같다. 멀리 있는 줄부터 그린다.
+    this.yard(plan.era);
+    for (const piece of [...this.era.pieces].sort((a, b) => (a.lane ?? 0) - (b.lane ?? 0))) {
       const s = this.site?.piece === piece ? this.site : this.standing.find((q) => q.piece === piece);
       if (s && !piece.back) this.piece(s);
     }
-    this.yard(plan.era);
     this.foreground();
   }
 
-  private put(x: number, y: number, r: number, g: number, b: number, depth = 2) {
+  private put(x: number, y: number, r: number, g: number, b: number, depth: number = Kind.Thing) {
     if (x < 0 || x >= this.width || y < 0 || y >= H) return;
     const i = y * this.width + x;
     this.color[i * 3] = r;
@@ -164,7 +209,7 @@ export class Land {
         this.put(x, y, ...green[Math.min(3, tone)], 1);
       }
     }
-    const homes = { camp: 0, village: 0.12, medieval: 0.25, capital: 0.4, modern: 0.4 }[id] ?? 0.2;
+    const homes = { camp: 0, village: 0.12, medieval: 0.25, capital: 0.4 }[id] ?? 0.4;
     for (let n = 0; n * 9 < this.shore - 12; n++) {
       const x = n * 9 + Math.floor(noise(n, 1, 417) * 8);
       const h = Math.floor(height(x));
@@ -188,32 +233,33 @@ export class Land {
   }
 
   /** 그림 한 조각. `keep`이 거짓인 도트는 비운다. */
-  private blit(p: Pick<Piece, "y" | "w" | "h" | "src">, x: number, depth = 2, keep?: (i: number, up: number) => boolean, shade?: Rgb) {
+  private blit(p: Pick<Piece, "y" | "w" | "h" | "src">, x: number, depth: number = Kind.Thing, keep?: (i: number, j: number) => boolean, shade?: Rgb, much = 0.55) {
     const { data, width } = TOWN;
     for (let j = 0; j < p.h; j++)
       for (let i = 0; i < p.w; i++) {
         const s = ((p.src[1] + j) * width + p.src[0] + i) * 4;
-        if (!data[s + 3] || (keep && !keep(i, GY - p.y - j))) continue;
+        if (!data[s + 3] || (keep && !keep(i, j))) continue;
         const c: Rgb = [data[s], data[s + 1], data[s + 2]];
-        if (shade) for (let k = 0; k < 3; k++) c[k] = c[k] * 0.45 + shade[k] * 0.55;
+        if (shade) for (let k = 0; k < 3; k++) c[k] += (shade[k] - c[k]) * much;
         this.put(x + i, p.y + j, ...c, depth);
       }
   }
 
   private piece({ piece: p, x, up, ruined }: Standing) {
-    const depth = p.back ? 1 : p.name === "bell" ? 4 : 2;
-    const tall = GY - p.y;
+    const lane = p.lane ?? 0;
+    const foot = GY + lane;
+    const depth = p.back ? Kind.Far : p.name === "bell" ? Kind.Bell : lane > 0 ? Kind.Front : Kind.Thing;
+    const tall = foot - p.y;
+    // 뒷줄은 공기에 묻혀 옅다.
+    const [haze, much] = lane < 0 ? [rgb("c2d5dc"), this.era.path === "road" ? 0.34 : 0.24] : [undefined, 0];
     if (ruined || up < 1) {
       const built = up * tall;
-      if (ruined) {
-        const soot = rgb("3b3034");
-        this.blit(p, x, depth, (i, high) => high <= tall * (0.12 + 0.34 * noise(Math.floor((p.x + i) / 3), 1, 410)), soot);
-      }
-      if (built >= 1) this.blit(p, x, depth, (_, high) => high <= built);
-      if (up > 0 || !ruined) this.scaffold(p, x, Math.max(built, 0), tall);
+      if (ruined) this.blit(p, x, depth, (i, j) => tall - j <= tall * (0.12 + 0.34 * noise(Math.floor((p.x + i) / 3), 1, 410)), rgb("3b3034"));
+      if (built >= 1) this.blit(p, x, depth, (_, j) => tall - j <= built, haze, much);
+      if (up > 0 || !ruined) this.scaffold(p, x, Math.max(built, 0), tall, foot, depth);
       return;
     }
-    this.blit(p, x, depth);
+    this.blit(p, x, depth, undefined, haze, much);
     if (p.lit) {
       const { data, width } = TOWN;
       for (let j = 0; j < p.h; j++)
@@ -239,20 +285,20 @@ export class Land {
       }
   }
 
-  private scaffold(p: Piece, x: number, built: number, tall: number) {
+  private scaffold(p: Piece, x: number, built: number, tall: number, foot: number, depth: number) {
     const [post, beam] = [rgb("a87a48"), rgb("e0b578")];
     const top = Math.min(tall, built + 9);
     const step = Math.max(5, Math.round(p.w / Math.max(1, Math.round(p.w / 9))));
     for (let h = 0; h < top; h++)
       for (let i = 0; i < p.w; i++) {
-        if (h % 7 === 6) this.put(x + i, GY - 1 - h, ...beam);
-        else if (i % step === 0 || i === p.w - 1) this.put(x + i, GY - 1 - h, ...post);
+        if (h % 7 === 6) this.put(x + i, foot - 1 - h, ...beam, depth);
+        else if (i % step === 0 || i === p.w - 1) this.put(x + i, foot - 1 - h, ...post, depth);
       }
   }
 
   /** 마을에서 보는 사람 쪽으로 나오는 길의 가운데와 반폭. 가까울수록 넓다. */
   private avenue(d: number): [number, number] {
-    return [this.x(this.era.spots.plaza) + 8 + d * 1.3, (this.era.path ? 3.5 : 2) + d * (this.era.path ? 0.85 : 0.5)];
+    return [this.x(this.era.spots.plaza) + 8 + d * 1.3, (this.era.path ? 2.5 : 1.5) + d * (this.era.path ? 0.95 : 0.6)];
   }
 
   private ground() {
@@ -285,38 +331,43 @@ export class Land {
         const edge = this.coast(d);
         const dither = BAYER[(y % 4) * 4 + (x % 4)];
         let p: Rgb;
-        let depth = 2;
+        let depth: number = Kind.Thing;
         if (x > edge) {
+          depth = Kind.Water;
           p = sea[Math.min(5, Math.floor(t * 5.2 + dither * 0.9))];
           if (noise(Math.floor(x / (3 + d / 3)), y, 5) < 0.1) p = d < 7 ? spark : dim;
           if (x < edge + 1.5 + d * 0.06) p = foam;
-        } else if (harbour && x > edge - 5 - d * 0.35) p = (x - Math.floor(edge)) % (6 + (d >> 2)) ? quay[Math.min(2, d >> 2)] : quay[3];
-        else if (x > edge - 10 - d * 0.9) p = x > edge - 2 - d * 0.1 || (x + y * 3) % 7 === 0 ? wetSand : sand;
-        else {
-          depth = 3;
+        } else {
+          depth = Kind.Grass;
           const blade = noise(Math.floor(x / (1 + d / 7)), Math.floor(d / (1 + d / 12)), 419);
           p = grass[clamp(Math.floor(t * 5 + dither * 0.9) + (blade < 0.1 ? 1 : blade > 0.93 ? -1 : 0), 0, 5)];
+          if (harbour && x > edge - 5 - d * 0.35) [p, depth] = [(x - Math.floor(edge)) % (6 + (d >> 2)) ? quay[Math.min(2, d >> 2)] : quay[3], Kind.Floor];
+          else if (x > edge - 10 - d * 0.9) p = x > edge - 2 - d * 0.1 || (x + y * 3) % 7 === 0 ? wetSand : sand;
           const inCity = x > from && x < to;
-          const [middle, half] = this.avenue(d);
+          const [mid, half] = this.road(x);
+          const away = Math.abs(d - mid);
+          const onRoad = x > 104 && x < this.shore + 2;
+          const [middle, wide] = this.avenue(d);
           const off = Math.abs(x - middle);
-          const wobble = noise(x >> 2, d >> 1, 421) * 1.5;
-          const along = inCity && d >= 1 && d <= 8 - wobble * 1.4;
+          const wobble = noise(x >> 2, d >> 1, 421);
+          // 광장은 길에 걸쳐 앉은 타원이다. 마을은 이 둘레로 모인다.
+          const plaza = ((x - middle) / 44) ** 2 + ((d - 8) / 8.5) ** 2 < 1 - wobble * 0.12;
           if (era.path === "road") {
-            if (inCity && d <= 16) {
-              depth = 2;
-              if (d < 3 || d > 12) p = (x - d) % (d < 3 ? 7 : 11) === 0 ? road[1] : road[0];
-              else if (d === 3 || d === 12) p = road[2];
-              else if (d === 8 && x % 18 < 9) p = road[3];
-              else p = d < 11 ? road[4] : road[5];
+            if (inCity && d < mid + half + 4) [p, depth] = [(x - d) % (d < 8 ? 7 : 11) === 0 ? road[1] : road[0], Kind.Floor];
+            if (d > mid && off < wide) [p, depth] = [(x - d) % 11 === 0 ? road[1] : road[0], Kind.Floor];
+            if (onRoad && away < half) {
+              depth = Kind.Floor;
+              p = away > half - 1 ? road[2] : away < 0.6 && x % 18 < 9 ? road[3] : d < mid + 2 ? road[4] : road[5];
               // 광장 앞 횡단보도.
-              if (d > 3 && d < 12 && off < 12 + d && Math.floor((x - d * 1.3) / 4) % 2 === 0) p = road[3];
-            } else if (d > 16 && off < half) [p, depth] = [(x - d) % 11 === 0 ? road[1] : road[0], 2];
+              if (off < 12 + d * 0.4 && away < half - 1 && Math.floor((x - d * 1.3) / 4) % 2 === 0) p = road[3];
+            }
           } else if (era.path === "stone") {
-            if ((inCity && d <= 10) || (d > 10 && off < half)) [p, depth] = [paving(x, d), 2];
-            else if ((inCity && d === 11) || (d > 10 && off < half + 1.5)) [p, depth] = [stone[1], 2];
-          } else if ((era.path && along) || (d > (era.path ? 5 : 0) && off < half - wobble)) {
+            if ((inCity && d < mid + half) || (d > mid && off < wide)) [p, depth] = [paving(x, d), Kind.Floor];
+            else if ((inCity && d < mid + half + 1) || (d > mid && off < wide + 1.5)) [p, depth] = [stone[1], Kind.Floor];
+            if (onRoad && away < half) [p, depth] = [mix(paving(x, d), dirt[2], inCity ? 0.18 : 0.4), Kind.Floor];
+          } else if ((onRoad && away < half * (era.path ? 1 : 0.62) - wobble) || (d > mid && off < wide - wobble * 1.5) || (era.path && plaza)) {
             const worn = noise(Math.floor(x / (2 + d / 5)), d, 422);
-            [p, depth] = [worn < 0.12 ? dirt[2] : worn > 0.85 ? dirt[0] : dirt[1], 2];
+            [p, depth] = [worn < 0.12 ? dirt[2] : worn > 0.85 ? dirt[0] : dirt[1], Kind.Floor];
           }
         }
         this.put(x, y, ...p, depth);
@@ -327,14 +378,23 @@ export class Land {
         if (noise(x, 1, 412) < 0.35) this.put(x, GY - 2, ...flowers[Math.floor(noise(x, 2, 412) * 3.99)]);
       }
     }
-    // 건물이 땅에 드리우는 그림자.
+    this.alleys(dirt);
+  }
+
+  /** 집집마다 문 앞에서 큰길까지 이어지는 골목. 뒷줄 집은 들판을 가로질러 내려온다. */
+  private alleys(dirt: Rgb[]) {
+    const paved = this.era.path === "stone" || this.era.path === "road";
+    const plaza = this.x(this.era.spots.plaza) + 8;
     for (const { piece: p, x, up } of this.standing) {
-      if (p.back || p.name === "bell" || up <= 0 || p.x >= 700 || p.y + p.h < GY) continue;
-      for (let d = 0; d < 3; d++)
-        for (let i = d; i < p.w + d + 1; i++) {
-          const at = ((GY + d) * width + x + i) * 3;
-          if (x + i < width) for (let k = 0; k < 3; k++) this.color[at + k] *= 0.72 + d * 0.08;
-        }
+      const lane = p.lane ?? 0;
+      if (up < 1 || p.back || p.w > 34 || lane > 6 || p.x < 200 || p.x > 705 || p.name === "bell" || p.name === "tree") continue;
+      const door = x + p.w / 2;
+      const end = paved && p.x > this.era.city[0] ? 0 : this.road(door)[0];
+      for (let d = lane; d < end; d++) {
+        const middle = door + clamp((plaza - door) / 60, -1, 1) * (d - lane) * 0.7 + Math.sin(d * 0.8 + p.x) * 0.6;
+        const half = 0.8 + (d + 4) * 0.13;
+        for (let i = Math.ceil(middle - half); i <= middle + half; i++) this.put(i, GY + d, ...dirt[noise(i >> 1, d, 422) < 0.2 ? 2 : 1], Kind.Floor);
+      }
     }
   }
 
@@ -344,12 +404,12 @@ export class Land {
     const [middle] = this.avenue(14);
     const [bank, shallow, water, shine] = ["c9b27c", "8fd0de", "5fb0cb", "d3eef3"].map(rgb);
     const [cx, cy, rx, ry] = [58, 14, 30, 6];
-    for (let d = 0; d < cy - ry + 1; d++) for (let i = -1; i < 5; i++) this.put(65 + i - (d >> 2), GY + d, ...(i < 0 || i > 3 ? bank : (i + d) % 3 ? shallow : shine));
+    for (let d = 0; d < cy - ry + 1; d++) for (let i = -1; i < 5; i++) this.put(65 + i - (d >> 2), GY + d, ...(i < 0 || i > 3 ? bank : (i + d) % 3 ? shallow : shine), i < 0 || i > 3 ? Kind.Grass : Kind.Water);
     for (let y = -ry - 1; y <= ry + 1; y++)
       for (let x = -rx - 4; x <= rx + 4; x++) {
         const far = (x / rx) ** 2 + (y / ry) ** 2 + (noise((x + 60) >> 2, y + 9, 426) - 0.5) * 0.18;
         if (far > 1.28) continue;
-        this.put(cx + x, GY + cy + y, ...(far > 1 ? bank : noise((x + 60) >> 2, y + 9, 427) < 0.1 ? shine : far > 0.6 || y < -2 ? shallow : water));
+        this.put(cx + x, GY + cy + y, ...(far > 1 ? bank : noise((x + 60) >> 2, y + 9, 427) < 0.1 ? shine : far > 0.6 || y < -2 ? shallow : water), far > 1 ? Kind.Grass : Kind.Water);
       }
     if (id === "camp" || this.era.path === "road") return;
 
@@ -358,19 +418,19 @@ export class Land {
     crops.forEach(([color, gap, tall], n) => {
       const fruit = rgb(color);
       const left = from + 26 + n * 50;
-      for (let d = 12; d < 23; d++) for (let i = 0; i < 42; i++) this.put(left + i - (d >> 1), GY + d, ...((d - 12) % 4 === 3 ? furrow : soil));
-      for (let row = 0; row < 3; row++)
+      for (let d = 18; d < 25; d++) for (let i = 0; i < 42; i++) this.put(left + i - (d >> 1), GY + d, ...((d - 18) % 4 === 3 ? furrow : soil), Kind.Grass);
+      for (let row = 0; row < 2; row++)
         for (let i = 2 + (row % 2) * 2; i < 40; i += gap) {
-          const [x, y] = [left + i - ((13 + row * 4) >> 1), GY + 13 + row * 4];
+          const [x, y] = [left + i - ((19 + row * 4) >> 1), GY + 20 + row * 4];
           for (let j = 0; j < tall; j++) for (let k = -1; k <= 1; k++) if (k === 0 || j === 0) this.put(x + k, y - j, ...(k > 0 ? leaf : tip));
           this.put(x, y - tall + (n ? 1 : 0), ...fruit);
           if (n) this.put(x + 1, y - tall + 1, ...fruit);
         }
     });
     const [post, rail, dark] = ["b98a58", "d6ab74", "80593a"].map(rgb);
-    const runs = [[164, from - 14, 5]];
+    const runs = [[172, from - 14, 17]];
     // 돌로 포장한 거리에는 울타리를 치지 않는다.
-    if (this.era.path === "dirt") runs.push([middle + 26, to - 30, 9]);
+    if (this.era.path === "dirt") runs.push([middle + 34, to - 30, 17]);
     for (const [a, b, top] of runs) {
       for (let x = Math.floor(a); x < b; x++) {
         const n = (x - Math.floor(a)) % 9;
@@ -393,7 +453,7 @@ export class Land {
     const height = (x: number) => {
       const room = Math.min(Math.abs(x - middle) - half - 3, this.coast(NEAR - 1) - 34 - x);
       const wave = Math.sin(x / 31 + 1.3) + 0.8 * Math.sin(x / 13.7) + 0.5 * Math.sin(x / 71 + 2);
-      const cap = this.era.path === "road" && x > from - 8 && x < to + 8 ? 5 : 9;
+      const cap = this.era.path === "road" && x > from - 8 && x < to + 8 ? 3 : 7;
       return Math.min(cap, wave * 6, room * 0.7) + noise(x >> 1, 1, 423) * 2;
     };
     for (let x = 0; x < this.width; x++) {
@@ -420,67 +480,121 @@ export class Land {
   private trees(id: string) {
     const [from, to] = [this.x(this.era.city[0]), this.x(this.era.city[1])];
     const wild = id === "camp" || id === "village";
-    const density = { camp: 0.85, village: 0.65, medieval: 0.5, capital: 0.35, modern: 0.3 }[id] ?? 0.4;
-    const taken = this.standing.filter((s) => !s.piece.back && s.piece.name !== "wall").map((s) => [s.x, s.x + s.piece.w]);
+    const density = ({ camp: 0.85, village: 0.65, medieval: 0.5, capital: 0.35 }[id] ?? 0.3) * (1 - this.ruin);
+    const taken = this.standing.filter((s) => !s.piece.back && s.piece.name !== "wall" && (s.piece.lane ?? 0) >= 0).map((s) => [s.x, s.x + s.piece.w]);
     if (this.site) taken.push([this.site.x, this.site.x + this.site.piece.w]);
     for (const x of [this.era.bell, ...Object.values(this.era.spots)]) taken.push([this.x(x) - 4, this.x(x) + 14]);
     if (this.era.fire) taken.push([this.x(this.era.fire[0]) - 12, this.x(this.era.fire[0]) + 20]);
+    const grove: { lane: number; draw: () => void }[] = [];
     for (let n = 0; 152 + n * 9 < this.shore - 18; n++) {
       const x = 152 + n * 9 + Math.floor(noise(n, 1, 413) * 6);
       const inCity = x > from - 6 && x < to;
-      if (inCity && !wild) continue;
-      if (noise(n, 2, 413) > (inCity ? density * 0.5 : density)) continue;
+      const far = noise(n, 7, 413) < 0.45;
+      if (inCity && !wild && !far) continue;
+      if (noise(n, 2, 413) > (inCity ? density * 0.6 : density)) continue;
       const deep = x < 150 + (from - 150) * 0.45;
       const kind = noise(n, 3, 413) < (deep ? 0.75 : 0.25) ? `pine${Math.floor(noise(n, 4, 413) * 4.99)}` : `tree${Math.floor(noise(n, 4, 413) * 2.99)}`;
       const [sx, sy, w, h, left, top] = ART.trees[kind];
-      if (taken.some(([a, b]) => x + left < b && x + left + w > a)) continue;
-      this.blit({ src: [sx, sy], w, h, y: top + Math.floor(noise(n, 5, 413) * 3.99) }, x + left);
+      if (!far && taken.some(([a, b]) => x + left < b && x + left + w > a)) continue;
+      const lane = far ? -4 : Math.floor(noise(n, 5, 413) * 7.99) - 1;
+      grove.push({ lane, draw: () => this.blit({ src: [sx, sy], w, h, y: top + lane }, x + left, Kind.Thing, undefined, far ? rgb("b4ccd0") : undefined, 0.3) });
+    }
+    for (const one of grove.sort((a, b) => a.lane - b.lane)) one.draw();
+  }
+
+  /** 해가 낮을수록 길어지는 건물 그림자. */
+  private shadows(light: Light, weather: Weather) {
+    const { shade, width, depth } = this;
+    shade.fill(1);
+    const low = light.sun ? clamp(1 - (GY - 11 - light.sun.y) / 30) : 0;
+    const clear = light.sun && weather === "clear" ? 1 - light.gloom : 0;
+    const dark = 0.86 - 0.16 * clear;
+    for (const { piece: p, x, up } of this.standing) {
+      if (p.back || up <= 0 || p.x >= 700 || p.y + p.h < GY + (p.lane ?? 0)) continue;
+      const foot = GY + (p.lane ?? 0);
+      const long = clear ? Math.min((foot - p.y) * 0.4, 3 + low * 6) : 2;
+      const slant = clear ? clamp((x - light.sun!.x) / 220, -1, 1) * (0.6 + low * 2.4) : 0.5;
+      for (let d = 0; d < long; d++)
+        for (let i = 0; i < p.w; i++) {
+          const [sx, sy] = [Math.round(x + i + slant * d), foot + d];
+          const at = sy * width + sx;
+          if (sx < 0 || sx >= width || sy >= H || solid(depth[at])) continue;
+          shade[at] = Math.min(shade[at], dark + (d / long) * 0.12);
+        }
     }
   }
 
   /** 땅과 하늘을 합쳐 `canvas`에 그린다. */
   compose(light: Light, weather: Weather, drift: number, rainbow: boolean) {
-    const { width, color, depth, lit, when, glow, sky } = this;
+    const { width, color, depth, lit, when, glow, sky, shade } = this;
     paintSky(sky, width, light, weather, drift, this.era.path === "road", rainbow);
+    this.shadows(light, weather);
     const image = new ImageData(width, H);
     const out = image.data;
     const lift = rgb("ff9a5a").map((v) => v * light.warm);
-    const near = clamp((light.dark - 0.5) * 2);
+    const near = clamp((light.dark - 0.5) * 2) * (1 - light.gloom);
     const warmth = [0.75, 0.5, 0.18].map((v) => v * near);
-    const snow = weather === "snow";
-    const white: Rgb = [243, 247, 251];
-    for (let y = 0; y < H; y++)
-      for (let x = 0; x < width; x++) {
+    const [snow, rain] = [weather === "snow", weather === "rain"];
+    const sunny = weather === "clear" || weather === "cloud" ? (1 - light.dark) * (1 - light.gloom) : 0;
+    const ash = rgb("5b4f4a");
+    const c: Rgb = [0, 0, 0];
+    const toward = (to: Rgb, t: number) => {
+      for (let k = 0; k < 3; k++) c[k] += (to[k] - c[k]) * t;
+    };
+    // 낮게 뜬 해나 달이 바다에 드리우는 빛기둥.
+    const orb = light.warm > 0.02 ? light.sun : light.dark > 0.8 ? light.moon : null;
+    const gleam = light.warm > 0.02 ? rgb("ffc27a") : rgb("c9d6f4");
+    for (let x = 0; x < width; x++) {
+      const sunward = light.sun ? clamp(1 - Math.abs(x - light.sun.x) / (width * 0.5)) : 0;
+      const wisp = 5 + 3 * Math.sin((x + drift * 3) / 29) + 2 * Math.sin((x - drift * 2) / 11);
+      for (let y = 0; y < H; y++) {
         const i = y * width + x;
         const d = depth[i];
         const [i3, i4] = [i * 3, i * 4];
-        if (!d) for (let k = 0; k < 3; k++) out[i4 + k] = sky[i3 + k];
-        else if (when[i] && light.dark > when[i]) for (let k = 0; k < 3; k++) out[i4 + k] = lit[i3 + k];
+        if (d === Kind.Sky) for (let k = 0; k < 3; k++) out[i4 + k] = sky[i3 + k];
+        else if (when[i] && light.dark > when[i] && !light.gloom) for (let k = 0; k < 3; k++) out[i4 + k] = lit[i3 + k];
         else {
-          const open = d === 2 && y > 0 && depth[i - width] !== 2;
-          const covered = snow && (d === 3 || open || (y === GY && depth[i - width] < 2)) && x < this.shore + 20 && noise(x, y, 414) < (d === 3 ? 0.96 : 0.85);
-          for (let k = 0; k < 3; k++) {
-            const c = covered ? white[k] : color[i3 + k];
-            out[i4 + k] = c * light.mul[k] + lift[k] + c * warmth[k] * glow[i] * (d > 1 ? 1 : 0.25);
+          for (let k = 0; k < 3; k++) c[k] = color[i3 + k];
+          const ground = d === Kind.Grass || d === Kind.Floor;
+          const top = solid(d) && y > 1 && (!solid(depth[i - width]) || depth[i - width] < d || !solid(depth[i - width * 2]) || (y > 2 && !solid(depth[i - width * 3])));
+          if (snow && x < this.shore + 20) {
+            // 들판에는 두껍게, 지붕과 나뭇가지에는 두 줄, 다니는 길에는 드문드문 쌓인다.
+            const drifted = 0.9 + 0.1 * noise(x >> 3, y >> 1, 414);
+            const deep = d === Kind.Grass ? 0.94 : d === Kind.Floor ? (noise(x >> 2, y, 415) < 0.45 ? 0.75 : 0.2) : top || (d === Kind.Thing && y > GY + 15 && noise(x >> 1, y >> 1, 419) < 0.6) ? 0.9 : d === Kind.Far ? 0.45 : 0;
+            if (deep) toward([240 * drifted, 246 * drifted, 253], deep);
           }
+          if (rain && ground) {
+            for (let k = 0; k < 3; k++) c[k] *= 0.84;
+            if (d === Kind.Floor && noise(x >> 3, y >> 1, 416) < 0.2) toward(light.mid, 0.5);
+          }
+          if (d === Kind.Water) toward(light.mid, 0.16);
+          if (light.gloom && d !== Kind.Water) toward(ash, light.gloom * (ground ? 0.72 : 0.5) * (0.8 + 0.4 * noise(x >> 1, y >> 1, 417)));
+          // 구름 그림자가 들판을 비스듬히 지나간다.
+          const along = x + (y - GY) * 2.2 - drift * 6;
+          const over = sunny && d > 1 ? Math.sin(along / 41) + 0.7 * Math.sin(along / 17 + 2) + 0.4 * Math.sin(y / 3 + along / 29) - 0.7 : 0;
+          const cloudy = 1 - clamp(Math.floor(over * 4 + BAYER[(y % 4) * 4 + (x % 4)]) / 4) * sunny * (weather === "cloud" ? 0.16 : 0.1);
+          const dim = d === Kind.Far ? 1 : (ground ? cloudy * shade[i] : cloudy);
+          for (let k = 0; k < 3; k++) c[k] = c[k] * light.mul[k] * dim + lift[k] * (0.4 + 1.6 * sunward) + c[k] * warmth[k] * glow[i] * (d > 1 ? 1 : 0.25);
+          const sea = d === Kind.Water || (d === Kind.Far && x > this.shore && y >= GY - SEA);
+          if (orb && sea && x > this.shore && Math.abs(x - orb.x) < 3 + (y - GY + SEA) * 0.6 && noise(x >> 1, y, 418) < 0.6) toward(gleam, light.warm > 0.02 ? 0.75 : 0.4);
+          // 해 뜰 무렵 낮게 깔린 안개.
+          if (light.mist && y > GY - 14 && y < GY + 6) toward(light.low, light.mist * clamp(1 - Math.abs(y - GY + 3) / wisp) * (d === Kind.Far ? 0.75 : 0.45));
+          for (let k = 0; k < 3; k++) out[i4 + k] = c[k];
         }
         // 위로 갈수록 투명해져 뒤의 창을 덜 가린다.
         const fade = y < FADE ? Math.min(1, Math.floor((y / FADE) ** 1.4 * 8 + BAYER[(y % 4) * 4 + (x % 4)]) / 8) : 1;
         out[i4 + 3] = d > 1 ? 255 : fade * 255;
       }
+    }
     pen(this.canvas).putImageData(image, 0, 0);
+    this.cut(out, this.bell, Kind.Bell);
+    this.cut(out, this.front, Kind.Front);
+  }
 
-    const bell = this.standing.find((s) => s.piece.name === "bell");
-    if (!bell) return;
-    const { w, h, y: top } = bell.piece;
-    const cut = new ImageData(w, h);
-    for (let y = 0; y < h; y++)
-      for (let x = 0; x < w; x++) {
-        const at = (top + y) * width + bell.x + x;
-        if (bell.x + x < width && depth[at] === 4) cut.data.set(out.subarray(at * 4, at * 4 + 4), (y * w + x) * 4);
-      }
-    this.bell = surface(w, h);
-    this.bellAt = [bell.x, top];
-    pen(this.bell).putImageData(cut, 0, 0);
+  /** 다 그린 배경에서 한 종류의 도트만 떼어 낸다. */
+  private cut(from: Uint8ClampedArray, to: HTMLCanvasElement, kind: Kind) {
+    const image = new ImageData(this.width, H);
+    for (let i = 0; i < this.depth.length; i++) if (this.depth[i] === kind) image.data.set(from.subarray(i * 4, i * 4 + 4), i * 4);
+    pen(to).putImageData(image, 0, 0);
   }
 }

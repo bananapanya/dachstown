@@ -1,10 +1,11 @@
 /** 사람, 동물, 배, 차. 세션과 상관없이 마을에 사는 것들. */
 import { GY, RISE, noise, shadow, widthOf, type Sheet } from "./art";
 import type { Land } from "./land";
-import type { Pc } from "./state";
+import type { Path, Pc } from "./state";
 import type { Weather } from "./sky";
 
 type Walker = { sprite: string; x: number; from: number; to: number; target: number; speed: number; wait: number; flip: boolean; hidden: boolean; seed: number; person: boolean; /** 땅에서 앞으로 나온 도트. 클수록 가깝다. */ lane: number };
+type Cart = { x: number; way: 1 | -1; loaded: boolean };
 type Boat = { sprite: string; x: number; y: number; going: "in" | "stay" | "out"; until: number };
 
 const random = (low: number, high: number) => low + Math.random() * (high - low);
@@ -13,13 +14,15 @@ export class Folk {
   private people: Walker[] = [];
   private animals: Walker[] = [];
   private boats: Boat[] = [];
+  private carts: Cart[] = [];
+  private lastCart = -1e9;
   private era = "";
   private lastBoat = -1e9;
   private flock = { x: -200, y: 14 + RISE, next: 0 };
 
-  /** 닥스보다는 뒤에서 다닌다. 찻길이 있으면 건너편 인도에 머문다. */
+  /** 닥스보다는 뒤에서 다닌다. 찻길이 있으면 건너편 인도에 머문다. 앞줄 건물보다 뒤에 서면 가려진다. */
   private lane(land: Land, seed: number, kind: number) {
-    return Math.floor(noise(seed, kind, 432) * (land.era.path === "road" ? 1.99 : kind ? 9.99 : 17.99));
+    return Math.floor(noise(seed, kind, 432) * (land.era.path === "road" ? 7.99 : kind ? 9.99 : 17.99));
   }
 
   /** 화면 폭이 바뀌면 자리를 새로 정한다. */
@@ -34,6 +37,7 @@ export class Folk {
       this.era = era;
       this.people = [];
       this.boats = [];
+      this.carts = [];
       this.lastBoat = -1e9;
       this.animals = land.era.animals.map(([sprite, x, range], i) => {
         const at = land.x(x);
@@ -44,8 +48,10 @@ export class Folk {
     while (this.people.length < count) {
       const i = this.people.length;
       const kid = i % 6 === 5;
-      const x = random(from + 6, to - 16);
-      const range = kid ? 30 : 70;
+      // 셋에 하나는 광장에 모여 있다.
+      const square = land.x(land.era.spots.plaza) + 4;
+      const x = i % 3 ? random(from + 6, to - 16) : square + random(-30, 30);
+      const range = kid || i % 3 === 0 ? 30 : 70;
       this.people.push({ sprite: kid ? `kid/${i % 3}` : `man/${era}/${i % land.era.folk}`, x, from: Math.max(from + 4, x - range), to: Math.min(to - 14, x + range), target: x, speed: kid ? 9 : random(3.5, 6), wait: random(0, 8), flip: false, hidden: false, seed: i, person: true, lane: this.lane(land, i, 1) });
     }
     this.people.length = count;
@@ -85,9 +91,37 @@ export class Folk {
       }
     }
     this.sail(land, now, dt, atSea, pc);
+    this.haul(land, now, dt, war);
     if (now > this.flock.next) {
       this.flock.x += 7 * dt;
       if (this.flock.x > land.width + 30) this.flock = { x: -30, y: random(8, 20) + RISE, next: now + random(20_000, 90_000) };
+    }
+  }
+
+  /** 산에서 캔 것을 마을을 지나 항구로 나르고, 빈 수레로 돌아온다. 찻길이 생기면 차가 대신한다. */
+  private haul(land: Land, now: number, dt: number, war: boolean) {
+    if (land.era.path === "road") {
+      this.carts = [];
+      return;
+    }
+    const [from, to] = [108, (land.bridgeEnd ?? land.shore - 8) - 26];
+    if (!war && this.carts.length < 2 && now - this.lastCart > 26_000) {
+      this.lastCart = now;
+      this.carts.push(this.lastCart && this.carts.length ? { x: from, way: 1, loaded: true } : { x: random(from, to), way: 1, loaded: true });
+    }
+    for (const cart of this.carts) {
+      cart.x += cart.way * (war ? 40 : 9) * dt;
+      if (cart.x > to) Object.assign(cart, { x: to, way: -1, loaded: false });
+    }
+    this.carts = this.carts.filter((cart) => cart.x >= from);
+  }
+
+  drawCarts(ctx: CanvasRenderingContext2D, sheet: Sheet, land: Land, path: Path, tick: number) {
+    for (const cart of this.carts) {
+      const name = land.era.path ? `cart/${cart.loaded ? path : "none"}` : "sled";
+      const y = land.deck(cart.x + widthOf(name) / 2) + 1;
+      if (y > 0) shadow(ctx, cart.x, widthOf(name), y);
+      sheet.draw(ctx, name, tick >> 1, cart.x, y, cart.way < 0);
     }
   }
 
@@ -125,9 +159,10 @@ export class Folk {
     this.boats = this.boats.filter((b) => b.x <= out);
   }
 
-  draw(ctx: CanvasRenderingContext2D, sheet: Sheet, tick: number) {
+  /** 앞줄 건물에 가려지는 `behind`와 그 앞에 서는 이들을 나눠 그린다. */
+  draw(ctx: CanvasRenderingContext2D, sheet: Sheet, tick: number, behind: boolean) {
     for (const w of [...this.animals, ...this.people].sort((a, b) => a.lane - b.lane)) {
-      if (w.hidden) continue;
+      if (w.hidden || w.lane < 8 !== behind) continue;
       shadow(ctx, w.x, widthOf(w.sprite), w.lane);
       const moving = w.wait <= 0;
       sheet.draw(ctx, w.sprite, moving && w.person ? tick >> 1 : 0, w.x, w.lane - (!w.person && moving && tick % 4 < 2 ? 1 : 0), w.flip);

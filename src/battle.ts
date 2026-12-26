@@ -14,7 +14,7 @@ type Hero = { x: number; y: number; flip: boolean };
 
 /** 한 단계에 새로 나타나는 것. */
 type Wave = { foes?: string[]; guns?: GunKind[]; jets?: number; ship?: Ship["sprite"]; boss?: Boss["kind"] };
-type Army = { guard: string; guards: number; shot: "arrow" | "tracer"; /** 오류 2, 3, 4, 5번째. */ waves: [Wave, Wave, Wave, Wave] };
+type Army = { guard: string; guards: number; shot: "arrow" | "tracer"; air?: "jet" | "drone"; /** 오류 2, 3, 4, 5번째. */ waves: [Wave, Wave, Wave, Wave] };
 
 const ARMIES: Record<string, Army> = {
   camp: {
@@ -56,6 +56,13 @@ const ARMIES: Record<string, Army> = {
     guards: 3,
     shot: "tracer",
     waves: [{ foes: ["foe/rifle", "foe/rifle", "foe/rifle", "foe/rifle"], guns: ["tank"] }, { guns: ["tank"], jets: 2 }, { ship: "carrier" }, { boss: "overlord" }],
+  },
+  future: {
+    guard: "man/future/3",
+    guards: 3,
+    shot: "tracer",
+    air: "drone",
+    waves: [{ foes: ["foe/bot", "foe/bot", "foe/bot", "foe/bot"] }, { foes: ["foe/bot", "foe/bot"], guns: ["tank"], jets: 3 }, { ship: "carrier" }, { boss: "overlord" }],
   },
 };
 
@@ -284,7 +291,7 @@ export class War {
   /** 바다에 뜬 배와 하늘의 전투기. 사람과 병사보다 먼저 그린다. */
   private drawFar(ctx: CanvasRenderingContext2D, sheet: Sheet, tick: number) {
     if (this.ship) sheet.draw(ctx, this.ship.sprite, 0, this.ship.x, 13 + ((tick >> 3) % 2), this.battle?.phase === "fight");
-    for (const jet of this.jets) sheet.draw(ctx, "jet", tick, jet.x, jet.y, jet.way < 0);
+    for (const jet of this.jets) sheet.draw(ctx, this.army.air ?? "jet", tick, jet.x, jet.y, jet.way < 0);
   }
 
   /** `bright`는 밤에도 묻히지 않는 벌. 마지막 적과 영웅에게 쓴다. */

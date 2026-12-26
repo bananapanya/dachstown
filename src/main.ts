@@ -1,16 +1,18 @@
 /** 띠에 마을을 그린다. 배경은 가끔만 새로 만들고, 그 위에 움직이는 것을 얹는다. */
-import { ART, ERAS, GY, H, RISE, Sheet, bellLane, noise, pen, type Rgb } from "./art";
+import { ART, ERAS, GY, H, RISE, Sheet, bellLane, clamp, noise, pen, type Rgb } from "./art";
 import { ARRIVE, War } from "./battle";
+import { drawBoard } from "./board";
 import { Dogs, type Scene } from "./dogs";
+import { Doom } from "./doom";
 import { Effects } from "./effects";
 import { Folk } from "./folk";
-import { Land, SEA, eraOf, nextEra, type Plan } from "./land";
-import { lightAt, type Light, type Weather } from "./sky";
+import { LANDMARK, Land, SEA, eraOf, nextEra, type Plan } from "./land";
+import { daylight, lightAt, type Light, type Weather } from "./sky";
 import type { View } from "./state";
 
 const BUSY_MS = 125;
-/** 아무도 일하지 않고 비나 눈만 내릴 때. */
-const WET_MS = 250;
+/** 아무도 일하지 않고 눈만 내릴 때. 비는 빨라서 `BUSY_MS`로 그려야 빗줄기로 보인다. */
+const SNOW_MS = 250;
 const IDLE_MS = 500;
 const HOUR = 3_600_000;
 /** 부서진 자리에 불이 남아 있는 시간. */
@@ -22,6 +24,7 @@ const land = new Land();
 const dogs = new Dogs();
 const folk = new Folk();
 const war = new War();
+const doom = new Doom();
 const effects = new Effects();
 /** 밤에 어두워지는 벌, 닥스가 묻히지 않게 덜 어두워지는 벌, 늘 밝은 벌. */
 const [sheet, hero, glow] = [new Sheet(), new Sheet(), new Sheet()];
@@ -35,9 +38,9 @@ let timer: number | undefined;
 let composed = -1e9;
 let livelyUntil = 0;
 /** 화면에 보이는 마을. 실제 값을 연출에 맞춰 뒤따라간다. */
-let shown: Plan = { era: "", points: -1, damage: 0 };
+let shown: Plan = { era: "", points: -1, damage: 0, path: "read", ruin: 0 };
 let nextFall = 0;
-let burning: { x: number; w: number; until: number }[] = [];
+let burning: { x: number; w: number; lane: number; until: number }[] = [];
 
 /** 1도트가 물리 픽셀의 정수배가 되게 맞춘다. 배율 125%에서 2.5픽셀이 되면 도트 크기가 들쭉날쭉해진다. */
 function layout() {
@@ -73,20 +76,23 @@ function chooseWeather(option: string, date: Date): [Weather, boolean] {
 }
 
 function chooseHour(option: string, date: Date) {
-  const fixed = { dawn: 7, day: 12.5, dusk: 18.2, night: 22 }[option];
+  // 해 뜨고 지는 시각이 철마다 달라, 고른 새벽과 노을도 거기에 맞춘다.
+  const { rise, set } = daylight(date);
+  const fixed = { dawn: rise + 0.25, day: 12.5, dusk: set - 0.2, night: 22 }[option];
   if (fixed !== undefined) return fixed;
   if (option === "cycle") return (date.getTime() / 60_000) % 24;
   return date.getHours() + date.getMinutes() / 60;
 }
 
 function wanted(): Plan {
-  const { built, options } = view!;
-  const real = eraOf(built);
-  if (options.era === "auto") return { era: real, points: built, damage: shown.damage };
+  const { built, options, path } = view!;
+  const real = { era: eraOf(built), points: built, damage: shown.damage, path, ruin: shown.ruin };
+  // 세상이 끝나는 동안에는 고른 시대가 아니라 실제 마을을 보여 준다.
+  if (options.era === "auto" || doom.active) return real;
   const era = options.era === "cycle" ? ERAS[Math.floor(Date.now() / 600_000) % ERAS.length].id : options.era;
   // 고른 시대는 다 자란 모습으로 보여 준다.
-  if (!ART.eras[era]) return { era: real, points: built, damage: shown.damage };
-  return { era, points: (nextEra(era)?.at ?? 1e6) - 1, damage: shown.damage };
+  if (!ART.eras[era]) return real;
+  return { ...real, era, points: (nextEra(era)?.at ?? 1e6) - 1 };
 }
 
 /** 실제 상태를 화면이 뒤따라가게 한다. 달라졌으면 땅을 다시 만든다. */
@@ -100,8 +106,8 @@ function follow(now: number) {
     damage++;
     nextFall = now + 900;
   }
-  const next = { ...wanted(), damage };
-  if (next.era === shown.era && next.points === shown.points && damage === shown.damage) return;
+  const next = { ...wanted(), damage, ruin: doom.ruin(now) };
+  if ((Object.keys(next) as (keyof Plan)[]).every((k) => next[k] === shown[k])) return;
 
   const before = { plan: shown, standing: land.standing };
   shown = next;
@@ -110,8 +116,8 @@ function follow(now: number) {
   folk.settle(shown.era, land);
   if (first || before.plan.era === "") return;
   livelyUntil = now + 20_000;
-  if (before.plan.era !== shown.era) {
-    if (view!.options.era === "auto") {
+  if (before.plan.era !== shown.era || shown.ruin) {
+    if (view!.options.era === "auto" && !doom.busy(now)) {
       const [from, to] = land.era.city.map((x) => land.x(x));
       effects.fireworks(from, to, now, 24);
     }
@@ -122,11 +128,11 @@ function follow(now: number) {
     const was = before.standing.find((q) => q.piece === s.piece);
     const middle = s.x + s.piece.w / 2;
     if (!was || (was.ruined && !s.ruined)) {
-      effects.add("spark", middle, GY, 1600, now);
+      effects.add("spark", middle, GY + (s.piece.lane ?? 0), 1600, now);
       burning = burning.filter((b) => b.x !== s.x);
     } else if (s.ruined && !was.ruined) {
       effects.collapse(s.x, s.piece.w, now);
-      burning.push({ x: s.x, w: s.piece.w, until: now + BURN });
+      burning.push({ x: s.x, w: s.piece.w, lane: s.piece.lane ?? 0, until: now + BURN });
     }
   }
 }
@@ -138,6 +144,7 @@ function receive(next: View) {
   const wasVisible = view?.visible ?? false;
   const resized = next.dot !== view?.dot;
   view = next;
+  doom.sync(next.doom, now);
   if (resized) layout();
   war.sync(next.battle, shown.era || eraOf(next.built), land, now, effects);
   follow(now);
@@ -155,7 +162,7 @@ function compose(now: number) {
   const date = new Date();
   let rainbow: boolean;
   [weather, rainbow] = chooseWeather(options.weather, date);
-  light = lightAt(chooseHour(options.time, date), date, weather, land.width);
+  light = lightAt(chooseHour(options.time, date), date, weather, land.width, doom.gloom(now));
   land.compose(light, weather, date.getTime() / 9000, rainbow);
   const bright = (low: Rgb) => light.mul.map((v, i) => v + (low[i] - v) * light.dark) as Rgb;
   sheet.tint(light.mul);
@@ -169,11 +176,13 @@ function frame() {
   last = now;
   tick++;
   follow(now);
-  const { options, pc, trophies } = view!;
+  const { options, trophies, path, past } = view!;
+  const pc = options.pc ? view!.pc : null;
   const quick = options.time === "cycle" || options.weather === "cycle";
-  if (now - composed > (quick ? 3000 : 10_000)) compose(now);
+  if (now - composed > (doom.busy(now) ? 600 : quick ? 3000 : 10_000)) compose(now);
 
   war.update(land, now, dt, effects);
+  doom.update(land, now, effects);
   burning = burning.filter((b) => now < b.until);
   const scene: Scene = {
     land,
@@ -183,25 +192,35 @@ function frame() {
     front: war.front(land),
     fires: burning.map((b) => b.x),
     site: land.site ? land.site.x : null,
+    shelter: doom.active ? 100 : null,
   };
-  folk.update(land, now, dt, light.dark, weather, war.battle?.phase === "fight", war.atSea, pc);
+  folk.update(land, now, dt, light.dark, weather, war.battle?.phase === "fight" || doom.active, war.atSea, pc);
   dogs.update(scene);
 
   ctx.clearRect(0, 0, land.width, H);
   ctx.drawImage(land.canvas, 0, 0);
   water();
-  machines(now, dt, pc?.cpu ?? 1);
+  machines(now, pc?.cpu ?? 1);
   folk.drawSea(ctx, sheet, land, tick, light.dark);
-  cargo(pc?.memory ?? 1);
+  if (pc?.gpu) energy(now, pc.gpu);
+  if (past > 0) sheet.draw(ctx, "relic", 0, 4, 13);
   if (trophies > 0) for (let i = 0; i < Math.min(3, trophies); i++) sheet.draw(ctx, "skull", 0, land.x(land.era.bell) + 26 + i * 17);
-  folk.draw(ctx, sheet, tick);
+  folk.draw(ctx, sheet, tick, true);
+  ctx.drawImage(land.front, 0, 0);
+  if (shown.ruin < 0.5) cargo(pc?.memory ?? 1);
+  if (land.era.path === "road") traffic(now, dt, war.battle?.phase === "fight" || doom.active);
+  folk.drawCarts(ctx, sheet, land, path, tick);
+  folk.draw(ctx, sheet, tick, false);
   fires(now, pc?.cpu ?? 1);
   war.draw(ctx, sheet, hero, glow, now, tick);
   effects.draw(ctx, now, light.dark > 0.6);
-  ctx.drawImage(land.bell, ...land.bellAt);
+  ctx.drawImage(land.bell, 0, 0);
   bell(now);
   dogs.draw(ctx, hero, scene, effects);
-  if (weather === "rain" || weather === "snow") fall(now);
+  if (view!.pc && options.board) drawBoard(ctx, land.width, land.era, view!.pc);
+  if (doom.busy(now)) doom.draw(ctx, land, now);
+  else if (weather === "rain") rain(now);
+  else if (weather === "snow") snow(now);
   else if (light.dark > 0.75) fireflies();
 }
 
@@ -221,41 +240,22 @@ function water() {
 }
 
 /** 도는 것과 굴뚝. CPU가 바쁠수록 빠르고 짙다. */
-function machines(now: number, dt: number, cpu: number) {
+function machines(now: number, cpu: number) {
   for (const s of land.standing) {
     const { rotor, smoke } = s.piece;
-    if (rotor) {
+    if (rotor && !s.ruined) {
       const turn = Math.floor((now / 1000) * [0.7, 1.6, 4, 8][cpu]);
       sheet.draw(ctx, land.era.path === "road" ? "turbine" : "rotor", turn, s.x + rotor[0] - s.piece.x, rotor[1] - GY);
     }
-    if (smoke && !s.ruined && now - (smoked.get(s.piece) ?? 0) > [2600, 1500, 800, 420][cpu]) {
+    // 굴뚝마다 다른 때에 피어오른다.
+    if (smoke && !smoked.has(s.piece)) smoked.set(s.piece, now - 2600 * noise(s.x, 1, 455));
+    if (smoke && !s.ruined && now - smoked.get(s.piece)! > [2600, 1500, 800, 420][cpu]) {
       smoked.set(s.piece, now);
       for (const [x, y] of smoke) effects.add("smoke", s.x + x - s.piece.x, y, 2600, now);
     }
   }
-  if (land.era.path === "road") traffic(now, dt, war.battle?.phase === "fight");
-}
-const smoked = new Map<object, number>();
-
-/** 전투 중에 서둘러 빠져나간 거리와, 빠져나가서 아직 돌아오지 않은 차. */
-let rush = 0;
-const fled = new Set<string>();
-
-function traffic(now: number, dt: number, fight: boolean) {
-  if (fight && fled.size < 5) rush += 90 * dt;
-  const [from, to] = [land.x(292), land.x(722)];
+  if (land.era.path !== "road") return;
   const t = now / 1000;
-  const lane = to - from;
-  ["car0", "bus0", "car1", "bus1", "car2"].forEach((car, i) => {
-    const left = i % 2 === 1;
-    const at = (t * (13 + i * 2) + i * lane * 0.23 + rush) % (lane + 200);
-    if (at > lane - 26) {
-      if (fight) fled.add(car);
-      else fled.delete(car);
-    }
-    if (at > lane - 26 || fled.has(car)) return;
-    sheet.draw(ctx, car, 0, left ? to - 26 - at : from + at, left ? 11 : 7, left);
-  });
   // 기차는 역에 서 있다가 터널로 들어갔다 나온다.
   const trip = t % 70;
   const away = trip < 45 ? 0 : trip < 52 ? (trip - 45) * 14 : trip < 63 ? 98 : (70 - trip) * 14;
@@ -263,10 +263,56 @@ function traffic(now: number, dt: number, fight: boolean) {
   ctx.beginPath();
   ctx.rect(106, 0, 200, H);
   ctx.clip();
-  sheet.draw(ctx, "train", 0, 112 - away);
+  if (!shown.ruin) sheet.draw(ctx, "train", 0, 112 - away);
   ctx.restore();
   const flight = (t % 80) * 34;
-  if (flight < land.width) sheet.draw(ctx, "plane", 0, land.width - flight, -40 - RISE / 2 + (flight / land.width) * 6, true);
+  if (flight < land.width && !doom.busy(now)) sheet.draw(ctx, "plane", 0, land.width - flight, -40 - RISE / 2 + (flight / land.width) * 6, true);
+}
+const smoked = new Map<object, number>();
+
+/** 전투 중에 서둘러 빠져나간 거리와, 빠져나가서 아직 돌아오지 않은 차. */
+let rush = 0;
+const fled = new Set<number>();
+
+function traffic(now: number, dt: number, fight: boolean) {
+  if (fight && fled.size < 6) rush += 90 * dt;
+  // 산 어귀의 터널에서 나와 마을을 지나 다리 건너 항구로 들어간다.
+  const [from, to] = [104, land.bridgeEnd ?? land.shore];
+  const t = now / 1000;
+  const lane = to - from;
+  const cars = shown.era === "future" ? ["pod0", "bus0", "pod1", "bus1", "pod2", "pod0"] : ["car0", "bus0", "car1", "bus1", "car2", "car0"];
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(from, 0, lane, H);
+  ctx.clip();
+  const list = cars.flatMap((car, i) => {
+    const left = i % 2 === 1;
+    const at = (t * (13 + i * 2) + i * lane * 0.23 + rush) % (lane + 200);
+    if (at > lane) {
+      if (fight) fled.add(i);
+      else fled.delete(i);
+    }
+    if (at > lane || fled.has(i)) return [];
+    const x = left ? to - at : from + at - 26;
+    const y = land.deck(x + 10);
+    return [{ car, left, x, y: y + (left ? 4 : 0) * clamp(y / 12) - (car.startsWith("pod") ? 1 : 0) }];
+  });
+  for (const { car, left, x, y } of list.sort((a, b) => a.y - b.y)) sheet.draw(ctx, car, 0, x, y, left);
+  ctx.restore();
+}
+
+/** GPU가 바쁠수록 상징 건물에서 빛이 솟는다. */
+function energy(now: number, gpu: number) {
+  const source = land.standing.find((s) => s.piece.breaks === LANDMARK && !s.ruined);
+  if (!source) return;
+  const { piece, x } = source;
+  for (let i = 0; i < [0, 5, 11, 20][gpu]; i++) {
+    const p = (now / (2600 - gpu * 400) + noise(i, 1, 480)) % 1;
+    const at = x + piece.w * (0.2 + 0.6 * noise(i, 2, 480)) + Math.sin(now / 500 + i) * 2;
+    const y = piece.y + piece.h * 0.55 * noise(i, 3, 480) - p * 14;
+    ctx.fillStyle = p < 0.35 ? "#e6fbff" : p < 0.7 ? "#8feaff" : "#5fb4ec";
+    ctx.fillRect(Math.round(at), Math.round(y), 1, p < 0.5 ? 2 : 1);
+  }
 }
 
 /** 창고 앞의 짐. 메모리가 찰수록 쌓이고, 넘치면 길까지 흘러나온다. */
@@ -277,25 +323,25 @@ function cargo(memory: number) {
   let placed = 0;
   for (let row = 0; placed < count; row++) {
     const wide = memory === 3 ? 5 - row : 3 - row;
-    for (let i = 0; i < Math.max(1, wide) && placed < count; i++, placed++) sheet.draw(ctx, sprite, i + row, land.x(x) + (i + row / 2) * w, -row * (sprite === "logs" ? 4 : sprite === "box" ? 4 : 5));
+    for (let i = 0; i < Math.max(1, wide) && placed < count; i++, placed++) sheet.draw(ctx, sprite, i + row, land.x(x) + (i + row / 2) * w, 8 - row * (sprite === "crate" ? 5 : 4));
   }
 }
 
 function fires(now: number, cpu: number) {
   const beat = tick >> 1;
   const fire = land.era.fire;
-  if (fire) {
+  if (fire && !shown.ruin) {
     const size = fire[1] ? ["small", "mid", "mid", "big"][cpu] : "small";
     const w = { small: 4, mid: 8, big: 14 }[size]!;
-    glow.draw(ctx, `glow/fire/${size}`, beat, land.x(fire[0]) + 5 - w / 2, -1);
+    glow.draw(ctx, `glow/fire/${size}`, beat, land.x(fire[0]) + 5 - w / 2, fire[2] - 1);
   }
   for (const b of burning) {
     const left = (b.until - now) / BURN;
     const size = left > 0.55 ? "big" : left > 0.25 ? "mid" : "small";
     // 성벽처럼 긴 것은 군데군데만 탄다.
     const step = Math.max(15, b.w / 6);
-    for (let x = 2; x < b.w - 4; x += step) glow.draw(ctx, `glow/fire/${size}`, beat + Math.round(x), b.x + x, -2);
-    if (tick % 6 === 0) effects.add("soot", b.x + b.w / 2, GY - 14, 2400, now);
+    for (let x = 2; x < b.w - 4; x += step) glow.draw(ctx, `glow/fire/${size}`, beat + Math.round(x), b.x + x, b.lane - 2);
+    if (tick % 6 === 0) effects.add("soot", b.x + b.w / 2, GY + b.lane - 14, 2400, now);
   }
 }
 
@@ -319,14 +365,37 @@ function bell(now: number) {
   ctx.fillRect(x + 4, y + 5, 2, 1);
 }
 
-function fall(now: number) {
-  const snow = weather === "snow";
-  const beat = now / BUSY_MS;
-  ctx.fillStyle = snow ? "rgba(255, 255, 255, 0.9)" : "rgba(208, 230, 245, 0.75)";
-  for (let i = 0; i < land.width / (snow ? 7 : 4); i++) {
-    const speed = snow ? 0.5 + (i % 3) * 0.25 : 5 + (i % 3);
-    const x = i * 37 + (snow ? Math.sin(beat / 14 + i) * 3 : beat * 2);
-    ctx.fillRect(Math.floor(((x % land.width) + land.width) % land.width), Math.floor(i * 23 + beat * speed) % H, 1, snow ? 1 : 3);
+/** 가는 빗줄기. 저마다 정해진 땅에 떨어져 작은 파문을 남긴다. 분위기는 빗방울 수가 아니라 젖은 땅과 구름이 만든다. */
+function rain(now: number) {
+  for (let i = 0; i < land.width / 15; i++) {
+    const fall = now / (620 + noise(i, 1, 451) * 260) + noise(i, 2, 451);
+    const [round, p] = [Math.floor(fall), fall % 1];
+    const x = noise(i, round & 255, 452) * land.width;
+    const ground = GY + 1 + noise(i, round & 255, 453) * (H - GY - 2);
+    if (p < 0.82) {
+      const y = 22 + (ground - 22) * (p / 0.82);
+      const far = (ground - y) * 0.22;
+      ctx.fillStyle = `rgba(206, 226, 240, ${0.16 + 0.26 * clamp((y - 22) / 26)})`;
+      ctx.fillRect(Math.round(x + far + 0.6), Math.round(y - 5), 1, 3);
+      ctx.fillRect(Math.round(x + far), Math.round(y - 2), 1, 3);
+    } else {
+      ctx.fillStyle = `rgba(214, 232, 244, ${0.55 * (1 - p) * 5})`;
+      const r = p < 0.91 ? 1 : 2;
+      ctx.fillRect(Math.round(x) - r, Math.round(ground), 1, 1);
+      ctx.fillRect(Math.round(x) + r, Math.round(ground), 1, 1);
+      if (r === 1) ctx.fillRect(Math.round(x), Math.round(ground) - 1, 1, 1);
+    }
+  }
+}
+
+/** 천천히 흔들리며 내려앉는 눈송이. */
+function snow(now: number) {
+  for (let i = 0; i < land.width / 11; i++) {
+    const p = (now / (7000 + noise(i, 1, 454) * 5000) + noise(i, 2, 454)) % 1;
+    const x = noise(i, 3, 454) * land.width + Math.sin(now / 1300 + i * 2) * 4 + p * 14;
+    const y = 16 + p * (GY + noise(i, 4, 454) * (H - GY) - 16);
+    ctx.fillStyle = `rgba(255, 255, 255, ${0.35 + 0.6 * clamp((y - 16) / 24)})`;
+    ctx.fillRect(Math.round(x), Math.round(y), i % 7 ? 1 : 2, i % 7 ? 1 : 2);
   }
 }
 
@@ -342,8 +411,8 @@ function fireflies() {
 function schedule(wait?: number) {
   clearTimeout(timer);
   if (!view?.visible) return;
-  const lively = dogs.busy || war.busy || effects.busy || burning.length > 0 || view.damage !== shown.damage || performance.now() < livelyUntil;
-  const still = weather === "rain" || weather === "snow" ? WET_MS : IDLE_MS;
+  const lively = dogs.busy || war.busy || effects.busy || burning.length > 0 || view.damage !== shown.damage || weather === "rain" || doom.busy(performance.now()) || performance.now() < livelyUntil;
+  const still = weather === "snow" ? SNOW_MS : IDLE_MS;
   timer = setTimeout(() => {
     frame();
     schedule();

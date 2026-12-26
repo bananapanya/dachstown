@@ -1,7 +1,7 @@
 /** `docs/mockups/export.py`가 만든 그림과 그 목록. */
 import art from "./art.json";
 import eraList from "./eras.json";
-import type { Place } from "./state";
+import type { Path, Place } from "./state";
 
 /** 띠 높이(도트). `main.rs`의 `STRIP_DOTS`와 같아야 한다. */
 export const H = 84;
@@ -23,6 +23,10 @@ export type Piece = {
   lit?: 1;
   /** 먼 풍경. */
   back?: 1;
+  /** 땅에서 앞으로 나온 도트. 음수면 뒷줄이라 흐리고, 양수면 사람들을 가리는 앞줄이다. */
+  lane?: number;
+  /** 이 갈림길을 골랐을 때만 선다. */
+  path?: Path;
   /** 무너지는 순서. */
   breaks?: number;
   rotor?: [number, number];
@@ -35,8 +39,8 @@ export type Era = {
   bell: number;
   spots: Record<Place, number>;
   homes: number[];
-  /** 불꽃만 앱이 그리는 모닥불. [x, 바쁠 때 커지는가] */
-  fire: [number, number] | null;
+  /** 불꽃만 앱이 그리는 모닥불. [x, 바쁠 때 커지는가, 땅에서 앞으로 나온 도트] */
+  fire: [number, number, number] | null;
   cargo: [number, string];
   boat: string;
   animals: [string, number, number][];
@@ -58,11 +62,13 @@ export const ART = art as unknown as Art;
 ART.mountain.y += RISE;
 for (const box of Object.values(ART.trees)) box[5] += RISE;
 /** 종이 땅에서 앞으로 나온 도트. 승인을 기다리는 신호라 늘 보이는 앞쪽에 둔다. 찻길이 있으면 이쪽 인도다. */
-export const bellLane = (era: Era) => (era.path === "road" ? 14 : 9);
+export const bellLane = (era: Era) => (era.path === "road" ? 18 : 9);
 for (const era of Object.values(ART.eras))
   for (const piece of era.pieces) {
-    piece.y += RISE + (piece.name === "bell" ? bellLane(era) : 0);
-    for (const spot of [piece.rotor, ...(piece.glows ?? []), ...(piece.smoke ?? [])]) if (spot) spot[1] += RISE;
+    if (piece.name === "bell") piece.lane = bellLane(era);
+    const down = RISE + (piece.lane ?? 0);
+    piece.y += down;
+    for (const spot of [piece.rotor, ...(piece.glows ?? []), ...(piece.smoke ?? [])]) if (spot) spot[1] += down;
   }
 export const ERAS: { id: string; name: string; at: number }[] = eraList;
 

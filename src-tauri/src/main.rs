@@ -2,6 +2,7 @@
 
 mod agents;
 mod fullscreen;
+mod gpu;
 mod ledger;
 mod options;
 mod pc;

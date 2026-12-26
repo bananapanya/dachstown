@@ -6,7 +6,7 @@ use crate::{
         files::{self, Folders, Live, Program, Status},
         hash,
     },
-    ledger::{Ledger, Store},
+    ledger::{Ledger, Path as Way, Store},
     options::Options,
     pc::{Levels, Pc},
     war::{Battle, War},
@@ -29,6 +29,10 @@ const STALE: Duration = Duration::from_secs(600);
 /// 이보다 오래된 오류는 꺼져 있던 동안의 일이라 전투를 만들지 않는다.
 const FRESH: i64 = 60_000;
 const DAY: i64 = 86_400_000;
+/// 가까운 미래도 다 자라면 이 점수에서 세상이 끝난다.
+const END: u32 = 2100;
+/// 끝나는 모습을 보여 주는 시간. `doom.ts`의 순서가 이 안에 끝난다.
+const DOOM: i64 = 58_000;
 
 #[derive(Deserialize)]
 pub struct Era {
@@ -70,6 +74,9 @@ pub struct View {
     pub built: u32,
     pub damage: u32,
     pub trophies: u32,
+    pub path: Way,
+    pub past: u32,
+    pub doom: Option<i64>,
     pub dogs: Vec<Dog>,
     pub battle: Option<Battle>,
     pub pc: Option<Levels>,
@@ -119,7 +126,7 @@ impl Town {
 
     /// 읽을 때가 됐으면 읽는다. 자주 불러도 된다.
     pub fn update(&mut self, options: &Options, visible: bool) {
-        if visible && options.pc {
+        if visible && (options.pc || options.board) {
             self.pc.refresh();
         }
         let every = match (visible, self.dogs.is_empty()) {
@@ -135,6 +142,21 @@ impl Town {
         }
         if self.war.tick(now()) {
             self.ledger.trophies += 1;
+        }
+        self.turn_age(now(), visible);
+    }
+
+    /// 시대가 바뀌면 갈림길을 정하고, 마지막 시대까지 다 자라면 세상을 끝내고 다시 시작한다.
+    fn turn_age(&mut self, now: i64, visible: bool) {
+        let grown = self.ledger.built - self.ledger.base;
+        match self.ledger.doom {
+            Some(at) if now - at >= DOOM => self.ledger.restart(),
+            Some(_) => {}
+            // 띠가 숨었거나 싸우는 중이면 기다린다. 한 번뿐인 장면이다.
+            None if grown >= END && visible && self.war.battle.is_none() => {
+                self.ledger.doom = Some(now);
+            }
+            None => self.ledger.choose_path(era_at(grown)),
         }
     }
 
@@ -173,7 +195,7 @@ impl Town {
         self.dogs = live.iter().map(|l| dog(l, ledger)).collect();
         self.dogs.sort_by(|a, b| a.id.cmp(&b.id));
         let working = self.dogs.iter().any(|dog| dog.doing == Doing::Work);
-        if working && now >= self.ledger.raid {
+        if working && now >= self.ledger.raid && self.ledger.doom.is_none() {
             self.ledger.raid = next_raid(now);
             if options.war != crate::war::Often::Off {
                 let level = 2 + u32::from(hash(&now.to_string()).is_multiple_of(3));
@@ -183,6 +205,9 @@ impl Town {
     }
 
     fn fight(&mut self, facts: &Facts, options: &Options, now: i64) {
+        if self.ledger.doom.is_some() {
+            return;
+        }
         for (at, fact) in facts {
             if now - at > FRESH {
                 continue;
@@ -202,36 +227,48 @@ impl Town {
         View {
             visible,
             dot,
-            points: self.ledger.points,
-            built: self.ledger.built,
+            points: self.ledger.points - self.ledger.base,
+            built: self.ledger.built - self.ledger.base,
             damage: self.ledger.damage,
             trophies: self.ledger.trophies,
+            path: self.ledger.path,
+            past: self.ledger.past,
+            doom: self.ledger.doom,
             dogs: self.dogs.clone(),
             battle: self.war.battle.clone(),
-            pc: options.pc.then(|| self.pc.levels()),
+            pc: (options.pc || options.board).then(|| self.pc.levels()),
             options: options.clone(),
         }
     }
 
     /// 트레이 아이콘 설명. Windows는 127자까지만 보여 준다.
     pub fn summary(&self, options: &Options) -> String {
-        let points = self.ledger.points;
-        let next = ERAS
-            .iter()
-            .position(|e| e.at > points)
-            .unwrap_or(ERAS.len());
-        let mut text = format!("DachsTown · {} {points}점", ERAS[next - 1].name);
-        if let Some(next) = ERAS.get(next) {
-            text += &format!(" (다음 {} {}점)", next.name, next.at);
+        let points = self.ledger.points - self.ledger.base;
+        let era = era_at(points);
+        let mut text = format!("DachsTown · {} {points}점", ERAS[era].name);
+        text += &match ERAS.get(era + 1) {
+            Some(next) => format!(" (다음 {} {}점)", next.name, next.at),
+            None => format!(" (종말 {END}점)"),
+        };
+        if era > 0 {
+            text += &format!("\n{}", self.ledger.path.name());
+        }
+        if self.ledger.past > 0 {
+            text += &format!("\n{}번째 문명", self.ledger.past + 1);
         }
         if self.ledger.damage > 0 {
             text += &format!("\n복구 중: 턴 {}번 남음", self.ledger.damage);
         }
-        if options.pc {
+        if options.pc || options.board {
             text += &format!("\n{}", self.pc.summary());
         }
         text
     }
+}
+
+/// 이 점수의 시대가 몇 번째인지.
+fn era_at(points: u32) -> usize {
+    ERAS.iter().rposition(|era| era.at <= points).unwrap_or(0)
 }
 
 fn dog(live: &Live, ledger: &Ledger) -> Dog {
@@ -278,6 +315,32 @@ mod tests {
     fn eras_come_in_order() {
         assert_eq!(ERAS[0].at, 0);
         assert!(ERAS.windows(2).all(|pair| pair[0].at < pair[1].at));
+        assert!(ERAS.last().unwrap().at < END);
+        assert_eq!([0, 29, 30, END].map(era_at), [0, 0, 1, ERAS.len() - 1]);
+    }
+
+    #[test]
+    fn ends_the_world_and_starts_over() {
+        let root = std::env::temp_dir().join(format!("dachstown-doom-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let mut town = Town::new(&root, None);
+        (town.ledger.points, town.ledger.built) = (END + 5, END + 5);
+        town.turn_age(1_000, false);
+        assert_eq!(town.ledger.doom, None);
+        town.turn_age(1_000, true);
+        assert_eq!(town.ledger.doom, Some(1_000));
+        town.turn_age(1_000 + DOOM - 1, true);
+        assert_eq!(town.ledger.past, 0);
+        town.turn_age(1_000 + DOOM, true);
+        let view = town.view(&Options::default(), true, 2);
+        assert_eq!((view.points, view.built, view.past), (0, 0, 1));
+        assert_eq!((view.doom, town.ledger.points), (None, END + 5));
+        // Windows 트레이 설명의 한도.
+        town.ledger.points += END - 1;
+        town.ledger.past = 98;
+        town.ledger.damage = 6;
+        assert!(town.summary(&Options::default()).chars().count() <= 127);
+        let _ = fs::remove_dir_all(root);
     }
 
     /// 세션 하나가 일하고, 틀리고, 끝내는 동안의 마을.

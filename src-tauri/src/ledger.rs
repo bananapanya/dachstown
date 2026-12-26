@@ -5,11 +5,41 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, VecDeque},
     fs, io,
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 /// 이어받은 세션은 앞 기록을 통째로 베껴 가므로, 파일이 달라도 같은 턴은 한 번만 센다.
 const SEEN: usize = 2048;
+
+/// 지난 시대에 가장 많이 한 일에 따라 마을이 걷는 길. 학문, 장인, 공업, 무역이다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Path {
+    #[default]
+    Read,
+    Edit,
+    Run,
+    Web,
+}
+
+impl Path {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Read => "학문의 길",
+            Self::Edit => "장인의 길",
+            Self::Run => "공업의 길",
+            Self::Web => "무역의 길",
+        }
+    }
+}
+
+/// 명령은 읽기나 편집보다 훨씬 자주 쓰므로, 흔한 만큼 덜 쳐서 견준다.
+const PATHS: [(Path, Spot, u32); 4] = [
+    (Path::Read, Spot::Read, 5),
+    (Path::Edit, Spot::Edit, 8),
+    (Path::Run, Spot::Run, 1),
+    (Path::Web, Spot::Web, 16),
+];
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -23,7 +53,17 @@ pub struct Ledger {
     pub trophies: u32,
     /// 다음 큰 침공 시각.
     pub raid: i64,
-    /// 일터별 도구 사용 횟수. 나중에 갈림길을 정하는 데 쓴다.
+    /// 지금 문명이 시작된 점수. `points`는 줄지 않고, 시대는 여기서부터 센다.
+    pub base: u32,
+    /// 앞서 끝난 문명의 수.
+    pub past: u32,
+    /// 세상의 끝이 시작된 시각.
+    pub doom: Option<i64>,
+    pub path: Path,
+    /// 갈림길을 마지막으로 정한 시대와 그때의 도구 사용 횟수.
+    era: usize,
+    marks: BTreeMap<Spot, u32>,
+    /// 일터별 도구 사용 횟수.
     pub tools: BTreeMap<Spot, u32>,
     seen: VecDeque<u64>,
     /// 기록 파일(경로의 해시)마다 읽은 위치.
@@ -36,6 +76,39 @@ impl Ledger {
             since: now,
             ..Self::default()
         }
+    }
+
+    /// 시대가 바뀌었으면 지난 시대에 한 일로 갈림길을 정한다.
+    pub fn choose_path(&mut self, era: usize) {
+        if era == self.era {
+            return;
+        }
+        let used = |spot: &Spot| {
+            let count = |tools: &BTreeMap<Spot, u32>| tools.get(spot).copied().unwrap_or(0);
+            count(&self.tools).saturating_sub(count(&self.marks))
+        };
+        let score = |&(_, spot, weight): &(Path, Spot, u32)| used(&spot).saturating_mul(weight);
+        if let Some(best) = PATHS
+            .iter()
+            .max_by_key(|p| score(p))
+            .filter(|p| score(p) > 0)
+        {
+            self.path = best.0;
+        }
+        self.era = era;
+        self.marks = self.tools.clone();
+    }
+
+    /// 세상이 끝나고 구석기로 돌아간다. 쌓은 점수는 그대로 두고 문명만 새로 센다.
+    pub fn restart(&mut self) {
+        self.base = self.points;
+        self.built = self.points;
+        self.damage = 0;
+        self.trophies = 0;
+        self.past += 1;
+        self.doom = None;
+        self.era = 0;
+        self.marks = self.tools.clone();
     }
 
     /// 새로 읽은 사실로 점수를 매긴다.
@@ -69,7 +142,7 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn new(folder: &Path) -> Self {
+    pub fn new(folder: &std::path::Path) -> Self {
         Self {
             path: folder.join("town.json"),
             saved: None,
@@ -78,8 +151,9 @@ impl Store {
 
     /// 저장 파일이 깨졌으면 바로 앞 저장본을 쓴다. 둘 다 없거나 깨졌으면 새로 시작한다.
     pub fn load(&mut self, now: i64) -> Ledger {
-        let read =
-            |path: &Path| -> Option<Ledger> { serde_json::from_slice(&fs::read(path).ok()?).ok() };
+        let read = |path: &std::path::Path| -> Option<Ledger> {
+            serde_json::from_slice(&fs::read(path).ok()?).ok()
+        };
         if let Some(ledger) = read(&self.path) {
             self.saved = Some(ledger.clone());
             return ledger;
@@ -100,7 +174,7 @@ impl Store {
 }
 
 /// 임시 파일에 다 쓴 뒤 바꿔 넣는다. 앞 내용은 `.bak.json`으로 남긴다.
-pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
     use io::Write;
     let fresh = path.with_extension("new.json");
     let mut file = fs::File::create(&fresh)?;
@@ -139,7 +213,7 @@ mod tests {
     const OLD: &str = "2026-12-01T10:00:00.000Z";
     const SINCE: i64 = 1_797_000_000_000;
 
-    fn catch_up(ledger: &mut Ledger, path: &Path) {
+    fn catch_up(ledger: &mut Ledger, path: &std::path::Path) {
         let mut facts = Vec::new();
         let reading = ledger.files.entry("f".into()).or_default();
         while read(Program::Claude, path, reading, &mut facts) {}
@@ -204,6 +278,40 @@ mod tests {
         assert_eq!((ledger.points, ledger.built, ledger.damage), (11, 10, 1));
         ledger.count(&vec![(0, Fact::Turn(2))]);
         assert_eq!((ledger.points, ledger.built, ledger.damage), (12, 12, 0));
+    }
+
+    #[test]
+    fn chooses_a_path_by_what_was_done_in_the_last_era() {
+        let mut ledger = Ledger::default();
+        ledger.tools.insert(Spot::Run, 60);
+        ledger.tools.insert(Spot::Edit, 10);
+        ledger.choose_path(1);
+        assert_eq!(ledger.path, Path::Edit);
+        // 같은 시대에는 바뀌지 않고, 다음 시대에는 그동안 새로 한 일만 본다.
+        ledger.tools.insert(Spot::Run, 200);
+        ledger.choose_path(1);
+        assert_eq!(ledger.path, Path::Edit);
+        ledger.choose_path(2);
+        assert_eq!(ledger.path, Path::Run);
+        ledger.choose_path(3);
+        assert_eq!(ledger.path, Path::Run);
+    }
+
+    #[test]
+    fn restarts_without_losing_points() {
+        let mut ledger = Ledger {
+            points: 2_100,
+            built: 2_098,
+            damage: 2,
+            doom: Some(1),
+            ..Ledger::default()
+        };
+        ledger.restart();
+        assert_eq!(
+            (ledger.points, ledger.base, ledger.built),
+            (2_100, 2_100, 2_100)
+        );
+        assert_eq!((ledger.damage, ledger.past, ledger.doom), (0, 1, None));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 /** 잠깐 나타났다 사라지는 것들: 먼지, 불꽃놀이, 연기, 화살과 포탄. */
-import { BAYER, GY, RISE, clamp, noise } from "./art";
+import { GY, RISE, clamp, noise } from "./art";
 
 type Kind = "dust" | "burst" | "smoke" | "soot" | "arrow" | "stone" | "spark" | "tracer" | "shell" | "bomb" | "blast";
 type Effect = { kind: Kind; x: number; y: number; toX: number; toY: number; born: number; life: number; seed: number };
@@ -19,7 +19,7 @@ export class Effects {
   }
 
   add(kind: Kind, x: number, y: number, life: number, now: number, delay = 0, toX = x, toY = y) {
-    if (this.list.length < 160) this.list.push({ kind, x, y, toX, toY, born: now + delay, life, seed: this.seed++ });
+    if (this.list.length < 200) this.list.push({ kind, x, y, toX, toY, born: now + delay, life, seed: this.seed++ });
   }
 
   draw(ctx: CanvasRenderingContext2D, now: number, night: boolean) {
@@ -65,7 +65,9 @@ export class Effects {
       } else if (e.kind === "bomb") {
         dot(e.x + (e.toX - e.x) * age, e.y + (e.toY - e.y) * age * age, "#2b2a30", 2, 4);
       } else if (e.kind === "smoke" || e.kind === "soot") {
-        const r = 1.2 + age * 2.6;
+        // 부풀다가 잦아들며 옅어진다.
+        const r = age < 0.5 ? 1.2 + age * 3 : 2.7 * (1.45 - age * 0.9);
+        ctx.globalAlpha = 0.85 * (1 - age * 0.75);
         const cx = e.x + age * 11;
         const cy = e.y - age * 17;
         const shade = Math.min(2, Math.floor(age * 3));
@@ -73,8 +75,9 @@ export class Effects {
         for (let j = -4; j <= 4; j++)
           for (let i = -4; i <= 4; i++) {
             const [x, y] = [Math.round(cx + i), Math.round(cy + j)];
-            if (i * i + j * j <= r * r && y >= 0 && BAYER[(y & 3) * 4 + (x & 3)] > age * 0.95) dot(x, y, color);
+            if (i * i + j * j <= r * r && y >= 0) dot(x, y, color);
           }
+        ctx.globalAlpha = 1;
       } else {
         const x = e.x + (e.toX - e.x) * age;
         const high = (e.kind === "arrow" ? 34 : 26) * age * (1 - age);

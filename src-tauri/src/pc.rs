@@ -1,5 +1,6 @@
-//! CPU, 메모리, 네트워크가 얼마나 바쁜지. 풍경이 쓰는 네 단계와 트레이 설명에 쓸 숫자만 낸다.
+//! CPU, 메모리, GPU, 네트워크가 얼마나 바쁜지. 풍경이 쓰는 네 단계와, 전광판과 트레이에 쓸 숫자를 낸다.
 
+use crate::gpu::Gpu;
 use serde::Serialize;
 use std::time::{Duration, Instant};
 use sysinfo::{Networks, System};
@@ -11,8 +12,11 @@ const EVERY: Duration = Duration::from_secs(5);
 pub struct Levels {
     pub cpu: u8,
     pub memory: u8,
+    pub gpu: Option<u8>,
     pub down: u8,
     pub up: u8,
+    /// CPU %, 메모리 %, GPU %, 초당 받은 양과 보낸 양(0.1MB).
+    pub now: (u32, u32, Option<u32>, u32, u32),
 }
 
 pub struct Pc {
@@ -21,6 +25,8 @@ pub struct Pc {
     read: Option<Instant>,
     /// CPU %, 메모리 %, 초당 받은 바이트, 초당 보낸 바이트.
     values: [f64; 4],
+    gpu: Option<Gpu>,
+    gpu_value: Option<f64>,
 }
 
 fn level(value: f64, steps: [f64; 3]) -> u8 {
@@ -33,6 +39,8 @@ impl Pc {
             source: System::new().ok().zip(Networks::new().ok()),
             read: None,
             values: [0.0; 4],
+            gpu: Gpu::new(),
+            gpu_value: None,
         }
     }
 
@@ -47,6 +55,7 @@ impl Pc {
         system.refresh_cpu_usage();
         system.refresh_memory();
         networks.refresh(true);
+        let gpu = self.gpu.as_mut().and_then(Gpu::read);
         self.read = Some(Instant::now());
         // 첫 번째는 비교할 앞 값이 없다. 오래 쉬었다면 그동안의 합이라 역시 쓰지 않는다.
         let Some(elapsed) = elapsed.filter(|elapsed| *elapsed < EVERY * 3) else {
@@ -67,6 +76,7 @@ impl Pc {
         for (value, now) in self.values.iter_mut().zip(now) {
             *value = (*value + now) / 2.0;
         }
+        self.gpu_value = gpu.map(|now| (self.gpu_value.unwrap_or(now) + now) / 2.0);
     }
 
     pub fn levels(&self) -> Levels {
@@ -75,15 +85,26 @@ impl Pc {
         Levels {
             cpu: level(cpu, [15.0, 45.0, 80.0]),
             memory: level(memory, [50.0, 75.0, 90.0]),
+            gpu: self.gpu_value.map(|gpu| level(gpu, [15.0, 45.0, 80.0])),
             down: level(down, NETWORK),
             up: level(up, NETWORK),
+            now: (
+                cpu.round() as u32,
+                memory.round() as u32,
+                self.gpu_value.map(|gpu| gpu.round() as u32),
+                (down / 1e5).round() as u32,
+                (up / 1e5).round() as u32,
+            ),
         }
     }
 
     pub fn summary(&self) -> String {
         let [cpu, memory, down, up] = self.values;
+        let gpu = self
+            .gpu_value
+            .map_or(String::new(), |gpu| format!(" · GPU {gpu:.0}%"));
         format!(
-            "CPU {cpu:.0}% · 메모리 {memory:.0}% · ↓{:.1} ↑{:.1} MB/s",
+            "CPU {cpu:.0}% · 메모리 {memory:.0}%{gpu} · ↓{:.1} ↑{:.1} MB/s",
             down / 1e6,
             up / 1e6
         )
