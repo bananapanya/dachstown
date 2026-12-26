@@ -10,7 +10,7 @@ export type Session = {
   error: boolean;
   pups: number;
 };
-export type Battle = { id: number; level: number; phase: "fight" | "won" | "left" };
+export type Disaster = { kind: "fire" | "hurricane"; id: number; level: number; phase: "active" | "resolved" | "expired" };
 /** 0~3단계. `now`는 CPU %, 메모리 %, GPU %, 초당 받은 양과 보낸 양(0.1MB)이다. */
 export type Pc = { cpu: number; memory: number; gpu: number | null; down: number; up: number; now: [number, number, number | null, number, number] };
 export type View = {
@@ -22,14 +22,13 @@ export type View = {
   built: number;
   /** 다 고치기까지 남은 턴. 1~3은 집, 4~6은 상징 건물이다. */
   damage: number;
-  trophies: number;
   path: Path;
   /** 앞서 끝난 문명의 수. */
   past: number;
   /** 세상의 끝이 시작된 시각. */
   doom: number | null;
   dogs: Session[];
-  battle: Battle | null;
+  event: Disaster | null;
   pc: Pc | null;
   options: { era: string; time: string; weather: string; pc: boolean; board: boolean };
 };

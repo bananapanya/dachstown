@@ -1,12 +1,15 @@
+import { Garden } from "./garden";
+import { skyMotion, driftingLeaves } from "./atmosphere";
 /** 띠에 마을을 그린다. 배경은 가끔만 새로 만들고, 그 위에 움직이는 것을 얹는다. */
 import { ART, ERAS, GY, H, RISE, Sheet, bellLane, clamp, noise, pen, type Rgb } from "./art";
-import { ARRIVE, War } from "./battle";
-import { drawBoard } from "./board";
+import { Hazards } from "./disaster";
+import { celebrate, festivalAt, greeting } from "./festival";
+import { drawBoard, BOARD_SPACE } from "./board";
 import { Dogs, type Scene } from "./dogs";
 import { Doom } from "./doom";
 import { Effects } from "./effects";
 import { Folk } from "./folk";
-import { LANDMARK, Land, SEA, eraOf, nextEra, type Plan } from "./land";
+import { LANDMARK, Land, RAIL, SEA, eraOf, nextEra, type Plan } from "./land";
 import { daylight, lightAt, type Light, type Weather } from "./sky";
 import type { View } from "./state";
 
@@ -21,9 +24,10 @@ const BURN = 40_000;
 const canvas = document.getElementById("strip") as HTMLCanvasElement;
 const ctx = pen(canvas);
 const land = new Land();
+const garden = new Garden();
 const dogs = new Dogs();
 const folk = new Folk();
-const war = new War();
+const hazards = new Hazards();
 const doom = new Doom();
 const effects = new Effects();
 /** 밤에 어두워지는 벌, 닥스가 묻히지 않게 덜 어두워지는 벌, 늘 밝은 벌. */
@@ -39,14 +43,16 @@ let composed = -1e9;
 let livelyUntil = 0;
 /** 화면에 보이는 마을. 실제 값을 연출에 맞춰 뒤따라간다. */
 let shown: Plan = { era: "", points: -1, damage: 0, path: "read", ruin: 0 };
-let nextFall = 0;
+let nextFall = 0,
+  hitAt = 0;
 let burning: { x: number; w: number; lane: number; until: number }[] = [];
 
 /** 1도트가 물리 픽셀의 정수배가 되게 맞춘다. 배율 125%에서 2.5픽셀이 되면 도트 크기가 들쭉날쭉해진다. */
 function layout() {
   if (!view) return;
   const scale = window.devicePixelRatio;
-  const { dot } = view;
+  // 확대해도 부두와 상태판 사이에 앞쪽 항로를 확보한다.
+  const dot = Math.min(view.dot, (window.innerWidth * scale) / 920);
   const width = Math.max(1, Math.ceil((window.innerWidth * scale) / dot));
   canvas.width = width;
   canvas.height = H;
@@ -100,11 +106,25 @@ function follow(now: number) {
   const first = shown.points < 0;
   const target = view!.damage;
   let damage = shown.damage;
-  const fighting = war.battle?.phase === "fight" && war.age(now) < ARRIVE;
-  if (first || target < damage) damage = target;
-  else if (target > damage && !fighting && now >= nextFall) {
-    damage++;
-    nextFall = now + 900;
+  hazards.vortex?.track(land, now, damage, target);
+  const approaching = hazards.approaching(now);
+  if (first || shown.era === "" || doom.active) {
+    damage = target;
+    hitAt = nextFall = 0;
+  } else if (target <= damage) {
+    hitAt = 0;
+    if (target < damage && now >= nextFall) {
+      damage = Math.max(target, damage - 0.25);
+      nextFall = now + 280;
+    }
+  } else if (!approaching && now >= nextFall) {
+    if (!hitAt && hazards.active) {
+      hitAt = now + 650;
+    } else if (now >= hitAt) {
+      damage = Math.min(target, Math.floor(damage) + 1);
+      hitAt = 0;
+      nextFall = now + 500;
+    }
   }
   const next = { ...wanted(), damage, ruin: doom.ruin(now) };
   if ((Object.keys(next) as (keyof Plan)[]).every((k) => next[k] === shown[k])) return;
@@ -130,9 +150,16 @@ function follow(now: number) {
     if (!was || (was.ruined && !s.ruined)) {
       effects.add("spark", middle, GY + (s.piece.lane ?? 0), 1600, now);
       burning = burning.filter((b) => b.x !== s.x);
-    } else if (s.ruined && !was.ruined) {
+    } else if (s.up > was.up) {
+      burning = burning.filter((b) => b.x !== s.x);
+      effects.add("spark", middle, GY + (s.piece.lane ?? 0) - s.up * s.piece.h, 650, now);
+    } else if (s.ruined && s.up < was.up) {
+      if (!was.ruined) hazards.vortex?.lift(was, now);
+      const foot = GY + (s.piece.lane ?? 0);
+      effects.add("debris", middle, foot, 1350, now, 0, s.piece.w, (foot - s.piece.y) * was.up);
+      burning = burning.filter((b) => b.x !== s.x);
       effects.collapse(s.x, s.piece.w, now);
-      burning.push({ x: s.x, w: s.piece.w, lane: s.piece.lane ?? 0, until: now + BURN });
+      if (hazards.fire) burning.push({ x: s.x, w: s.piece.w, lane: s.piece.lane ?? 0, until: now + BURN });
     }
   }
 }
@@ -146,7 +173,8 @@ function receive(next: View) {
   view = next;
   doom.sync(next.doom, now);
   if (resized) layout();
-  war.sync(next.battle, shown.era || eraOf(next.built), land, now, effects);
+  hazards.sync(next.event, now);
+  if (!hazards.fire) burning = [];
   follow(now);
   dogs.sync(next.dogs, land, now, first);
   if (gained) {
@@ -176,49 +204,68 @@ function frame() {
   last = now;
   tick++;
   follow(now);
-  const { options, trophies, path, past } = view!;
+  const { options, path, past } = view!;
   const pc = options.pc ? view!.pc : null;
   const quick = options.time === "cycle" || options.weather === "cycle";
   if (now - composed > (doom.busy(now) ? 600 : quick ? 3000 : 10_000)) compose(now);
 
-  war.update(land, now, dt, effects);
   doom.update(land, now, effects);
   burning = burning.filter((b) => now < b.until);
   const scene: Scene = {
+    right: Math.max(24, land.width - (options.board ? BOARD_SPACE : 0)),
     land,
     now,
     dt,
     tick,
-    front: war.front(land),
     fires: burning.map((b) => b.x),
     site: land.site ? land.site.x : null,
-    shelter: doom.active ? 100 : null,
+    shelter: doom.active || hazards.storm ? 100 : null,
   };
-  folk.update(land, now, dt, light.dark, weather, war.battle?.phase === "fight" || doom.active, war.atSea, pc);
+  const seaClosed = doom.busy(now) || hazards.storm || shown.points < 4;
+  folk.update(land, now, dt, light.dark, weather, hazards.active || doom.active, seaClosed, pc);
   dogs.update(scene);
 
   ctx.clearRect(0, 0, land.width, H);
   ctx.drawImage(land.canvas, 0, 0);
+  if (!doom.busy(now) && !hazards.storm) skyMotion(ctx, land, light, weather, now);
   water();
+  // 충돌 뒤에는 폐허와 먼지층만 그린다. 통신량과 상관없이 모든 운항을 중단한다.
+  if (doom.impacted(now)) {
+    ctx.drawImage(land.front, 0, 0);
+    ctx.drawImage(land.canopy, 0, 0);
+    if (options.board) drawBoard(ctx, land.width, shown.era, view!.pc, view!.dogs);
+    doom.draw(ctx, land, now);
+    return;
+  }
+  if (shown.ruin < 0.45)
+    garden.draw(ctx, sheet, land, shown.era, shown.points, now, light, weather === "snow", doom.active || hazards.active);
   machines(now, pc?.cpu ?? 1);
-  folk.drawSea(ctx, sheet, land, tick, light.dark);
+  if (!doom.active && !hazards.active) builders(now);
+  if (!seaClosed) folk.drawSea(ctx, sheet, land, tick, light.dark);
+  if (!seaClosed) folk.drawFerry(ctx, hero, land, scene.right, now, light.dark);
   if (pc?.gpu) energy(now, pc.gpu);
   if (past > 0) sheet.draw(ctx, "relic", 0, 4, 13);
-  if (trophies > 0) for (let i = 0; i < Math.min(3, trophies); i++) sheet.draw(ctx, "skull", 0, land.x(land.era.bell) + 26 + i * 17);
+  const event = doom.busy(now) || hazards.active ? null : festivalAt(new Date());
+  if (event) celebrate(ctx, land, now, effects, event);
   folk.draw(ctx, sheet, tick, true);
   ctx.drawImage(land.front, 0, 0);
-  if (shown.ruin < 0.5) cargo(pc?.memory ?? 1);
-  if (land.era.path === "road") traffic(now, dt, war.battle?.phase === "fight" || doom.active);
+  if (shown.ruin < 0.5 && shown.points >= 2) cargo(pc?.memory ?? 1);
+  if (land.era.path === "road" && land.standing.some((s) => s.piece.name === "tunnel"))
+    traffic(now, dt, hazards.active || doom.active);
   folk.drawCarts(ctx, sheet, land, path, tick);
   folk.draw(ctx, sheet, tick, false);
+  ctx.drawImage(land.canopy, 0, 0);
   fires(now, pc?.cpu ?? 1);
-  war.draw(ctx, sheet, hero, glow, now, tick);
+  hazards.draw(ctx, land, now);
   effects.draw(ctx, now, light.dark > 0.6);
   ctx.drawImage(land.bell, 0, 0);
   bell(now);
+  if (!doom.busy(now) && !hazards.storm && event !== "spring" && weather !== "snow") driftingLeaves(ctx, land, now, light.dark);
   dogs.draw(ctx, hero, scene, effects);
-  if (view!.pc && options.board) drawBoard(ctx, land.width, land.era, view!.pc);
+  if (!doom.active && !hazards.active) dogs.bubbles(ctx, scene, greeting(event, now));
+  if (options.board) drawBoard(ctx, land.width, shown.era, view!.pc, view!.dogs);
   if (doom.busy(now)) doom.draw(ctx, land, now);
+  else if (hazards.storm) return;
   else if (weather === "rain") rain(now);
   else if (weather === "snow") snow(now);
   else if (light.dark > 0.75) fireflies();
@@ -239,9 +286,61 @@ function water() {
   for (let i = 0; i < 5; i++) ctx.fillRect(66 + (i % 3), 22 + RISE + ((tick * 2 + i * 7) % 31), 1, 2);
 }
 
+/** 건설과 재난 복구. 발판 위 인부와 자재가 현재 공사 높이를 따라간다. */
+function builders(now: number) {
+  const site = land.standing.find((s) => s.ruined && s.up > 0 && s.up < 1) ?? land.site;
+  if (!site || site.piece.h < 8 || site.piece.w < 9) return;
+  const { piece: p, x, up } = site;
+  const foot = GY + (p.lane ?? 0);
+  const y = foot - Math.floor((foot - p.y) * up);
+  const worker = Math.round(x + 2 + (p.w - 8) * (0.5 + 0.5 * Math.sin(now / 3200)));
+  ctx.fillStyle = "#633f35";
+  ctx.fillRect(worker - 2, y, 10, 2);
+  sheet.draw(ctx, "man/" + shown.era + "/0", tick >> 1, worker, y - GY);
+  ctx.fillStyle = "#ffcb36";
+  ctx.fillRect(worker - 1, y - 9, 6, 2);
+  const hook = Math.round(3 + Math.sin(now / 640) * 2);
+  ctx.fillStyle = "#664431";
+  ctx.fillRect(worker + 5, y - hook, 1, hook);
+  ctx.fillStyle = "#c6d2d9";
+  ctx.fillRect(worker + 4, y - hook, 4, 2);
+  if (land.era.path === "road") {
+    const mast = x + 2,
+      top = Math.max(4, p.y - 6);
+    const end = x + p.w - 2;
+    ctx.fillStyle = "#e59830";
+    ctx.fillRect(mast, top, 2, foot - top);
+    ctx.fillRect(mast - 4, top, p.w + 4, 2);
+    ctx.fillStyle = "#4d4953";
+    ctx.fillRect(mast - 4, top + 2, 5, 3);
+    const lift = Math.round((y - top - 5) * (0.5 + 0.45 * Math.cos(now / 1200)));
+    ctx.fillRect(end, top + 2, 1, lift);
+    ctx.fillStyle = "#b96736";
+    ctx.fillRect(end - 3, top + lift + 2, 6, 3);
+  } else {
+    ctx.fillStyle = "#e5a257";
+    for (let j = 0; j < 3; j++) ctx.fillRect(x - 1, foot - 2 - j * 2, 6 - j, 1);
+  }
+}
 /** 도는 것과 굴뚝. CPU가 바쁠수록 빠르고 짙다. */
 function machines(now: number, cpu: number) {
   for (const s of land.standing) {
+    if (s.piece.name === "lighthouse" && s.up === 1 && !s.ruined) {
+      const x = s.x + 7;
+      if (shown.era === "medieval") {
+        ctx.fillStyle = tick % 3 ? "#ffb320" : "#ff7331";
+        ctx.fillRect(x - 1, GY - 31 - (tick % 3), 2, 4 + (tick % 3));
+        ctx.fillStyle = "#fff178";
+        ctx.fillRect(x, GY - 29, 1, 3);
+      } else if (shown.era === "modern") {
+        const reach = Math.round(43 * Math.cos(now / 1250));
+        ctx.fillStyle = "rgba(255,242,176,0.42)";
+        for (let i = 0; i < Math.abs(reach); i++) {
+          const r = Math.floor(i / 9);
+          ctx.fillRect(x + Math.sign(reach) * i, GY - 24 - r, 1, r * 2 + 1);
+        }
+      }
+    }
     const { rotor, smoke } = s.piece;
     if (rotor && !s.ruined) {
       const turn = Math.floor((now / 1000) * [0.7, 1.6, 4, 8][cpu]);
@@ -254,28 +353,56 @@ function machines(now: number, cpu: number) {
       for (const [x, y] of smoke) effects.add("smoke", s.x + x - s.piece.x, y, 2600, now);
     }
   }
-  if (land.era.path !== "road") return;
+  if (land.era.path !== "road" || !land.standing.some((s) => s.piece.name === "tunnel" && !s.ruined)) return;
   const t = now / 1000;
-  // 기차는 역에 서 있다가 터널로 들어갔다 나온다.
-  const trip = t % 70;
-  const away = trip < 45 ? 0 : trip < 52 ? (trip - 45) * 14 : trip < 63 ? 98 : (70 - trip) * 14;
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(106, 0, 200, H);
-  ctx.clip();
-  if (!shown.ruin) sheet.draw(ctx, "train", 0, 112 - away);
-  ctx.restore();
+  if (!shown.ruin) {
+    // 도착 때 감속하고 출발 때 가속한다. 정차 중에는 문이 열리고 출발 직전 신호가 바뀐다.
+    const trip = t % 28;
+    const travel = clamp(trip < 9 ? (9 - trip) / 9 : (trip - 15) / 9);
+    const x = Math.round(RAIL.stop - 74 * travel ** 1.6);
+    const y = GY + RAIL.level;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(RAIL.mouth, 0, RAIL.end - RAIL.mouth, y);
+    ctx.clip();
+    sheet.draw(ctx, "train", 0, x, RAIL.level);
+    if (trip > 9.3 && trip < 14.2) {
+      for (const door of [124, 146, 167]) {
+        ctx.fillStyle = "#28364b";
+        ctx.fillRect(door, y - 7, 4, 6);
+        ctx.fillStyle = "#ffce79";
+        ctx.fillRect(door + 1, y - 6, 2, 5);
+      }
+    }
+    ctx.restore();
+    if (!doom.active && !hazards.active) {
+      // 계단에서 기다리던 승객과 반대쪽 문에서 내리는 승객.
+      if (trip < 12) {
+        const walk = clamp((trip - 1) / 7);
+        sheet.draw(ctx, `man/${shown.era}/0`, walk < 1 ? tick >> 1 : 0, 174 - 29 * walk, RAIL.level + 2 + 6 * clamp(1 - walk * 4), true);
+      }
+      if (trip > 10 && trip < 16) {
+        const walk = (trip - 10) / 6;
+        sheet.draw(ctx, `man/${shown.era}/4`, tick >> 1, 165 + 10 * walk, RAIL.level + 2 + 6 * clamp(walk * 1.5 - 0.5));
+      }
+    }
+    ctx.fillStyle = "#222a38";
+    ctx.fillRect(116, y - 12, 1, 13);
+    ctx.fillRect(115, y - 13, 3, 5);
+    ctx.fillStyle = trip >= 14 && trip < 24 ? "#75ff9b" : "#ff593d";
+    ctx.fillRect(116, y - 12, 1, 2);
+  }
   const flight = (t % 80) * 34;
   if (flight < land.width && !doom.busy(now)) sheet.draw(ctx, "plane", 0, land.width - flight, -40 - RISE / 2 + (flight / land.width) * 6, true);
 }
 const smoked = new Map<object, number>();
 
-/** 전투 중에 서둘러 빠져나간 거리와, 빠져나가서 아직 돌아오지 않은 차. */
+/** 재난 중에 서둘러 빠져나간 거리와, 빠져나가서 아직 돌아오지 않은 차. */
 let rush = 0;
 const fled = new Set<number>();
 
-function traffic(now: number, dt: number, fight: boolean) {
-  if (fight && fled.size < 6) rush += 90 * dt;
+function traffic(now: number, dt: number, evacuating: boolean) {
+  if (evacuating && fled.size < 6) rush += 90 * dt;
   // 산 어귀의 터널에서 나와 마을을 지나 다리 건너 항구로 들어간다.
   const [from, to] = [104, land.bridgeEnd ?? land.shore];
   const t = now / 1000;
@@ -289,7 +416,7 @@ function traffic(now: number, dt: number, fight: boolean) {
     const left = i % 2 === 1;
     const at = (t * (13 + i * 2) + i * lane * 0.23 + rush) % (lane + 200);
     if (at > lane) {
-      if (fight) fled.add(i);
+      if (evacuating) fled.add(i);
       else fled.delete(i);
     }
     if (at > lane || fled.has(i)) return [];
@@ -323,24 +450,30 @@ function cargo(memory: number) {
   let placed = 0;
   for (let row = 0; placed < count; row++) {
     const wide = memory === 3 ? 5 - row : 3 - row;
-    for (let i = 0; i < Math.max(1, wide) && placed < count; i++, placed++) sheet.draw(ctx, sprite, i + row, land.x(x) + (i + row / 2) * w, 8 - row * (sprite === "crate" ? 5 : 4));
+    for (let i = 0; i < Math.max(1, wide) && placed < count; i++, placed++)
+      sheet.draw(ctx, sprite, i + row, land.x(x) + (i + row / 2) * w, 8 - row * (sprite === "crate" ? 5 : 4));
   }
 }
 
 function fires(now: number, cpu: number) {
   const beat = tick >> 1;
   const fire = land.era.fire;
-  if (fire && !shown.ruin) {
+  if (fire && shown.points > 0 && !shown.ruin) {
     const size = fire[1] ? ["small", "mid", "mid", "big"][cpu] : "small";
     const w = { small: 4, mid: 8, big: 14 }[size]!;
     glow.draw(ctx, `glow/fire/${size}`, beat, land.x(fire[0]) + 5 - w / 2, fire[2] - 1);
   }
   for (const b of burning) {
     const left = (b.until - now) / BURN;
-    const size = left > 0.55 ? "big" : left > 0.25 ? "mid" : "small";
-    // 성벽처럼 긴 것은 군데군데만 탄다.
-    const step = Math.max(15, b.w / 6);
-    for (let x = 2; x < b.w - 4; x += step) glow.draw(ctx, `glow/fire/${size}`, beat + Math.round(x), b.x + x, b.lane - 2);
+    const count = Math.min(5, Math.ceil(b.w / 24));
+    for (let i = 0; i < count; i++) {
+      const heat = left * (0.46 + 0.54 * noise(b.x, i, 645)) + 0.09 * Math.sin(now / 240 + i);
+      const size = heat > 0.76 ? "big" : heat > 0.4 ? "mid" : "small";
+      const u = (i + 0.22 + 0.52 * noise(i, b.x, 646)) / count;
+      const dx = Math.max(0, b.w - (size === "big" ? 14 : 8)) * u;
+      const height = 2 + Math.floor(noise(i, b.x, 647) * 5);
+      glow.draw(ctx, "glow/fire/" + size, beat + i, b.x + dx, b.lane - height);
+    }
     if (tick % 6 === 0) effects.add("soot", b.x + b.w / 2, GY + b.lane - 14, 2400, now);
   }
 }
@@ -404,19 +537,35 @@ function fireflies() {
   const to = land.x(land.era.city[0]) - 8;
   for (let i = 0; i < 16; i++) {
     if (noise(i, tick >> 3, 462) < 0.45) continue;
-    ctx.fillRect(Math.round(150 + noise(i, 1, 463) * (to - 150) + Math.sin(tick / 20 + i) * 5), Math.round(GY - 4 - noise(i, 2, 463) * 9 + Math.sin(tick / 13 + i * 2) * 2), 1, 1);
+    ctx.fillRect(
+      Math.round(150 + noise(i, 1, 463) * (to - 150) + Math.sin(tick / 20 + i) * 5),
+      Math.round(GY - 4 - noise(i, 2, 463) * 9 + Math.sin(tick / 13 + i * 2) * 2),
+      1,
+      1,
+    );
   }
 }
 
 function schedule(wait?: number) {
   clearTimeout(timer);
   if (!view?.visible) return;
-  const lively = dogs.busy || war.busy || effects.busy || burning.length > 0 || view.damage !== shown.damage || weather === "rain" || doom.busy(performance.now()) || performance.now() < livelyUntil;
+  const lively =
+    dogs.busy ||
+    hazards.active ||
+    effects.busy ||
+    burning.length > 0 ||
+    view.damage !== shown.damage ||
+    weather === "rain" ||
+    doom.busy(performance.now()) ||
+    performance.now() < livelyUntil;
   const still = weather === "snow" ? SNOW_MS : IDLE_MS;
-  timer = setTimeout(() => {
-    frame();
-    schedule();
-  }, wait ?? (lively ? BUSY_MS : still));
+  timer = setTimeout(
+    () => {
+      frame();
+      schedule();
+    },
+    wait ?? (lively ? BUSY_MS : still),
+  );
 }
 
 window.addEventListener("resize", () => {

@@ -1,6 +1,6 @@
 //! 트레이에서 고르는 보기 옵션. 보이는 것만 바꾸고 점수에는 영향이 없다.
 
-use crate::{ledger, war::Often};
+use crate::{disaster::Often, ledger};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 
@@ -13,7 +13,8 @@ pub struct Options {
     pub era: String,
     pub time: String,
     pub weather: String,
-    pub war: Often,
+    #[serde(alias = "war")]
+    pub disaster: Often,
     pub pc: bool,
     /// 항구 전광판에 PC 지표를 숫자로 적는다.
     pub board: bool,
@@ -28,7 +29,7 @@ impl Default for Options {
             era: auto(),
             time: auto(),
             weather: auto(),
-            war: Often::Normal,
+            disaster: Often::Normal,
             pc: true,
             board: true,
             show: true,
@@ -59,8 +60,8 @@ impl Options {
             "era" => self.era = value.into(),
             "time" => self.time = value.into(),
             "weather" => self.weather = value.into(),
-            "war" => {
-                self.war = match value {
+            "disaster" => {
+                self.disaster = match value {
                     "more" => Often::More,
                     "off" => Often::Off,
                     _ => Often::Normal,
@@ -86,7 +87,7 @@ impl Options {
             "era" => &self.era,
             "time" => &self.time,
             "weather" => &self.weather,
-            _ => match self.war {
+            _ => match self.disaster {
                 Often::Normal => "normal",
                 Often::More => "more",
                 Often::Off => "off",

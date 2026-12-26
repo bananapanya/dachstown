@@ -8,7 +8,7 @@ x는 960도트 시안 기준이다. 넓은 화면에서 어디가 늘어나는�
 """
 import json, random
 import mockup as m
-import motion, war
+import motion, war, architecture
 from mockup import *
 from motion import dog as moving_dog, pup as moving_pup, treb
 ROOT = OUT.parents[1]
@@ -385,8 +385,18 @@ def pieces(atlas):
     eras = {}
     for era, info in ERAS.items():
         out = []
-        for p in info['fn']():
-            body, lit, x, y, glows, smoke = capture(p['fn'])
+        # 산기슭 작업장은 화면 폭에 따라 늘어나는 숲의 왼쪽에 고정한다.
+        sites = [('outpost', 19, 42, 32 if era != 'camp' else 22, -2)]
+        if era in ('camp','village','medieval'):
+            sites.append(('yard', 151, 25, 15, 2))
+        for p in info['fn']() + [dict(name=n, at=AT[era], lane=lane, site=(x,GY-h,w,h)) for n,x,w,h,lane in sites]:
+            if 'site' in p:
+                drawing = architecture.render(era, p, *p['site'])
+            else:
+                original = capture(p['fn'])
+                bounds = (original[2], original[3], original[0].shape[1], original[0].shape[0])
+                drawing = architecture.render(era, p, *bounds) or original
+            body, lit, x, y, glows, smoke = drawing
             has = lit[..., 3].any(); q = atlas.add(np.vstack([body, lit]) if has else body)
             e = dict(name=p['name'], at=p['at'], x=x, y=y, w=body.shape[1], h=body.shape[0], src=q)
             if has: e['lit'] = 1

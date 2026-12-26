@@ -55,8 +55,8 @@ fn groups() -> [(&'static str, &'static str, Choices); 5] {
             ]),
         ),
         (
-            "war",
-            "침공",
+            "disaster",
+            "재난",
             list(&[("normal", "기본"), ("more", "자주"), ("off", "끄기")]),
         ),
     ]
@@ -75,7 +75,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
     let board = CheckMenuItem::with_id(
         app,
         "board",
-        "지표 전광판 (CPU·GPU·메모리·네트워크)",
+        "에이전트·PC 상태판",
         true,
         options.board,
         None::<&str>,

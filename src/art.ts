@@ -63,9 +63,18 @@ ART.mountain.y += RISE;
 for (const box of Object.values(ART.trees)) box[5] += RISE;
 /** 종이 땅에서 앞으로 나온 도트. 승인을 기다리는 신호라 늘 보이는 앞쪽에 둔다. 찻길이 있으면 이쪽 인도다. */
 export const bellLane = (era: Era) => (era.path === "road" ? 18 : 9);
+// 건물과 창문·굴뚝·효과가 같은 지면을 쓰도록 그림을 읽을 때 단차를 적용한다.
+function terrainLane(p: Piece) {
+  if (/^back\d|^tent[456]$/.test(p.name)) return -9 - Math.round(4 * Math.sin(p.x / 47) ** 2);
+  if (p.name === "wall") return -14;
+  if (/^(castle|palace|abbey|library|university|campus|dome)$/.test(p.name)) return -6;
+  if (/^(office[13]|flat[23]|arc[13]|house[24]|mansion[24]|hut[34]|tent3)$/.test(p.name)) return -3;
+  if (/^(hut[15]|house[15]|mansion[13])$/.test(p.name)) return 10;
+  return p.lane;
+}
 for (const era of Object.values(ART.eras))
   for (const piece of era.pieces) {
-    if (piece.name === "bell") piece.lane = bellLane(era);
+    piece.lane = piece.name === "bell" ? bellLane(era) : terrainLane(piece);
     const down = RISE + (piece.lane ?? 0);
     piece.y += down;
     for (const spot of [piece.rotor, ...(piece.glows ?? []), ...(piece.smoke ?? [])]) if (spot) spot[1] += down;

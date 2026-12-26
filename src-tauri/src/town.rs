@@ -1,4 +1,4 @@
-//! 세션 기록, 장부, 전쟁, PC 상태를 모아 화면에 보낼 마을의 현재 모습을 만든다.
+//! 세션 기록, 장부, 재난, PC 상태를 모아 화면에 보낼 마을의 현재 모습을 만든다.
 
 use crate::{
     agents::{
@@ -6,10 +6,10 @@ use crate::{
         files::{self, Folders, Live, Program, Status},
         hash,
     },
+    disaster::{Disaster, Hazards},
     ledger::{Ledger, Path as Way, Store},
     options::Options,
     pc::{Levels, Pc},
-    war::{Battle, War},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -26,7 +26,7 @@ const HIDDEN: Duration = Duration::from_secs(30);
 const SCAN: Duration = Duration::from_secs(30);
 /// 상태를 알리지 않는 세션은 이만큼 조용하면 쉬는 것으로 본다.
 const STALE: Duration = Duration::from_secs(600);
-/// 이보다 오래된 오류는 꺼져 있던 동안의 일이라 전투를 만들지 않는다.
+/// 이보다 오래된 오류는 꺼져 있던 동안의 일이라 재난을 만들지 않는다.
 const FRESH: i64 = 60_000;
 const DAY: i64 = 86_400_000;
 /// 가까운 미래도 다 자라면 이 점수에서 세상이 끝난다.
@@ -73,12 +73,11 @@ pub struct View {
     pub points: u32,
     pub built: u32,
     pub damage: u32,
-    pub trophies: u32,
     pub path: Way,
     pub past: u32,
     pub doom: Option<i64>,
     pub dogs: Vec<Dog>,
-    pub battle: Option<Battle>,
+    pub event: Option<Disaster>,
     pub pc: Option<Levels>,
     pub options: Options,
 }
@@ -87,7 +86,7 @@ pub struct Town {
     folders: Option<Folders>,
     store: Store,
     ledger: Ledger,
-    war: War,
+    disaster: Hazards,
     pc: Pc,
     dogs: Vec<Dog>,
     read: Option<Instant>,
@@ -100,7 +99,7 @@ pub fn now() -> i64 {
         .map_or(0, |at| at.as_millis() as i64)
 }
 
-/// 다음 큰 침공은 4~9일 뒤에 온다.
+/// 다음 큰 재난은 4~9일 뒤에 온다.
 fn next_raid(now: i64) -> i64 {
     now + 4 * DAY + (hash(&now.to_string()) % (5 * DAY as u64)) as i64
 }
@@ -116,7 +115,7 @@ impl Town {
             folders,
             store,
             ledger,
-            war: War::default(),
+            disaster: Hazards::default(),
             pc: Pc::new(),
             dogs: Vec::new(),
             read: None,
@@ -140,7 +139,7 @@ impl Town {
             // 저장하지 못해도 메모리의 마을은 계속된다. 다음 읽기에서 다시 저장한다.
             let _ = self.store.save(&self.ledger);
         }
-        if self.war.tick(now()) {
+        if self.disaster.tick(now()) {
             self.ledger.trophies += 1;
         }
         self.turn_age(now(), visible);
@@ -152,8 +151,8 @@ impl Town {
         match self.ledger.doom {
             Some(at) if now - at >= DOOM => self.ledger.restart(),
             Some(_) => {}
-            // 띠가 숨었거나 싸우는 중이면 기다린다. 한 번뿐인 장면이다.
-            None if grown >= END && visible && self.war.battle.is_none() => {
+            // 띠가 숨었거나 재난 진행 중이면 기다린다. 한 번뿐인 장면이다.
+            None if grown >= END && visible && self.disaster.event.is_none() => {
                 self.ledger.doom = Some(now);
             }
             None => self.ledger.choose_path(era_at(grown)),
@@ -189,7 +188,7 @@ impl Town {
             while files::read(program, &path, &mut reading, &mut facts) {}
             self.ledger.files.insert(files::key(&path), reading);
             self.ledger.count(&facts);
-            self.fight(&facts, options, now);
+            self.handle_hazards(&facts, options, now);
         }
         let ledger = &self.ledger;
         self.dogs = live.iter().map(|l| dog(l, ledger)).collect();
@@ -197,14 +196,14 @@ impl Town {
         let working = self.dogs.iter().any(|dog| dog.doing == Doing::Work);
         if working && now >= self.ledger.raid && self.ledger.doom.is_none() {
             self.ledger.raid = next_raid(now);
-            if options.war != crate::war::Often::Off {
+            if options.disaster != crate::disaster::Often::Off {
                 let level = 2 + u32::from(hash(&now.to_string()).is_multiple_of(3));
-                self.war.attack(level, now, &mut self.ledger.damage);
+                self.disaster.start(level, now, &mut self.ledger.damage);
             }
         }
     }
 
-    fn fight(&mut self, facts: &Facts, options: &Options, now: i64) {
+    fn handle_hazards(&mut self, facts: &Facts, options: &Options, now: i64) {
         if self.ledger.doom.is_some() {
             return;
         }
@@ -214,10 +213,10 @@ impl Town {
             }
             match fact {
                 Fact::Error(streak) => {
-                    self.war
-                        .error(*streak, options.war, now, &mut self.ledger.damage)
+                    self.disaster
+                        .error(*streak, options.disaster, now, &mut self.ledger.damage)
                 }
-                Fact::Ok | Fact::Turn(_) => self.war.success(now),
+                Fact::Ok | Fact::Turn(_) => self.disaster.success(now),
                 Fact::Tool(_) => {}
             }
         }
@@ -230,12 +229,11 @@ impl Town {
             points: self.ledger.points - self.ledger.base,
             built: self.ledger.built - self.ledger.base,
             damage: self.ledger.damage,
-            trophies: self.ledger.trophies,
             path: self.ledger.path,
             past: self.ledger.past,
             doom: self.ledger.doom,
             dogs: self.dogs.clone(),
-            battle: self.war.battle.clone(),
+            event: self.disaster.event.clone(),
             pc: (options.pc || options.board).then(|| self.pc.levels()),
             options: options.clone(),
         }
@@ -364,7 +362,7 @@ mod tests {
         let mut text = String::new();
         let mut step = |town: &mut Town, status: &str, line: &str| {
             session(status);
-            // 전투는 방금 일어난 일에만 벌어지므로 시각을 지금으로 적는다.
+            // 재난은 방금 일어난 일에만 벌어지므로 시각을 지금으로 적는다.
             text += &line.replace("NOW", &stamp(now()));
             text.push('\n');
             fs::write(claude.join("projects/p/s-1.jsonl"), &text).unwrap();
@@ -382,19 +380,19 @@ mod tests {
         assert!(step(&mut town, "busy", failed).dogs[0].error);
         step(&mut town, "busy", failed);
         let view = step(&mut town, "busy", failed);
-        assert_eq!(view.battle.unwrap().level, 3);
+        assert_eq!(view.event.unwrap().level, 3);
         assert_eq!(view.damage, 1);
         assert_eq!(step(&mut town, "waiting", "{}").dogs[0].doing, Doing::Wait);
         let view = step(&mut town, "idle", end);
         assert_eq!(view.dogs[0].doing, Doing::Idle);
         assert_eq!((view.points, view.built, view.damage), (1, 1, 0));
 
-        // 다시 켜도 점수가 같고, 지난 오류로 전투가 벌어지지 않는다.
+        // 다시 켜도 점수가 같고, 지난 오류로 재난이 벌어지지 않는다.
         let mut town = Town::new(&data, folders());
         town.update(&options, true);
         let view = town.view(&options, true, 2);
         assert_eq!(view.points, 1);
-        assert!(view.battle.is_none());
+        assert!(view.event.is_none());
         let _ = fs::remove_dir_all(root);
     }
 

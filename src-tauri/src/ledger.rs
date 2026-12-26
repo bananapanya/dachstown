@@ -51,7 +51,7 @@ pub struct Ledger {
     pub built: u32,
     pub damage: u32,
     pub trophies: u32,
-    /// 다음 큰 침공 시각.
+    /// 다음 큰 재난 시각.
     pub raid: i64,
     /// 지금 문명이 시작된 점수. `points`는 줄지 않고, 시대는 여기서부터 센다.
     pub base: u32,

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agents;
+mod disaster;
 mod fullscreen;
 mod gpu;
 mod ledger;
@@ -8,7 +9,6 @@ mod options;
 mod pc;
 mod town;
 mod tray;
-mod war;
 
 use agents::files::Folders;
 use options::Options;

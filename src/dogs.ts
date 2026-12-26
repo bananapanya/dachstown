@@ -37,7 +37,16 @@ type Dog = {
   pups: number[];
 };
 
-export type Scene = { land: Land; now: number; dt: number; tick: number; /** 싸움이 벌어지는 앞줄. */ front: number | null; /** 불이 난 자리. */ fires: number[]; /** 짓고 있는 자리. */ site: number | null; /** 세상이 끝나는 동안 숨을 자리. */ shelter: number | null };
+export type Scene = {
+  land: Land;
+  right: number;
+  now: number;
+  dt: number;
+  tick: number;
+  /** 불이 난 자리. */ fires: number[];
+  /** 짓고 있는 자리. */ site: number | null;
+  /** 세상이 끝나는 동안 숨을 자리. */ shelter: number | null;
+};
 
 export class Dogs {
   private list: Dog[] = [];
@@ -63,7 +72,21 @@ export class Dogs {
       const hats = HATS.map((_, i) => HATS[(seed + i) % HATS.length]);
       const hat = hats.find((h) => !used.includes(h)) ?? hats[0];
       const home = this.home(land, seed);
-      this.list.push({ session, seed, look: `dog/${session.codex ? "black" : "cream"}/${hat}`, x: home, target: home, lane: this.lane(land, seed, "home"), flip: false, goal: "home", moved: -SETTLE, idleSince: first ? now - NAP : now, carry: null, gone: false, pups: [] });
+      this.list.push({
+        session,
+        seed,
+        look: `dog/${session.codex ? "black" : "cream"}/${hat}`,
+        x: home,
+        target: home,
+        lane: this.lane(land, seed, "home"),
+        flip: false,
+        goal: "home",
+        moved: -SETTLE,
+        idleSince: first ? now - NAP : now,
+        carry: null,
+        gone: false,
+        pups: [],
+      });
     }
   }
 
@@ -85,7 +108,6 @@ export class Dogs {
   private lane(land: Land, seed: number, goal: string) {
     if (goal === "web") return 0;
     if (goal === "bell") return bellLane(land.era) + 1;
-    if (goal === "front") return 7;
     if (goal === "fire") return 2;
     return land.era.path === "road" ? 19 + (seed % 5) : 11 + (seed % 3) * 4;
   }
@@ -99,10 +121,7 @@ export class Dogs {
     if (scene.shelter !== null) return ["shelter", scene.shelter + (dog.seed % 40)];
     if (dog.carry === "plank" && scene.site !== null) return ["site", scene.site - 6];
     if (doing === "work" && spot) return [spot, land.x(era.spots[spot])];
-    if (scene.front !== null && doing === "idle") {
-      if (dog.seed % 2 && scene.fires.length) return ["fire", scene.fires[0] - 14];
-      return ["front", scene.front + 26];
-    }
+    if (doing === "idle" && scene.fires.length) return ["fire", scene.fires[0] - 14];
     // 생각하는 동안은 일하던 자리에 그대로 있는다.
     if (doing === "think") return dog.goal in era.spots ? [dog.goal, null] : ["plaza", land.x(era.spots.plaza)];
     // 쉴 때는 광장에 있다가 집 앞에서 자고, 가끔 일어나 걷는다.
@@ -120,7 +139,7 @@ export class Dogs {
     this.list = this.list.filter((dog) => !(dog.gone && Math.abs(dog.x - dog.target) < 2 && dog.goal === "home"));
     for (const dog of this.list) {
       const [goal, at] = this.goal(dog, scene);
-      const urgent = goal === "bell" || goal === "front" || goal === "fire" || goal === "shelter" || dog.gone;
+      const urgent = goal === "bell" || goal === "fire" || goal === "shelter" || dog.gone;
       if (goal !== dog.goal && !urgent && now - dog.moved < SETTLE) {
         crowd.set(dog.goal, (crowd.get(dog.goal) ?? 0) + 1);
       } else {
@@ -131,8 +150,9 @@ export class Dogs {
         crowd.set(goal, n + 1);
         const side = Math.ceil(n / 2) * (n % 2 ? -14 : 14);
         // 화면이 좁아 일터가 잘리면 끝에서라도 보이게 한다.
-        if (at !== null) dog.target = Math.min(at + side, scene.land.width - 18);
+        if (at !== null) dog.target = Math.max(2, Math.min(at + side, scene.right - 18));
       }
+      dog.target = Math.min(dog.target, scene.right - 18);
       const far = dog.target - dog.x;
       const speed = 16 + Math.min(34, Math.abs(far) / 7);
       if (Math.abs(far) <= speed * dt) {
@@ -169,11 +189,60 @@ export class Dogs {
     }
   }
 
+  /** 한 번에 한 마리만 말한다. 승인을 기다리거나 오류가 난 세션이 우선이다. */
+  bubbles(ctx: CanvasRenderingContext2D, scene: Scene, greeting: string | null) {
+    const dogs = this.list.filter((d) => !d.gone);
+    if (!dogs.length) return;
+    const { now } = scene;
+    const urgent = dogs.find((d) => d.session.doing === "wait") ?? dogs.find((d) => d.session.error);
+    const speaker = urgent ?? dogs[Math.floor(now / 14500) % dogs.length];
+    for (const dog of dogs) {
+      const { doing, error, codex } = dog.session;
+      if (doing === "idle" && !error) continue;
+      const u = Math.round(dog.x) + 7,
+        v = GY + Math.round(dog.lane) - 16;
+      ctx.fillStyle = "#222238";
+      ctx.fillRect(u - 3, v, 7, 4);
+      ctx.fillRect(u - 1, v + 4, 3, 1);
+      ctx.fillStyle = codex ? "#8edcff" : "#ffd298";
+      ctx.fillRect(u - 2, v + 1, 2, 2);
+      ctx.fillStyle = error ? "#ff5545" : doing === "wait" ? "#ffd447" : doing === "think" ? "#dba1ff" : "#70f3a6";
+      ctx.fillRect(u + 1, v + 1, 2, 2);
+    }
+    if (!urgent && !greeting && now % 14500 > 3600) return;
+    const { doing, spot, error, codex } = speaker.session;
+    const jobs = { read: "읽는 중", edit: "수정 중", run: "명령 실행", web: "검색 중", play: "놀자!", plaza: "여기야!" };
+    const text =
+      doing === "wait"
+        ? "승인해 줘!"
+        : error
+          ? "오류 발생!"
+          : (greeting ?? (doing === "work" && spot ? jobs[spot] : doing === "think" ? "생각 중…" : "잠깐 쉴게"));
+    ctx.save();
+    ctx.font = 'bold 10px "Malgun Gothic", "Apple SD Gothic Neo", sans-serif';
+    const w = Math.ceil(ctx.measureText(text).width) + 8;
+    const tip = Math.round(speaker.x) + 7;
+    const x = Math.max(1, Math.min(scene.right - w - 1, tip - Math.floor(w / 2)));
+    const y = GY + Math.round(speaker.lane) - 34;
+    ctx.fillStyle = "#292333";
+    ctx.fillRect(x, y + 1, w, 12);
+    ctx.fillRect(x + 1, y, w - 2, 14);
+    ctx.fillRect(tip - 2, y + 14, 5, 1);
+    ctx.fillRect(tip - 1, y + 15, 3, 1);
+    ctx.fillStyle = urgent ? "#ffdd98" : codex ? "#d4f3ff" : "#fff1c8";
+    ctx.fillRect(x + 1, y + 1, w - 2, 12);
+    ctx.fillRect(tip - 1, y + 13, 3, 2);
+    ctx.fillStyle = "#241e2f";
+    ctx.fillText(text, x + 4, y + 11);
+    ctx.restore();
+  }
   private one(ctx: CanvasRenderingContext2D, sheet: Sheet, { now, tick }: Scene, effects: Effects, dog: Dog, lane: number, ringer: boolean) {
     const { x, look, session, seed } = dog;
     const moving = Math.abs(dog.target - x) > 0.5;
     shadow(ctx, x, widthOf(look), 0);
-    dog.pups.forEach((at, i) => sheet.draw(ctx, session.codex ? "pup/black" : "pup/cream", moving ? tick + i : 0, at, moving || (tick + i * 3) % 14 > 1 ? 0 : -2, dog.flip));
+    dog.pups.forEach((at, i) =>
+      sheet.draw(ctx, session.codex ? "pup/black" : "pup/cream", moving ? tick + i : 0, at, moving || (tick + i * 3) % 14 > 1 ? 0 : -2, dog.flip),
+    );
     const dots = (n: number) => {
       ctx.fillStyle = "#ffffff";
       for (let k = 0; k < n; k++) ctx.fillRect(Math.round(x) + 3 + k * 3, GY - 11, 2, 2);
@@ -190,10 +259,6 @@ export class Dogs {
       flip = false;
       if (ringer) pose = tick % 4 < 2 ? Pose.Up : Pose.Stand;
       else pose = tick % 6 < 3 ? Pose.Wag : Pose.Stand;
-    } else if (dog.goal === "front") {
-      flip = true;
-      if ((tick + seed) % 12 < 4) this.bark(ctx, x - 3);
-      else pose = Pose.Wag;
     } else if (dog.goal === "fire") {
       flip = false;
       for (let k = 0; k < 7; k++) {
@@ -256,8 +321,4 @@ export class Dogs {
     return beat ? Pose.Dip : Pose.Stand;
   }
 
-  private bark(ctx: CanvasRenderingContext2D, x: number) {
-    ctx.fillStyle = "#ffffff";
-    for (const [a, b] of [[0, -2], [-1, 0], [0, 2]]) ctx.fillRect(Math.round(x) + a - 1, GY - 5 + b, 2, 1);
-  }
 }

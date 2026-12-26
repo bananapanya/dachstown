@@ -1,6 +1,6 @@
 /**
  * 브라우저에서 마을만 볼 때 쓰는 가짜 상태. `npm run dev`로 열고 주소에 적는다.
- * 예: `/?points=200&time=night&dogs=work:read,wait,idle&battle=4&damage=3`
+ * 예: `/?points=200&time=night&dogs=work:read,wait,idle&disaster=4&damage=3`
  * `doom=20`은 세상이 끝나기 시작해 20초가 지난 모습, `path=run`은 갈림길이다.
  * 콘솔에서 `demo({ points: 201 })`로 바꿀 수 있다. 배포본에는 들어가지 않는다.
  */
@@ -10,25 +10,45 @@ export function start(receive: (view: View) => void) {
   const query = new URLSearchParams(location.search);
   const number = (name: string, or = 0) => Number(query.get(name) ?? or);
   const points = number("points", 40);
-  const level = number("battle");
+  const level = number("disaster");
   const dogs = (query.get("dogs") ?? "work:edit,work:run,think").split(",").filter(Boolean);
+  const kind = query.get("scene") === "hurricane" ? "hurricane" : "fire";
   let view: View = {
     visible: true,
     dot: number("dot", Math.round(2 * devicePixelRatio)),
     points,
     built: points,
     damage: number("damage"),
-    trophies: number("trophies"),
     path: (query.get("path") ?? "read") as Path,
     past: number("past"),
     doom: query.has("doom") ? Date.now() - number("doom") * 1000 : null,
     dogs: dogs.map((text, i): Session => {
       const [doing, spot] = text.split(":");
-      return { id: (i * 7 + 16).toString(16), codex: i % 2 === 1, doing: doing as Session["doing"], spot: (spot as Place) ?? null, error: query.has("error") && i === 0, pups: i === 0 ? number("pups", 2) : 0 };
+      return {
+        id: (i * 7 + 16).toString(16),
+        codex: query.has("agent") ? query.get("agent") === "codex" : i % 2 === 1,
+        doing: doing as Session["doing"],
+        spot: (spot as Place) ?? null,
+        error: query.has("error") && i === 0,
+        pups: i === 0 ? number("pups", 2) : 0,
+      };
     }),
-    battle: level ? { id: 1, level, phase: "fight" } : null,
-    pc: { cpu: number("cpu", 1), memory: number("memory", 1), gpu: number("gpu", 1), down: number("down", 1), up: number("up", 1), now: [23, 67, 41, 12, 3] },
-    options: { era: query.get("era") ?? "auto", time: query.get("time") ?? "day", weather: query.get("weather") ?? "clear", pc: true, board: !query.has("noboard") },
+    event: level ? { kind, id: 1, level, phase: "active" } : null,
+    pc: {
+      cpu: number("cpu", 1),
+      memory: number("memory", 1),
+      gpu: number("gpu", 1),
+      down: number("down", 1),
+      up: number("up", 1),
+      now: [23, 67, 41, 12, 3],
+    },
+    options: {
+      era: query.get("era") ?? "auto",
+      time: query.get("time") ?? "day",
+      weather: query.get("weather") ?? "clear",
+      pc: true,
+      board: !query.has("noboard"),
+    },
   };
   document.body.style.background = query.get("time") === "night" ? "#1e2230" : "#fbfbfd";
   Object.assign(window, {
@@ -38,4 +58,36 @@ export function start(receive: (view: View) => void) {
     },
   });
   receive(view);
+  if (view.doom !== null) {
+    // 배포 앱에서는 town.rs의 turn_age가 같은 시점에 새 문명을 시작한다.
+    const began = view.doom;
+    setTimeout(() => {
+      if (view.doom !== began) return;
+      view = {
+        ...view, points: 0, built: 0, damage: 0, past: view.past + 1,
+        doom: null, event: null, path: "read", options: { ...view.options, era: "auto" },
+      };
+      receive(view);
+    }, Math.max(0, began + 58_000 - Date.now()));
+    return;
+  }
+  if (query.get("scene") === "fire" || query.get("scene") === "hurricane") {
+    const stage = (ms: number, change: Partial<View>) =>
+      setTimeout(() => {
+        view = { ...view, ...change };
+        receive(view);
+      }, ms);
+    stage(500, { event: { kind, id: 2, level: 5, phase: "active" }, damage: 6 });
+    stage(16200, { event: { kind, id: 2, level: 5, phase: "resolved" }, damage: 0 });
+    stage(26500, { event: null });
+  }
+  if (query.get("scene") === "growth") {
+    const end = number("end", points + 20);
+    const timer = setInterval(() => {
+      const built = Math.min(end, view.built + Math.max(1, Math.ceil((end - points) / 80)));
+      view = { ...view, built, points: built };
+      receive(view);
+      if (built >= end) clearInterval(timer);
+    }, 380);
+  }
 }

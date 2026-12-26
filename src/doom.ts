@@ -1,7 +1,7 @@
-/** 한 문명의 끝. 미사일이 날아들고 핵이 떨어진 뒤, 재가 걷히면 구석기다. 언제 시작하고 끝나는지는 Rust가 정한다. */
-import { BAYER, GY, H, clamp, noise } from "./art";
+/** 한 문명의 끝. 유성우가 쏟아지고 거대 운석이 충돌한 뒤, 재가 걷히면 구석기다. 언제 시작하고 끝나는지는 Rust가 정한다. */
+import { GY, H, clamp, noise } from "./art";
 import type { Effects } from "./effects";
-import { LANDMARK, type Land } from "./land";
+import { IMPACT_RUIN, LANDMARK, type Land } from "./land";
 
 /** 초 단위 순서. `town.rs`의 `DOOM`이 지나면 새 시대가 된다. */
 const FIRST = 6;
@@ -51,7 +51,7 @@ export class Doom {
   ruin(now: number) {
     const t = this.time(now);
     if (t < 0) return 0;
-    if (t > HIT) return Math.min(1.01, 0.6 + Math.floor((t - HIT) * 5) * 0.09);
+    if (t >= HIT) return Math.min(1.01, IMPACT_RUIN + Math.floor((t - HIT) * 5) * 0.09);
     return Math.round((0.55 * Math.min(this.landed, COUNT)) / COUNT / 0.11) * 0.11;
   }
 
@@ -60,106 +60,97 @@ export class Doom {
     return Math.round(s ? s.x + s.piece.w / 2 : land.x(570));
   }
 
-  private missile(land: Land, i: number) {
+  impacted(now: number) {
+    return this.time(now) >= HIT;
+  }
+
+  private fragment(land: Land, i: number) {
     const [from, to] = land.era.city.map((x) => land.x(x));
-    const target = from + 10 + noise(i, 1, 470) * (to - from - 20);
-    const side = i % 2 ? 1 : -1;
-    return { at: FIRST + i * EVERY, x: target + side * (150 + noise(i, 2, 470) * 120), target };
+    return from + 10 + noise(i, 1, 470) * (to - from - 20);
   }
 
   update(land: Land, now: number, effects: Effects) {
     const t = this.time(now);
     if (t < 0) return;
     while (this.landed < COUNT && t >= FIRST + this.landed * EVERY + FLIGHT) {
-      const { target } = this.missile(land, this.landed++);
+      const target = this.fragment(land, this.landed++);
       effects.add("blast", target, GY - 8, 900, now);
       effects.add("blast", target + 7, GY - 3, 800, now, 120);
       effects.collapse(target - 10, 20, now);
       for (let k = 0; k < 3; k++) effects.add("soot", target + k * 4, GY - 10, 2600, now, 300 + k * 350);
     }
-    // 도시가 마지막까지 쏘아 올리는 요격탄.
-    if (t > FIRST && t < DROP && Math.floor(t * 3) !== Math.floor((t - 0.125) * 3)) {
-      const n = Math.floor(t * 3);
-      const x = this.center(land) + (noise(n, 1, 471) - 0.5) * 260;
-      effects.add("tracer", x, GY - 12, 500, now, 0, x + (noise(n, 2, 471) - 0.5) * 120, 8);
-    }
   }
 
   draw(ctx: CanvasRenderingContext2D, land: Land, now: number) {
     const t = this.time(now);
-    const dot = (x: number, y: number, c: string, w = 1, h = 1) => {
-      ctx.fillStyle = c;
-      ctx.fillRect(Math.round(x), Math.round(y), w, h);
-    };
-    if (t >= 0 && t < DROP + 1) this.alarm(ctx, land, t);
-    if (t >= 0)
-      for (let i = 0; i < COUNT; i++) {
-        const m = this.missile(land, i);
-        const go = (t - m.at) / FLIGHT;
-        if (go <= 0 || go >= 1.5) continue;
-        // 꼬리의 연기는 맞은 뒤에도 잠깐 남는다.
-        for (let k = 0; k < 26; k++) {
-          const p = go - k * 0.022;
-          if (p <= 0 || p >= 1 || noise(k, i, 472) < (go > 1 ? go - 0.7 : k / 40)) continue;
-          const x = m.x + (m.target - m.x) * p;
-          const y = (GY - 8) * p * p;
-          if (k < 2) dot(x - 1, y - 1, k ? "#ffd05a" : "#f2f5f8", 3, 3);
-          else dot(x, y - k * 0.1, k < 6 ? "#ffb35a" : k < 14 ? "#cfc8c8" : "#9b9499", k < 14 ? 2 : 1, 2);
-        }
-      }
     const center = this.center(land);
-    if (t >= DROP && t < HIT) {
-      const y = 2 + ((t - DROP) / (HIT - DROP)) ** 1.6 * (GY - 20);
-      dot(center - 2, y - 4, "#8d97a6", 5, 2);
-      dot(center - 1, y - 2, "#5d6675", 3, 2);
-      dot(center - 3, y, "#2b2a30", 7, 8);
-      dot(center - 3, y + 2, "#f2b705", 7, 2);
-      dot(center - 2, y + 8, "#2b2a30", 5, 2);
-      dot(center - 3, y, "#5d6675", 1, 8);
+    if (t >= 0 && t < HIT) {
+      ctx.fillStyle = "rgba(115,42,28," + (0.23 * clamp(t / HIT)) + ")";
+      ctx.fillRect(0, 0, land.width, H);
+      for (let i = 0; i < COUNT; i++) {
+        const p = (t - FIRST - i * EVERY) / FLIGHT;
+        if (p >= 0 && p < 1)
+          this.rock(ctx, this.fragment(land,i) + 125*(1-p), (GY-8)*p, 3, t+i);
+      }
+      //  먼 하늘의 작은 불씨가 마지막 3초에 급격히 커진다.
+      const approach = clamp((t - DROP) / (HIT - DROP));
+      const p = 0.25 * clamp(t / DROP) + 0.75 * approach ** 1.6;
+      this.rock(ctx, center + 138*(1-p), 5 + (GY-9)*p, Math.round(2 + p*14), t);
     }
     if (t >= HIT) {
-      this.mushroom(ctx, center, t - HIT);
-      this.shock(ctx, land, center, t - HIT);
-      // 번쩍임은 한 번뿐이다.
-      const flash = clamp(1.15 - (t - HIT) / 1.6);
+      const elapsed = t-HIT;
+      this.impact(ctx, center, elapsed);
+      this.shock(ctx, land, center, elapsed);
+      const flash = clamp(1 - elapsed / 0.85);
       if (flash > 0) {
-        ctx.fillStyle = `rgba(255, 250, 232, ${flash ** 1.5})`;
+        ctx.fillStyle = "rgba(255,225,165," + flash + ")";
         ctx.fillRect(0, 0, land.width, H);
       }
     }
-    if (this.gloom(now) > 0.5 && (t < 0 || t > HIT + 4)) this.ash(ctx, land, now);
+    if (this.gloom(now) > 0.5 && (t < 0 || t > HIT + 2)) this.ash(ctx, land, now);
   }
 
-  /** 천천히 숨 쉬듯 밝아지는 붉은 경보. */
-  private alarm(ctx: CanvasRenderingContext2D, land: Land, t: number) {
-    const pulse = 0.5 - 0.5 * Math.cos((t / 2.4) * Math.PI * 2);
-    ctx.fillStyle = `rgba(214, 40, 30, ${0.13 * pulse})`;
-    ctx.fillRect(0, GY - 30, land.width, H - GY + 30);
+  private rock(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, t: number) {
+    const frame = Math.floor(t*10);
+    // 불규칙한 화염 꼬리, 밝은 충격면, 검은 암석과 용암 균열.
+    for (let i = r*8; i >= 0; i--) {
+      const p = i/(r*8);
+      const h = Math.ceil(r*(1-p)*(1+noise(i>>1,frame,811)*0.6));
+      for (const [j,c] of ["#c94724","#ff852e","#ffdb55","#fff5b5"].entries()) {
+        const size = Math.round(h*(1-j*0.24));
+        ctx.fillStyle = c;
+        ctx.fillRect(Math.round(x+i), Math.round(y-i*0.36)-size, 2, size*2);
+      }
+    }
+    for (let a = -r-2; a <= r+2; a++)
+      for (let b = -r-2; b <= r+2; b++) {
+        const d = Math.hypot(a,b) / r + noise((a+r)>>1,(b+r)>>1,812)*0.19;
+        if (d > 1.16) continue;
+        const n = noise((a+r)>>1,(b+r)>>1,813);
+        ctx.fillStyle = d>1 ? "#fff6b5" : d>0.9 || n>0.93 ? "#ff772b" : n>0.65 ? "#87433a" : n>0.32 ? "#503638" : "#302935";
+        ctx.fillRect(Math.round(x)+a,Math.round(y)+b,1,1);
+      }
   }
 
-  private mushroom(ctx: CanvasRenderingContext2D, x: number, t: number) {
-    const fade = clamp((t - 13) / 9);
-    if (fade >= 1) return;
-    const grow = 1 - Math.exp(-t / 2.6);
-    const top = GY - 6 - 38 * grow;
-    const heat = clamp(1 - t / 9);
-    const colors = heat > 0.6 ? ["#fffbe0", "#ffe07a", "#ff9a3a", "#d9542a"] : heat > 0.2 ? ["#ffd98a", "#f0803a", "#a8482c", "#5c3530"] : ["#b89a88", "#8a6f66", "#64504e", "#453a3e"];
-    const puff = (cx: number, cy: number, rx: number, ry: number) => {
-      for (let j = Math.ceil(-ry); j <= ry; j++)
-        for (let i = Math.ceil(-rx); i <= rx; i++) {
-          const [px, py] = [Math.round(cx + i), Math.round(cy + j)];
-          const d = (i / rx) ** 2 + (j / ry) ** 2 + (noise((i + 200) >> 2, (j + 60 + Math.floor(t * 2)) >> 2, 473) - 0.5) * 0.35;
-          if (d > 1 || py < 0 || BAYER[(py & 3) * 4 + (px & 3)] < fade) continue;
-          // 위와 왼쪽이 밝고 아래로 갈수록 식는다.
-          const tone = d * 1.6 + j / ry + noise((i + 200) >> 1, (j + 60) >> 1, 474) * 0.7;
-          ctx.fillStyle = colors[tone < 0 ? 0 : tone < 0.9 ? 1 : tone < 1.8 ? 2 : 3];
-          ctx.fillRect(px, py, 1, 1);
-        }
-    };
-    puff(x, GY - 1, 16 + 26 * grow, 3 + 4 * grow);
-    for (let y = top; y < GY; y += 4) puff(x + Math.sin(y / 6 + t) * 1.2, y, 6 + 3 * grow + ((y - top) / (GY - top)) ** 3 * 8, 4);
-    puff(x, top + 9, 14 + 24 * grow, 3 + 3 * grow);
-    puff(x, top, 10 + 46 * grow, 7 + 9 * grow);
+  private impact(ctx: CanvasRenderingContext2D, x: number, t: number) {
+    for (let i=0;i<65;i++) {
+      const h = Math.sqrt(1-((i-32)/32)**2);
+      ctx.fillStyle = "#483431";
+      ctx.fillRect(Math.round(x)-32+i,GY-Math.round(3*h),1,Math.ceil(9*h));
+      if (t < 17 && noise(i,Math.floor(t*4),814)>t/17) {
+        ctx.fillStyle = t<6 ? "#ffbb48":"#cf512b";
+        ctx.fillRect(Math.round(x)-32+i,GY+1,1,Math.ceil(3*h));
+      }
+    }
+    if (t > 7) return;
+    for (let i=0;i<120;i++) {
+      const age = t - noise(i,1,815)*0.6;
+      const y = GY - age*(22+noise(i,2,816)*95) + 19*age*age;
+      if (age<0 || y>GY+6) continue;
+      const dx = (noise(i,3,817)-0.5)*180;
+      ctx.fillStyle = i%3 ? "#633f35" : "#ffac39";
+      ctx.fillRect(Math.round(x+dx*age),Math.round(y),1+i%4,1+i%3);
+    }
   }
 
   /** 양쪽으로 퍼져 나가며 모든 것을 쓸어 가는 먼지 벽. */

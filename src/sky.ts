@@ -85,7 +85,14 @@ export function lightAt(hour: number, date: Date, weather: Weather, width: numbe
     };
   } else if (weather === "cloud") {
     const dull = (c: Rgb, t: number) => mix(c, mix(rgb("c3ccd6"), rgb("232b44"), now.dark), t);
-    now = { ...now, top: dull(now.top, 0.45), mid: dull(now.mid, 0.4), low: dull(now.low, 0.25), mul: now.mul.map((v, k) => v * [0.92, 0.94, 0.97][k]) as Rgb, warm: now.warm * 0.6 };
+    now = {
+      ...now,
+      top: dull(now.top, 0.45),
+      mid: dull(now.mid, 0.4),
+      low: dull(now.low, 0.25),
+      mul: now.mul.map((v, k) => v * [0.92, 0.94, 0.97][k]) as Rgb,
+      warm: now.warm * 0.6,
+    };
   }
   if (gloom) {
     now = {
@@ -98,7 +105,7 @@ export function lightAt(hour: number, date: Date, weather: Weather, width: numbe
       cloud: [mix(now.cloud[0], rgb("4f403c"), gloom), mix(now.cloud[1], rgb("332a2c"), gloom)],
     };
   }
-  const arc = (t: number) => ({ x: Math.round(width * (0.06 + 0.88 * t)), y: Math.round(GY - 11 - 37 * Math.sin(Math.PI * t)) });
+  const arc = (t: number) => ({ x: Math.round(width * (0.06 + 0.88 * t)), y: Math.round(30 - 20 * Math.sin(Math.PI * t)) });
   const sunAt = (hour - rise + 0.4) / (set - rise + 0.8);
   const night = 24 - set + rise;
   const moonAt = ((hour - set + 24) % 24) / night;
@@ -110,7 +117,7 @@ export function lightAt(hour: number, date: Date, weather: Weather, width: numbe
     gloom,
     mist: weather === "rain" || weather === "snow" ? 0 : clamp(1 - Math.abs(hour - rise - 0.3) / 1.5) * (1 - gloom),
     sun: sunAt > 0 && sunAt < 1 && gloom < 0.5 ? arc(sunAt) : null,
-    moon: moonAt < 1 && gloom < 0.5 ? { ...arc(moonAt), phase } : null,
+    moon: moonAt < 1 && gloom < 0.5 ? { ...arc(moonAt), x: Math.round(width * (0.91 - 0.78 * moonAt)), phase } : null,
   };
 }
 
@@ -145,7 +152,8 @@ export function paintSky(out: Float32Array, width: number, light: Light, weather
     // 도시 불빛이 밝은 시대에는 별이 줄어든다.
     const count = (width / 4) * (glare ? 0.4 : 1) * ((light.dark - 0.55) / 0.45);
     const colors = ["ffffff", "aebce8", "ffe9b0", "7f90c8"].map(rgb);
-    for (let i = 0; i < count; i++) put(Math.floor(noise(i, 1, 400) * 1023 * 7 + i * 13) % width, Math.floor(noise(i, 2, 400) * (GY - 15)), colors[i % 4]);
+    for (let i = 0; i < count; i++)
+      put(Math.floor(noise(i, 1, 400) * 1023 * 7 + i * 13) % width, Math.floor(noise(i, 2, 400) * (GY - 15)), colors[i % 4]);
   }
   if (light.sun && !wet) {
     const low = clamp((light.sun.y - GY + 31) / 18);
@@ -191,6 +199,7 @@ export function paintSky(out: Float32Array, width: number, light: Light, weather
     for (const [ox, oy, r] of CLOUD)
       for (let j = -7; j < 5; j++)
         for (let i = -8; i < 9; i++)
-          if ((i / 1.35) ** 2 + j * j <= (r * s) ** 2 && oy + j <= 3) put(Math.floor(cx + ox * s + i), Math.floor(cy + oy * s + j), light.cloud[oy + j > 1 ? 1 : 0]);
+          if ((i / 1.35) ** 2 + j * j <= (r * s) ** 2 && oy + j <= 3)
+            put(Math.floor(cx + ox * s + i), Math.floor(cy + oy * s + j), light.cloud[oy + j > 1 ? 1 : 0], 0.73);
   }
 }
