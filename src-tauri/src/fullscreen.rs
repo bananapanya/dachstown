@@ -48,8 +48,20 @@ pub fn active() -> bool {
     }
 }
 
-/// macOS의 전체 화면은 별도 공간이라 보통 창이 따라가지 않는다. 실제 Mac에서 확인해야 한다.
+/// macOS의 전체 화면은 별도 공간이고, 띠는 `stay_out`으로 그 공간에 들어가지 않아 숨길 일이 없다.
 #[cfg(not(windows))]
 pub fn active() -> bool {
     false
+}
+
+/// 모든 데스크탑에 나오는 창은 전체 화면 앱도 덮으므로 그 공간에서만 뺀다. 메인 스레드에서 불러야 한다.
+#[cfg(target_os = "macos")]
+pub fn stay_out(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
+    // SAFETY: Tauri가 만든 살아 있는 NSWindow이고, 빌린 동안 `window`가 붙들고 있다.
+    let window = unsafe { &*window.ns_window()?.cast::<NSWindow>() };
+    window.setCollectionBehavior(
+        window.collectionBehavior() | NSWindowCollectionBehavior::FullScreenNone,
+    );
+    Ok(())
 }

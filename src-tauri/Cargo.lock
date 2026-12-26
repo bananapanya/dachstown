@@ -523,6 +523,7 @@ name = "dachstown"
 version = "0.0.2"
 dependencies = [
  "libc",
+ "objc2-app-kit",
  "serde",
  "serde_json",
  "sysinfo",

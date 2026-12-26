@@ -99,10 +99,10 @@ impl Reading {
 
     pub(super) fn resolve(&mut self, id: Option<&str>, success: bool, at: i64) {
         let Some(id) = id else { return };
-        if let Some(kind) = self.pending.remove(&hash(id)) {
-            if success {
-                self.notice(at, kind, id);
-            }
+        if let Some(kind) = self.pending.remove(&hash(id))
+            && success
+        {
+            self.notice(at, kind, id);
         }
     }
 }

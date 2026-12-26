@@ -149,19 +149,22 @@ fn main() {
                 data,
             });
 
-            WebviewWindowBuilder::new(app, "strip", WebviewUrl::default())
+            let strip = WebviewWindowBuilder::new(app, "strip", WebviewUrl::default())
                 .title("DachsTown")
                 .transparent(true)
                 .decorations(false)
                 .shadow(false)
                 .resizable(false)
                 .always_on_top(true)
+                .visible_on_all_workspaces(true)
                 .skip_taskbar(true)
                 .focusable(false)
                 .focused(false)
                 .visible(false)
-                .build()?
-                .set_ignore_cursor_events(true)?;
+                .build()?;
+            strip.set_ignore_cursor_events(true)?;
+            #[cfg(target_os = "macos")]
+            fullscreen::stay_out(&strip)?;
 
             let app = app.handle().clone();
             std::thread::spawn(move || watch(&app, town));
