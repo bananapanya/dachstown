@@ -9,7 +9,7 @@ use tauri::{
 
 type Choices = Vec<(String, String)>;
 
-fn groups() -> [(&'static str, &'static str, Choices); 4] {
+fn groups() -> [(&'static str, &'static str, Choices); 5] {
     let list = |items: &[(&str, &str)]| -> Choices {
         items
             .iter()
@@ -19,6 +19,16 @@ fn groups() -> [(&'static str, &'static str, Choices); 4] {
     let mut eras = list(&[("auto", "내 성장"), ("cycle", "순환 (10분마다)")]);
     eras.extend(ERAS.iter().map(|era| (era.id.clone(), era.name.clone())));
     [
+        (
+            "size",
+            "크기",
+            list(&[
+                ("auto", "자동"),
+                ("small", "작게"),
+                ("large", "크게"),
+                ("huge", "아주 크게"),
+            ]),
+        ),
         ("era", "시대", eras),
         (
             "time",

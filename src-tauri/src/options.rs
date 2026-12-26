@@ -7,6 +7,8 @@ use std::{fs, path::Path};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
+    /// `auto`, `small`, `large`, `huge`.
+    pub size: String,
     /// `auto`, `cycle` 또는 고른 값의 이름.
     pub era: String,
     pub time: String,
@@ -20,6 +22,7 @@ impl Default for Options {
     fn default() -> Self {
         let auto = || String::from("auto");
         Self {
+            size: auto(),
             era: auto(),
             time: auto(),
             weather: auto(),
@@ -49,6 +52,7 @@ impl Options {
     /// 메뉴 항목 `<묶음>:<값>`을 반영한다.
     pub fn choose(&mut self, group: &str, value: &str) {
         match group {
+            "size" => self.size = value.into(),
             "era" => self.era = value.into(),
             "time" => self.time = value.into(),
             "weather" => self.weather = value.into(),
@@ -63,8 +67,19 @@ impl Options {
         }
     }
 
+    /// 화면에 맞춘 도트 크기에 더할 픽셀. 도트가 뭉개지지 않게 한 픽셀씩만 바꾼다.
+    pub fn size_step(&self) -> i32 {
+        match self.size.as_str() {
+            "small" => -1,
+            "large" => 1,
+            "huge" => 2,
+            _ => 0,
+        }
+    }
+
     pub fn chosen(&self, group: &str) -> &str {
         match group {
+            "size" => &self.size,
             "era" => &self.era,
             "time" => &self.time,
             "weather" => &self.weather,

@@ -1,5 +1,5 @@
 /** 잠깐 나타났다 사라지는 것들: 먼지, 불꽃놀이, 연기, 화살. */
-import { BAYER, GY, clamp, noise } from "./art";
+import { BAYER, GY, RISE, clamp, noise } from "./art";
 
 type Kind = "dust" | "burst" | "smoke" | "soot" | "arrow" | "stone" | "spark";
 type Effect = { kind: Kind; x: number; y: number; toX: number; toY: number; born: number; life: number; seed: number };
@@ -73,7 +73,7 @@ export class Effects {
   }
 
   fireworks(from: number, to: number, now: number, count: number) {
-    for (let i = 0; i < count; i++) this.add("burst", from + noise(i, this.seed, 305) * (to - from), 16 + noise(i, this.seed, 306) * 9, 1300, now, i * 420);
+    for (let i = 0; i < count; i++) this.add("burst", from + noise(i, this.seed, 305) * (to - from), 12 + RISE + noise(i, this.seed, 306) * 12, 1300, now, i * 420);
   }
 
   collapse(x: number, width: number, now: number) {

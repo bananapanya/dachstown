@@ -4,9 +4,11 @@ import eraList from "./eras.json";
 import type { Place } from "./state";
 
 /** 띠 높이(도트). `main.rs`의 `STRIP_DOTS`와 같아야 한다. */
-export const H = 64;
-/** 땅이 시작하는 줄. */
-export const GY = 53;
+export const H = 84;
+/** 건물이 서는 줄. 위로는 하늘과 먼 풍경이, 아래로는 앞쪽 땅이 펼쳐진다. */
+export const GY = 58;
+/** `art.json`은 땅이 53번째 줄인 시안에서 뽑았다. 그만큼 내려서 쓴다. */
+export const RISE = GY - 53;
 
 export type Piece = {
   name: string;
@@ -53,6 +55,15 @@ type Art = {
 };
 
 export const ART = art as unknown as Art;
+ART.mountain.y += RISE;
+for (const box of Object.values(ART.trees)) box[5] += RISE;
+/** 종이 땅에서 앞으로 나온 도트. 승인을 기다리는 신호라 늘 보이는 앞쪽에 둔다. 찻길이 있으면 이쪽 인도다. */
+export const bellLane = (era: Era) => (era.path === "road" ? 14 : 9);
+for (const era of Object.values(ART.eras))
+  for (const piece of era.pieces) {
+    piece.y += RISE + (piece.name === "bell" ? bellLane(era) : 0);
+    for (const spot of [piece.rotor, ...(piece.glows ?? []), ...(piece.smoke ?? [])]) if (spot) spot[1] += RISE;
+  }
 export const ERAS: { id: string; name: string; at: number }[] = eraList;
 
 export type Rgb = [number, number, number];
@@ -135,3 +146,9 @@ export class Sheet {
   }
 }
 export const widthOf = (name: string) => ART.sprites[name][0];
+
+/** 발밑 그림자. 땅 위 어디쯤 서 있는지 보이게 한다. */
+export function shadow(ctx: CanvasRenderingContext2D, x: number, width: number, lane: number) {
+  ctx.fillStyle = "rgba(24, 34, 40, 0.25)";
+  ctx.fillRect(Math.round(x) + 1, GY + Math.round(lane), width - 1, 1);
+}

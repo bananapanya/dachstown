@@ -1,10 +1,10 @@
 /** 사람, 동물, 배, 차. 세션과 상관없이 마을에 사는 것들. */
-import { GY, noise, widthOf, type Sheet } from "./art";
+import { GY, RISE, noise, shadow, widthOf, type Sheet } from "./art";
 import type { Land } from "./land";
 import type { Pc } from "./state";
 import type { Weather } from "./sky";
 
-type Walker = { sprite: string; x: number; from: number; to: number; target: number; speed: number; wait: number; flip: boolean; hidden: boolean; seed: number; person: boolean };
+type Walker = { sprite: string; x: number; from: number; to: number; target: number; speed: number; wait: number; flip: boolean; hidden: boolean; seed: number; person: boolean; /** 땅에서 앞으로 나온 도트. 클수록 가깝다. */ lane: number };
 type Boat = { sprite: string; x: number; y: number; going: "in" | "stay" | "out"; until: number };
 
 const random = (low: number, high: number) => low + Math.random() * (high - low);
@@ -15,7 +15,17 @@ export class Folk {
   private boats: Boat[] = [];
   private era = "";
   private lastBoat = -1e9;
-  private flock = { x: -200, y: 14, next: 0 };
+  private flock = { x: -200, y: 14 + RISE, next: 0 };
+
+  /** 닥스보다는 뒤에서 다닌다. 찻길이 있으면 건너편 인도에 머문다. */
+  private lane(land: Land, seed: number, kind: number) {
+    return Math.floor(noise(seed, kind, 432) * (land.era.path === "road" ? 1.99 : kind ? 9.99 : 17.99));
+  }
+
+  /** 화면 폭이 바뀌면 자리를 새로 정한다. */
+  clear() {
+    this.era = "";
+  }
 
   /** 도시가 자라면 사람이 는다. */
   settle(era: string, land: Land) {
@@ -26,7 +36,7 @@ export class Folk {
       this.boats = [];
       this.animals = land.era.animals.map(([sprite, x, range], i) => {
         const at = land.x(x);
-        return { sprite, x: at, from: at - range, to: at + range, target: at, speed: 3, wait: random(0, 9), flip: i % 2 > 0, hidden: false, seed: i, person: false };
+        return { sprite, x: at, from: at - range, to: at + range, target: at, speed: 3, wait: random(0, 9), flip: i % 2 > 0, hidden: false, seed: i, person: false, lane: this.lane(land, i, 0) };
       });
     }
     const count = Math.min(16, 2 + Math.round(land.standing.length * 0.55));
@@ -35,7 +45,7 @@ export class Folk {
       const kid = i % 6 === 5;
       const x = random(from + 6, to - 16);
       const range = kid ? 30 : 70;
-      this.people.push({ sprite: kid ? `kid/${i % 3}` : `man/${era}/${i % land.era.folk}`, x, from: Math.max(from + 4, x - range), to: Math.min(to - 14, x + range), target: x, speed: kid ? 9 : random(3.5, 6), wait: random(0, 8), flip: false, hidden: false, seed: i, person: true });
+      this.people.push({ sprite: kid ? `kid/${i % 3}` : `man/${era}/${i % land.era.folk}`, x, from: Math.max(from + 4, x - range), to: Math.min(to - 14, x + range), target: x, speed: kid ? 9 : random(3.5, 6), wait: random(0, 8), flip: false, hidden: false, seed: i, person: true, lane: this.lane(land, i, 1) });
     }
     this.people.length = count;
   }
@@ -76,7 +86,7 @@ export class Folk {
     this.sail(land, now, dt, pc);
     if (now > this.flock.next) {
       this.flock.x += 7 * dt;
-      if (this.flock.x > land.width + 30) this.flock = { x: -30, y: random(8, 20), next: now + random(20_000, 90_000) };
+      if (this.flock.x > land.width + 30) this.flock = { x: -30, y: random(8, 20) + RISE, next: now + random(20_000, 90_000) };
     }
   }
 
@@ -92,10 +102,10 @@ export class Folk {
       this.boats.push({ sprite, x: going === "in" ? out : dock, y, going, until: 0 });
       this.lastBoat = now;
     };
-    if (!this.boats.length && dock + 30 < land.width) this.boats.push({ sprite: kind, x: Math.min(dock + 30, land.width - widthOf(kind) - 4), y: 5, going: "stay", until: now + 60_000 });
+    if (!this.boats.length && dock + 30 < land.width) this.boats.push({ sprite: kind, x: Math.min(dock + 30, land.width - widthOf(kind) - 4), y: 9, going: "stay", until: now + 60_000 });
     if (now - this.lastBoat > 7000) {
-      if (count("in") < down) launch("in", 4 + (this.boats.length % 2) * 3);
-      else if (count("out") < up) launch("out", 1);
+      if (count("in") < down) launch("in", 8 + (this.boats.length % 2) * 6);
+      else if (count("out") < up) launch("out", 2);
     }
     for (const boat of this.boats) {
       if (boat.going === "in") {
@@ -108,15 +118,16 @@ export class Folk {
   }
 
   draw(ctx: CanvasRenderingContext2D, sheet: Sheet, tick: number) {
-    for (const w of [...this.animals, ...this.people]) {
+    for (const w of [...this.animals, ...this.people].sort((a, b) => a.lane - b.lane)) {
       if (w.hidden) continue;
+      shadow(ctx, w.x, widthOf(w.sprite), w.lane);
       const moving = w.wait <= 0;
-      sheet.draw(ctx, w.sprite, moving && w.person ? tick >> 1 : 0, w.x, !w.person && moving && tick % 4 < 2 ? -1 : 0, w.flip);
+      sheet.draw(ctx, w.sprite, moving && w.person ? tick >> 1 : 0, w.x, w.lane - (!w.person && moving && tick % 4 < 2 ? 1 : 0), w.flip);
     }
   }
 
   drawSea(ctx: CanvasRenderingContext2D, sheet: Sheet, land: Land, tick: number, dark: number) {
-    for (const b of this.boats) sheet.draw(ctx, b.sprite, 0, b.x, b.y + ((tick >> 3) % 2), b.going === "in");
+    for (const b of [...this.boats].sort((a, b) => a.y - b.y)) sheet.draw(ctx, b.sprite, 0, b.x, b.y + ((tick >> 3) % 2), b.going === "in");
     if (land.era.crossing) sheet.draw(ctx, "fisher", 0, land.x(806));
     if (dark < 0.6) {
       for (let i = 0; i < 3; i++) {
@@ -126,6 +137,6 @@ export class Folk {
       for (let i = 0; i < 3; i++) sheet.draw(ctx, "bird", (tick + i * 2) % 8 < 3 ? 1 : 0, this.flock.x + i * 9, this.flock.y - GY + ((i * 5) % 7));
     }
     const leap = tick % 170;
-    if (leap < 8) sheet.draw(ctx, "fish", 0, land.shore + 40 + noise(Math.floor(tick / 170), 1, 431) * 160 + leap, 4 - Math.sin((leap / 8) * Math.PI) * 7);
+    if (leap < 8) sheet.draw(ctx, "fish", 0, land.shore + 60 + noise(Math.floor(tick / 170), 1, 431) * 140 + leap, 14 - Math.sin((leap / 8) * Math.PI) * 7);
   }
 }

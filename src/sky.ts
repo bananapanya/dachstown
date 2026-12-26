@@ -1,5 +1,5 @@
 /** 시각과 날씨에 따른 하늘과 빛깔. */
-import { BAYER, GY, H, clamp, mix, noise, rgb, type Rgb } from "./art";
+import { BAYER, GY, H, RISE, clamp, mix, noise, rgb, type Rgb } from "./art";
 
 export type Weather = "clear" | "cloud" | "rain" | "snow";
 export type Light = {
@@ -80,7 +80,7 @@ export function lightAt(hour: number, date: Date, weather: Weather, width: numbe
       cloud: [grey(now.cloud[0], 0.55), grey(now.cloud[1], 0.7)],
     };
   }
-  const arc = (t: number) => ({ x: Math.round(width * (0.06 + 0.88 * t)), y: Math.round(42 - 32 * Math.sin(Math.PI * t)) });
+  const arc = (t: number) => ({ x: Math.round(width * (0.06 + 0.88 * t)), y: Math.round(GY - 11 - 37 * Math.sin(Math.PI * t)) });
   const sunAt = (hour - rise + 0.4) / (set - rise + 0.8);
   const night = 24 - set + rise;
   const moonAt = ((hour - set + 24) % 24) / night;
@@ -111,7 +111,7 @@ export function paintSky(out: Float32Array, width: number, light: Light, weather
   const steps: Rgb[] = [];
   for (let q = 0; q <= 12; q++) steps.push(q < 6 ? mix(light.top, light.mid, q / 6) : mix(light.mid, light.low, Math.min(1, q / 6 - 1)));
   for (let y = 0; y < H; y++) {
-    const v = Math.min(1, y / 50) * 12;
+    const v = Math.min(1, y / (GY - 3)) * 12;
     for (let x = 0; x < width; x++) {
       const c = steps[Math.min(12, Math.floor(v + BAYER[(y % 4) * 4 + (x % 4)]))];
       const i = (y * width + x) * 3;
@@ -125,10 +125,10 @@ export function paintSky(out: Float32Array, width: number, light: Light, weather
     // 도시 불빛이 밝은 시대에는 별이 줄어든다.
     const count = (width / 4) * (glare ? 0.4 : 1) * ((light.dark - 0.55) / 0.45);
     const colors = ["ffffff", "aebce8", "ffe9b0", "7f90c8"].map(rgb);
-    for (let i = 0; i < count; i++) put(Math.floor(noise(i, 1, 400) * 1023 * 7 + i * 13) % width, Math.floor(noise(i, 2, 400) * 38), colors[i % 4]);
+    for (let i = 0; i < count; i++) put(Math.floor(noise(i, 1, 400) * 1023 * 7 + i * 13) % width, Math.floor(noise(i, 2, 400) * (GY - 15)), colors[i % 4]);
   }
   if (light.sun && !wet) {
-    const low = clamp((light.sun.y - 22) / 18);
+    const low = clamp((light.sun.y - GY + 31) / 18);
     const [core, halo] = [mix(rgb("fff3b0"), rgb("fff0b8"), low), mix(rgb("ffe070"), rgb("ffb35a"), low)];
     for (let j = -9; j <= 9; j++)
       for (let i = -9; i <= 9; i++) {
@@ -151,7 +151,7 @@ export function paintSky(out: Float32Array, width: number, light: Light, weather
     const colors = ["e2564f", "f29a3f", "f7d95a", "6fc46a", "5aa7e0", "8f74cc"].map(rgb);
     for (let x = 0; x < width; x++)
       for (let y = 0; y < GY; y++) {
-        const d = Math.floor((92 - Math.hypot((x - width * 0.42) / 1.6, y - 88)) / 1.6);
+        const d = Math.floor((92 - Math.hypot((x - width * 0.42) / 1.6, y - 88 - RISE)) / 1.6);
         if (d >= 0 && d < 6) put(x, y, colors[d], 0.45);
       }
   }
@@ -160,7 +160,7 @@ export function paintSky(out: Float32Array, width: number, light: Light, weather
   for (let n = 0; n * dense < span; n++) {
     const s = 0.7 + noise(n, 3, 401) * 0.6;
     const cx = ((((n * dense + noise(n, 4, 401) * 50 + drift) % span) + span) % span) - 40;
-    const cy = 7 + noise(n, 5, 401) * 16;
+    const cy = 9 + noise(n, 5, 401) * 24;
     for (const [ox, oy, r] of CLOUD)
       for (let j = -7; j < 5; j++)
         for (let i = -8; i < 9; i++)

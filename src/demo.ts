@@ -13,6 +13,7 @@ export function start(receive: (view: View) => void) {
   const dogs = (query.get("dogs") ?? "work:edit,work:run,think").split(",").filter(Boolean);
   let view: View = {
     visible: true,
+    dot: number("dot", Math.round(2 * devicePixelRatio)),
     points,
     built: points,
     damage: number("damage"),

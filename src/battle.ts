@@ -1,10 +1,10 @@
 /** 쳐들어온 적과 막는 병사. 언제 오고 물러나는지는 Rust가 정하고, 여기서는 보여 주기만 한다. */
-import { ART, GY, noise, type Sheet } from "./art";
+import { ART, GY, H, RISE, noise, shadow, widthOf, type Sheet } from "./art";
 import type { Effects } from "./effects";
 import { LANDMARK, type Land } from "./land";
 import type { Battle } from "./state";
 
-type Fighter = { sprite: string; x: number; line: number; delay: number; foe: boolean };
+type Fighter = { sprite: string; x: number; line: number; /** 땅에서 앞으로 나온 도트. */ lane: number; delay: number; foe: boolean };
 type Dragon = { x: number; y: number; state: "come" | "burn" | "fall" | "leave"; since: number };
 
 /** 적이 앞줄에 닿기까지의 시간. 그 전에는 건물이 무너지지 않는다. */
@@ -58,8 +58,8 @@ export class War {
       const gate = land.x(land.era.homes[0]);
       this.fighters.push(
         foe
-          ? { sprite, x: 40 - n * 12, line: line - n * 11 - noise(n, 1, 440) * 5, delay: late + n * 180, foe }
-          : { sprite, x: gate + 60 + n * 20, line: line + 34 + n * 10, delay: late + n * 250, foe },
+          ? { sprite, x: 40 - n * 12, line: line - n * 11 - noise(n, 1, 440) * 5, lane: 3 + (n % 3) * 2, delay: late + n * 180, foe }
+          : { sprite, x: gate + 60 + n * 20, line: line + 34 + n * 10, lane: 3 + (n % 3) * 2, delay: late + n * 250, foe },
       );
     };
     const tribal = era === "camp" || era === "village";
@@ -100,14 +100,14 @@ export class War {
       const n = Math.floor(now / 340);
       const back = noise(n, 1, 441) < 0.35;
       const [guard, foe] = [front + 38 + noise(n, 2, 441) * 24, front - 4 - noise(n, 3, 441) * 60];
-      effects.add("arrow", back ? foe : guard, GY - 7, 900, now, 0, back ? guard : foe, GY - 4);
+      effects.add("arrow", back ? foe : guard, GY - 2, 900, now, 0, back ? guard : foe, GY + 1);
     }
     if (this.treb && fight) {
       this.treb.x = Math.min(this.treb.line, this.treb.x + 34 * dt);
       if (this.treb.x === this.treb.line && now - this.treb.fired > TREB.load) {
         this.treb.fired = now;
         const hit = front + 30 + noise(Math.floor(now / 1000), 4, 441) * 60;
-        effects.add("stone", this.treb.x + 16, 16, 1100, now, TREB.throw, hit, GY - 6);
+        effects.add("stone", this.treb.x + 16, 19 + RISE, 1100, now, TREB.throw, hit, GY - 6);
         effects.add("dust", hit, GY - 2, 700, now, TREB.throw + 1100, hit + 8);
       }
     }
@@ -127,7 +127,7 @@ export class War {
       if (d.state === "fall") {
         d.x += 34 * dt;
         d.y += ((now - d.since) / 1000) * 40 * dt;
-        if (d.y > 30) this.dragon = null;
+        if (d.y > H - GY + 20) this.dragon = null;
       } else {
         d.x += 100 * dt;
         d.y -= 10 * dt;
@@ -141,12 +141,13 @@ export class War {
     if (this.treb) {
       const since = now - this.treb.fired;
       const frame = since < TREB.throw ? 1 + Math.floor((since / TREB.throw) * 2) : since < 1400 ? 3 : 0;
-      sheet.draw(ctx, "treb", frame, this.treb.x, 0);
+      sheet.draw(ctx, "treb", frame, this.treb.x, 3);
     }
-    for (const f of this.fighters) {
+    for (const f of [...this.fighters].sort((a, b) => a.lane - b.lane)) {
       const there = Math.abs(f.x - f.line) < 1 && fight;
       const jump = there && (tick + Math.round(f.line)) % 7 === 0 ? -1 : 0;
-      sheet.draw(ctx, f.sprite, there ? 0 : tick, f.x, jump, f.foe ? !fight : fight);
+      shadow(ctx, f.x, widthOf(f.sprite), f.lane);
+      sheet.draw(ctx, f.sprite, there ? 0 : tick, f.x, f.lane + jump, f.foe ? !fight : fight);
     }
     if (this.dragon) {
       const { x, y, state, since } = this.dragon;

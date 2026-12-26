@@ -24,7 +24,7 @@ use tauri::{
 use town::{Town, View};
 
 /// 띠 높이(도트). 화면 쪽 `art.ts`의 `H`와 같아야 한다.
-const STRIP_DOTS: u32 = 64;
+const STRIP_DOTS: u32 = 84;
 const WATCH: Duration = Duration::from_secs(1);
 
 struct Shared {
@@ -41,31 +41,42 @@ fn ready(shared: tauri::State<Shared>) -> Option<View> {
     shared.view.lock().unwrap().clone()
 }
 
+/// 1도트의 물리 픽셀 수. 배율만 보면 배율이 낮은 4K에서 띠가 얇아져, 화면 높이로도 재서 큰 쪽을 쓴다.
+fn dot_size(scale: f64, screen: PhysicalSize<u32>, step: i32) -> u32 {
+    let short = f64::from(screen.width.min(screen.height));
+    let fit = (2.0 * scale).max(short / 540.0).round() as i32;
+    (fit + step).max(1) as u32
+}
+
 type Spot = (PhysicalPosition<i32>, PhysicalSize<u32>);
 
-/// 주 모니터 작업 영역의 바닥에 붙일 자리.
-fn place(window: &WebviewWindow) -> Option<Spot> {
+/// 도트 크기와, 주 모니터 작업 영역의 바닥에 붙일 자리.
+fn place(window: &WebviewWindow, step: i32) -> Option<(u32, Spot)> {
     let monitor = window.primary_monitor().ok()??;
     let area = monitor.work_area();
-    let dot = (2.0 * monitor.scale_factor()).round().max(1.0) as u32;
+    let dot = dot_size(monitor.scale_factor(), *monitor.size(), step);
     let height = STRIP_DOTS * dot;
     let y = area.position.y + area.size.height as i32 - height as i32;
-    Some((
+    let spot = (
         PhysicalPosition::new(area.position.x, y),
         PhysicalSize::new(area.size.width, height),
-    ))
+    );
+    Some((dot, spot))
 }
 
 fn watch(app: &AppHandle, mut town: Town) {
     let shared = app.state::<Shared>();
     let (mut last, mut shown, mut tooltip) = (None, false, String::new());
+    let mut dot = 2;
     loop {
         let options = shared.options.lock().unwrap().clone();
         let visible = options.show && !fullscreen::active();
         town.update(&options, visible);
 
         if let Some(window) = app.get_webview_window("strip") {
-            if let Some(spot) = place(&window)
+            let placed = place(&window, options.size_step());
+            dot = placed.map_or(dot, |(dot, _)| dot);
+            if let Some((_, spot)) = placed
                 && Some(spot) != last
             {
                 // 배율이 다른 모니터로 옮기면 크기가 바뀔 수 있어 위치를 먼저 정한다.
@@ -85,7 +96,7 @@ fn watch(app: &AppHandle, mut town: Town) {
             }
         }
 
-        let view = town.view(&options, visible);
+        let view = town.view(&options, visible, dot);
         let mut sent = shared.view.lock().unwrap();
         if sent.as_ref() != Some(&view) {
             let _ = app.emit("town", &view);
@@ -156,4 +167,22 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("DachsTown을 시작하지 못했습니다");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dot_follows_scale_and_screen() {
+        let dot = |scale, width, height| dot_size(scale, PhysicalSize::new(width, height), 0);
+        assert_eq!(dot(1.0, 1920, 1080), 2);
+        assert_eq!(dot(1.5, 1920, 1080), 3);
+        assert_eq!(dot(1.25, 4096, 2160), 4);
+        assert_eq!(dot(2.0, 2880, 1800), 4);
+        // 세운 화면은 짧은 변으로 잰다.
+        assert_eq!(dot(1.0, 1080, 1920), 2);
+        let stepped = |step| dot_size(1.0, PhysicalSize::new(1024, 768), step);
+        assert_eq!([-2, -1, 0, 1, 2].map(stepped), [1, 1, 2, 3, 4]);
+    }
 }

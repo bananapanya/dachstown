@@ -64,6 +64,8 @@ pub struct Dog {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct View {
     pub visible: bool,
+    /// 1도트의 물리 픽셀 수.
+    pub dot: u32,
     pub points: u32,
     pub built: u32,
     pub damage: u32,
@@ -196,9 +198,10 @@ impl Town {
         }
     }
 
-    pub fn view(&self, options: &Options, visible: bool) -> View {
+    pub fn view(&self, options: &Options, visible: bool, dot: u32) -> View {
         View {
             visible,
+            dot,
             points: self.ledger.points,
             built: self.ledger.built,
             damage: self.ledger.damage,
@@ -304,7 +307,7 @@ mod tests {
             fs::write(claude.join("projects/p/s-1.jsonl"), &text).unwrap();
             town.read = None;
             town.update(&options, true);
-            town.view(&options, true)
+            town.view(&options, true, 2)
         };
         let use_tool = r#"{"type":"assistant","timestamp":"NOW","message":{"id":"m","stop_reason":"tool_use","content":[{"type":"tool_use","name":"Bash"}]}}"#;
         let failed = r#"{"type":"user","timestamp":"NOW","message":{"content":[{"type":"tool_result","is_error":true}]}}"#;
@@ -326,7 +329,7 @@ mod tests {
         // 다시 켜도 점수가 같고, 지난 오류로 전투가 벌어지지 않는다.
         let mut town = Town::new(&data, folders());
         town.update(&options, true);
-        let view = town.view(&options, true);
+        let view = town.view(&options, true, 2);
         assert_eq!(view.points, 1);
         assert!(view.battle.is_none());
         let _ = fs::remove_dir_all(root);

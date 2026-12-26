@@ -12,6 +12,8 @@ export type Battle = { id: number; level: number; phase: "fight" | "won" | "left
 export type Pc = { cpu: number; memory: number; down: number; up: number };
 export type View = {
   visible: boolean;
+  /** 1도트의 물리 픽셀 수. */
+  dot: number;
   points: number;
   /** 건물이 따라온 점수. 복구가 끝날 때까지 `points`보다 뒤에 머문다. */
   built: number;

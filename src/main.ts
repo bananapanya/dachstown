@@ -1,10 +1,10 @@
 /** 띠에 마을을 그린다. 배경은 가끔만 새로 만들고, 그 위에 움직이는 것을 얹는다. */
-import { ART, ERAS, GY, H, Sheet, noise, pen, type Rgb } from "./art";
+import { ART, ERAS, GY, H, RISE, Sheet, bellLane, noise, pen, type Rgb } from "./art";
 import { ARRIVE, War } from "./battle";
 import { Dogs, type Scene } from "./dogs";
 import { Effects } from "./effects";
 import { Folk } from "./folk";
-import { Land, eraOf, nextEra, type Plan } from "./land";
+import { Land, SEA, eraOf, nextEra, type Plan } from "./land";
 import { lightAt, type Light, type Weather } from "./sky";
 import type { View } from "./state";
 
@@ -41,8 +41,9 @@ let burning: { x: number; w: number; until: number }[] = [];
 
 /** 1도트가 물리 픽셀의 정수배가 되게 맞춘다. 배율 125%에서 2.5픽셀이 되면 도트 크기가 들쭉날쭉해진다. */
 function layout() {
+  if (!view) return;
   const scale = window.devicePixelRatio;
-  const dot = Math.max(1, Math.round(2 * scale));
+  const { dot } = view;
   const width = Math.max(1, Math.ceil((window.innerWidth * scale) / dot));
   canvas.width = width;
   canvas.height = H;
@@ -51,7 +52,9 @@ function layout() {
   if (width === land.width) return;
   land.resize(width);
   shown.era = "";
-  if (view) follow(performance.now());
+  burning = [];
+  folk.clear();
+  follow(performance.now());
 }
 
 /** 옵션이 `auto`나 `cycle`이 아니면 고른 값이다. */
@@ -133,7 +136,9 @@ function receive(next: View) {
   const first = view === null;
   const gained = view !== null && next.points > view.points;
   const wasVisible = view?.visible ?? false;
+  const resized = next.dot !== view?.dot;
   view = next;
+  if (resized) layout();
   war.sync(next.battle, shown.era || eraOf(next.built), land, now, effects);
   follow(now);
   dogs.sync(next.dogs, land, now, first);
@@ -193,6 +198,7 @@ function frame() {
   fires(now, pc?.cpu ?? 1);
   war.draw(ctx, sheet, glow, now, tick);
   effects.draw(ctx, now, light.dark > 0.6);
+  ctx.drawImage(land.bell, ...land.bellAt);
   bell(now);
   dogs.draw(ctx, hero, scene, effects);
   if (weather === "rain" || weather === "snow") fall(now);
@@ -203,13 +209,15 @@ function frame() {
 function water() {
   const [spark, dim] = light.dark > 0.6 ? ["#5a78b8", "#34508a"] : ["#d8f3f8", "#8fd0e2"];
   const beat = tick >> 2;
-  for (let i = 0; i < (land.width - land.shore) / 6; i++) {
-    const y = GY + 1 + Math.floor(noise(i, beat, 460) * 10);
-    ctx.fillStyle = y < GY + 6 ? spark : dim;
-    ctx.fillRect(land.shore + 14 + Math.floor(noise(i, beat, 461) * (land.width - land.shore - 14)), y, 2, 1);
+  for (let i = 0; i < (land.width - land.shore) / 4; i++) {
+    // 가까울수록 물결이 길다.
+    const d = Math.floor(noise(i, beat, 460) ** 1.5 * (H - GY + SEA)) - SEA;
+    const from = land.coast(d) + 3;
+    ctx.fillStyle = d < 8 ? spark : dim;
+    ctx.fillRect(Math.floor(from + noise(i, beat, 461) * (land.width - from)), GY + d, 2 + Math.max(0, d >> 2), 1);
   }
   ctx.fillStyle = light.dark > 0.6 ? "#7f9ad0" : "#ffffff";
-  for (let i = 0; i < 5; i++) ctx.fillRect(66 + (i % 3), 22 + ((tick * 2 + i * 7) % 31), 1, 2);
+  for (let i = 0; i < 5; i++) ctx.fillRect(66 + (i % 3), 22 + RISE + ((tick * 2 + i * 7) % 31), 1, 2);
 }
 
 /** 도는 것과 굴뚝. CPU가 바쁠수록 빠르고 짙다. */
@@ -237,7 +245,7 @@ function traffic(now: number) {
     const left = i % 2 === 1;
     const at = (t * (13 + i * 2) + i * lane * 0.23) % (lane + 200);
     if (at > lane - 26) return;
-    sheet.draw(ctx, car, 0, left ? to - 26 - at : from + at, left ? 9 : 6, left);
+    sheet.draw(ctx, car, 0, left ? to - 26 - at : from + at, left ? 11 : 7, left);
   });
   // 기차는 역에 서 있다가 터널로 들어갔다 나온다.
   const trip = t % 70;
@@ -249,7 +257,7 @@ function traffic(now: number) {
   sheet.draw(ctx, "train", 0, 112 - away);
   ctx.restore();
   const flight = (t % 80) * 34;
-  if (flight < land.width) sheet.draw(ctx, "plane", 0, land.width - flight, -40 + (flight / land.width) * 6, true);
+  if (flight < land.width) sheet.draw(ctx, "plane", 0, land.width - flight, -40 - RISE / 2 + (flight / land.width) * 6, true);
 }
 
 /** 창고 앞의 짐. 메모리가 찰수록 쌓이고, 넘치면 길까지 흘러나온다. */
@@ -286,16 +294,17 @@ function fires(now: number, cpu: number) {
 function bell(now: number) {
   if (!dogs.ringing) return;
   const x = land.x(land.era.bell);
+  const foot = GY + bellLane(land.era);
   const swing = Math.sin(now / 110) * 1.5;
   ["  y  ", " yYy ", " yYy ", "yyYyo", "  o  "].forEach((row, j) =>
     [...row].forEach((c, i) => {
       if (c === " ") return;
       ctx.fillStyle = { y: "#e0a93a", Y: "#ffe08a", o: "#9c6b1f" }[c]!;
-      ctx.fillRect(x + 2 + i + Math.round(swing * j * 0.6), GY - 14 + j, 1, 1);
+      ctx.fillRect(x + 2 + i + Math.round(swing * j * 0.6), foot - 14 + j, 1, 1);
     }),
   );
   if (tick % 6 === 5) return;
-  const y = GY - 24 + (tick % 6 < 2 ? 1 : 0);
+  const y = foot - 24 + (tick % 6 < 2 ? 1 : 0);
   ctx.fillStyle = "#ff4a3f";
   ctx.fillRect(x + 4, y, 2, 4);
   ctx.fillRect(x + 4, y + 5, 2, 1);
@@ -308,7 +317,7 @@ function fall(now: number) {
   for (let i = 0; i < land.width / (snow ? 7 : 4); i++) {
     const speed = snow ? 0.5 + (i % 3) * 0.25 : 5 + (i % 3);
     const x = i * 37 + (snow ? Math.sin(beat / 14 + i) * 3 : beat * 2);
-    ctx.fillRect(Math.floor(((x % land.width) + land.width) % land.width), Math.floor(i * 23 + beat * speed) % (GY + 4), 1, snow ? 1 : 3);
+    ctx.fillRect(Math.floor(((x % land.width) + land.width) % land.width), Math.floor(i * 23 + beat * speed) % H, 1, snow ? 1 : 3);
   }
 }
 
@@ -336,7 +345,6 @@ window.addEventListener("resize", () => {
   layout();
   schedule(0);
 });
-layout();
 
 if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
   (await import("./demo")).start(receive);
