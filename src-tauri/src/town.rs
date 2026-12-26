@@ -1,0 +1,355 @@
+//! 세션 기록, 장부, 전쟁, PC 상태를 모아 화면에 보낼 마을의 현재 모습을 만든다.
+
+use crate::{
+    agents::{
+        Fact, Facts, Reading, Spot,
+        files::{self, Folders, Live, Program, Status},
+        hash,
+    },
+    ledger::{Ledger, Store},
+    options::Options,
+    pc::{Levels, Pc},
+    war::{Battle, War},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    path::Path,
+    sync::LazyLock,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+/// 켜진 세션이 있을 때와 없을 때, 띠가 숨었을 때 세션을 읽는 간격.
+const BUSY: Duration = Duration::from_secs(2);
+const QUIET: Duration = Duration::from_secs(6);
+const HIDDEN: Duration = Duration::from_secs(30);
+/// 끝난 세션까지 모든 기록을 훑는 간격.
+const SCAN: Duration = Duration::from_secs(30);
+/// 상태를 알리지 않는 세션은 이만큼 조용하면 쉬는 것으로 본다.
+const STALE: Duration = Duration::from_secs(600);
+/// 이보다 오래된 오류는 꺼져 있던 동안의 일이라 전투를 만들지 않는다.
+const FRESH: i64 = 60_000;
+const DAY: i64 = 86_400_000;
+
+#[derive(Deserialize)]
+pub struct Era {
+    pub id: String,
+    pub name: String,
+    pub at: u32,
+}
+
+/// 화면 쪽과 함께 쓰는 시대 목록.
+pub static ERAS: LazyLock<Vec<Era>> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../../src/eras.json")).expect("시대 목록"));
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Doing {
+    Work,
+    Think,
+    Wait,
+    Idle,
+}
+
+/// 켜진 세션 하나.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Dog {
+    pub id: String,
+    pub codex: bool,
+    pub doing: Doing,
+    pub spot: Option<Spot>,
+    pub error: bool,
+    pub pups: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct View {
+    pub visible: bool,
+    pub points: u32,
+    pub built: u32,
+    pub damage: u32,
+    pub trophies: u32,
+    pub dogs: Vec<Dog>,
+    pub battle: Option<Battle>,
+    pub pc: Option<Levels>,
+    pub options: Options,
+}
+
+pub struct Town {
+    folders: Option<Folders>,
+    store: Store,
+    ledger: Ledger,
+    war: War,
+    pc: Pc,
+    dogs: Vec<Dog>,
+    read: Option<Instant>,
+    scanned: Option<Instant>,
+}
+
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |at| at.as_millis() as i64)
+}
+
+/// 다음 큰 침공은 4~9일 뒤에 온다.
+fn next_raid(now: i64) -> i64 {
+    now + 4 * DAY + (hash(&now.to_string()) % (5 * DAY as u64)) as i64
+}
+
+impl Town {
+    pub fn new(data: &Path, folders: Option<Folders>) -> Self {
+        let mut store = Store::new(data);
+        let mut ledger = store.load(now());
+        if ledger.raid == 0 {
+            ledger.raid = next_raid(now());
+        }
+        Self {
+            folders,
+            store,
+            ledger,
+            war: War::default(),
+            pc: Pc::new(),
+            dogs: Vec::new(),
+            read: None,
+            scanned: None,
+        }
+    }
+
+    /// 읽을 때가 됐으면 읽는다. 자주 불러도 된다.
+    pub fn update(&mut self, options: &Options, visible: bool) {
+        if visible && options.pc {
+            self.pc.refresh();
+        }
+        let every = match (visible, self.dogs.is_empty()) {
+            (false, _) => HIDDEN,
+            (true, true) => QUIET,
+            (true, false) => BUSY,
+        };
+        if self.read.is_none_or(|at| at.elapsed() >= every) {
+            self.read = Some(Instant::now());
+            self.read_sessions(options);
+            // 저장하지 못해도 메모리의 마을은 계속된다. 다음 읽기에서 다시 저장한다.
+            let _ = self.store.save(&self.ledger);
+        }
+        if self.war.tick(now()) {
+            self.ledger.trophies += 1;
+        }
+    }
+
+    fn read_sessions(&mut self, options: &Options) {
+        let Some(folders) = &mut self.folders else {
+            return;
+        };
+        let now = now();
+        let live = folders.live();
+        let mut records: Vec<_> = live
+            .iter()
+            .filter_map(|l| Some((l.program, l.record.clone()?)))
+            .collect();
+        if self.scanned.is_none_or(|at| at.elapsed() >= SCAN) {
+            self.scanned = Some(Instant::now());
+            for record in folders.records(self.ledger.since) {
+                if !records.contains(&record) {
+                    records.push(record);
+                }
+            }
+        }
+        for (program, path) in records {
+            let mut facts = Facts::new();
+            let mut reading = self
+                .ledger
+                .files
+                .get(&files::key(&path))
+                .cloned()
+                .unwrap_or_default();
+            while files::read(program, &path, &mut reading, &mut facts) {}
+            self.ledger.files.insert(files::key(&path), reading);
+            self.ledger.count(&facts);
+            self.fight(&facts, options, now);
+        }
+        let ledger = &self.ledger;
+        self.dogs = live.iter().map(|l| dog(l, ledger)).collect();
+        self.dogs.sort_by(|a, b| a.id.cmp(&b.id));
+        let working = self.dogs.iter().any(|dog| dog.doing == Doing::Work);
+        if working && now >= self.ledger.raid {
+            self.ledger.raid = next_raid(now);
+            if options.war != crate::war::Often::Off {
+                let level = 2 + u32::from(hash(&now.to_string()).is_multiple_of(3));
+                self.war.attack(level, now, &mut self.ledger.damage);
+            }
+        }
+    }
+
+    fn fight(&mut self, facts: &Facts, options: &Options, now: i64) {
+        for (at, fact) in facts {
+            if now - at > FRESH {
+                continue;
+            }
+            match fact {
+                Fact::Error(streak) => {
+                    self.war
+                        .error(*streak, options.war, now, &mut self.ledger.damage)
+                }
+                Fact::Ok | Fact::Turn(_) => self.war.success(now),
+                Fact::Tool(_) => {}
+            }
+        }
+    }
+
+    pub fn view(&self, options: &Options, visible: bool) -> View {
+        View {
+            visible,
+            points: self.ledger.points,
+            built: self.ledger.built,
+            damage: self.ledger.damage,
+            trophies: self.ledger.trophies,
+            dogs: self.dogs.clone(),
+            battle: self.war.battle.clone(),
+            pc: options.pc.then(|| self.pc.levels()),
+            options: options.clone(),
+        }
+    }
+
+    /// 트레이 아이콘 설명. Windows는 127자까지만 보여 준다.
+    pub fn summary(&self, options: &Options) -> String {
+        let points = self.ledger.points;
+        let next = ERAS
+            .iter()
+            .position(|e| e.at > points)
+            .unwrap_or(ERAS.len());
+        let mut text = format!("DachsTown · {} {points}점", ERAS[next - 1].name);
+        if let Some(next) = ERAS.get(next) {
+            text += &format!(" (다음 {} {}점)", next.name, next.at);
+        }
+        if self.ledger.damage > 0 {
+            text += &format!("\n복구 중: 턴 {}번 남음", self.ledger.damage);
+        }
+        if options.pc {
+            text += &format!("\n{}", self.pc.summary());
+        }
+        text
+    }
+}
+
+fn dog(live: &Live, ledger: &Ledger) -> Dog {
+    let empty = Reading::default();
+    let reading = live
+        .record
+        .as_deref()
+        .and_then(|path| ledger.files.get(&files::key(path)))
+        .unwrap_or(&empty);
+    let busy = match live.status {
+        Status::Busy => true,
+        Status::Unknown => {
+            reading.open
+                && live.record.as_deref().is_some_and(|path| {
+                    std::fs::metadata(path)
+                        .and_then(|m| m.modified())
+                        .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < STALE))
+                })
+        }
+        _ => false,
+    };
+    Dog {
+        // 세션 ID 자체는 화면에 필요 없다.
+        id: format!("{:08x}", hash(&live.id) as u32),
+        codex: live.program == Program::Codex,
+        doing: match (live.status, busy, reading.spot) {
+            (Status::Waiting, ..) => Doing::Wait,
+            (_, true, Some(_)) => Doing::Work,
+            (_, true, None) => Doing::Think,
+            _ => Doing::Idle,
+        },
+        spot: reading.spot.filter(|_| busy),
+        error: busy && reading.streak > 0,
+        pups: live.pups,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn eras_come_in_order() {
+        assert_eq!(ERAS[0].at, 0);
+        assert!(ERAS.windows(2).all(|pair| pair[0].at < pair[1].at));
+    }
+
+    /// 세션 하나가 일하고, 틀리고, 끝내는 동안의 마을.
+    #[test]
+    fn follows_a_session() {
+        let root = std::env::temp_dir().join(format!("dachstown-town-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (claude, data) = (root.join("claude"), root.join("data"));
+        fs::create_dir_all(claude.join("sessions")).unwrap();
+        fs::create_dir_all(claude.join("projects/p")).unwrap();
+        fs::create_dir_all(&data).unwrap();
+        let session = |status: &str| {
+            let me = std::process::id();
+            let text = format!(r#"{{"pid":{me},"sessionId":"s-1","status":"{status}"}}"#);
+            fs::write(claude.join("sessions/1.json"), text).unwrap();
+        };
+        let folders = || Some(Folders::new(claude.clone(), root.join("codex")));
+        let options = Options::default();
+        let mut town = Town::new(&data, folders());
+        town.ledger.since = 0;
+        let mut text = String::new();
+        let mut step = |town: &mut Town, status: &str, line: &str| {
+            session(status);
+            // 전투는 방금 일어난 일에만 벌어지므로 시각을 지금으로 적는다.
+            text += &line.replace("NOW", &stamp(now()));
+            text.push('\n');
+            fs::write(claude.join("projects/p/s-1.jsonl"), &text).unwrap();
+            town.read = None;
+            town.update(&options, true);
+            town.view(&options, true)
+        };
+        let use_tool = r#"{"type":"assistant","timestamp":"NOW","message":{"id":"m","stop_reason":"tool_use","content":[{"type":"tool_use","name":"Bash"}]}}"#;
+        let failed = r#"{"type":"user","timestamp":"NOW","message":{"content":[{"type":"tool_result","is_error":true}]}}"#;
+        let end = r#"{"type":"assistant","timestamp":"NOW","message":{"id":"m","stop_reason":"end_turn","content":[]}}"#;
+
+        let view = step(&mut town, "busy", use_tool);
+        assert_eq!(view.dogs[0].doing, Doing::Work);
+        assert_eq!(view.dogs[0].spot, Some(Spot::Run));
+        assert!(step(&mut town, "busy", failed).dogs[0].error);
+        step(&mut town, "busy", failed);
+        let view = step(&mut town, "busy", failed);
+        assert_eq!(view.battle.unwrap().level, 3);
+        assert_eq!(view.damage, 1);
+        assert_eq!(step(&mut town, "waiting", "{}").dogs[0].doing, Doing::Wait);
+        let view = step(&mut town, "idle", end);
+        assert_eq!(view.dogs[0].doing, Doing::Idle);
+        assert_eq!((view.points, view.built, view.damage), (1, 1, 0));
+
+        // 다시 켜도 점수가 같고, 지난 오류로 전투가 벌어지지 않는다.
+        let mut town = Town::new(&data, folders());
+        town.update(&options, true);
+        let view = town.view(&options, true);
+        assert_eq!(view.points, 1);
+        assert!(view.battle.is_none());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    fn stamp(at: i64) -> String {
+        // `parse_time`의 반대.
+        let day = at.div_euclid(DAY);
+        let (h, m, s) = (at / 3_600_000 % 24, at / 60_000 % 60, at / 1000 % 60);
+        let z = day + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let (d, month) = (
+            doy - (153 * mp + 2) / 5 + 1,
+            if mp < 10 { mp + 3 } else { mp - 9 },
+        );
+        let year = yoe + era * 400 + i64::from(month <= 2);
+        format!(
+            "{year:04}-{month:02}-{d:02}T{h:02}:{m:02}:{s:02}.{:03}Z",
+            at % 1000
+        )
+    }
+}

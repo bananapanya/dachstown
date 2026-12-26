@@ -1,0 +1,131 @@
+/** 사람, 동물, 배, 차. 세션과 상관없이 마을에 사는 것들. */
+import { GY, noise, widthOf, type Sheet } from "./art";
+import type { Land } from "./land";
+import type { Pc } from "./state";
+import type { Weather } from "./sky";
+
+type Walker = { sprite: string; x: number; from: number; to: number; target: number; speed: number; wait: number; flip: boolean; hidden: boolean; seed: number; person: boolean };
+type Boat = { sprite: string; x: number; y: number; going: "in" | "stay" | "out"; until: number };
+
+const random = (low: number, high: number) => low + Math.random() * (high - low);
+
+export class Folk {
+  private people: Walker[] = [];
+  private animals: Walker[] = [];
+  private boats: Boat[] = [];
+  private era = "";
+  private lastBoat = -1e9;
+  private flock = { x: -200, y: 14, next: 0 };
+
+  /** 도시가 자라면 사람이 는다. */
+  settle(era: string, land: Land) {
+    const [from, to] = land.era.city.map((x) => land.x(x));
+    if (era !== this.era) {
+      this.era = era;
+      this.people = [];
+      this.boats = [];
+      this.animals = land.era.animals.map(([sprite, x, range], i) => {
+        const at = land.x(x);
+        return { sprite, x: at, from: at - range, to: at + range, target: at, speed: 3, wait: random(0, 9), flip: i % 2 > 0, hidden: false, seed: i, person: false };
+      });
+    }
+    const count = Math.min(16, 2 + Math.round(land.standing.length * 0.55));
+    while (this.people.length < count) {
+      const i = this.people.length;
+      const kid = i % 6 === 5;
+      const x = random(from + 6, to - 16);
+      const range = kid ? 30 : 70;
+      this.people.push({ sprite: kid ? `kid/${i % 3}` : `man/${era}/${i % land.era.folk}`, x, from: Math.max(from + 4, x - range), to: Math.min(to - 14, x + range), target: x, speed: kid ? 9 : random(3.5, 6), wait: random(0, 8), flip: false, hidden: false, seed: i, person: true });
+    }
+    this.people.length = count;
+  }
+
+  update(land: Land, now: number, dt: number, dark: number, weather: Weather, war: boolean, pc: Pc | null) {
+    const homes = land.era.homes.map((x) => land.x(x));
+    const wet = weather === "rain" || weather === "snow";
+    for (const w of [...this.people, ...this.animals]) {
+      const share = war ? 0 : dark > 0.7 ? 0.25 : wet ? 0.45 : 1;
+      const inside = w.person ? noise(w.seed, 1, 430) >= share : war && w.x > land.x(land.era.city[0]) - 60;
+      if (inside) {
+        // 사람은 가장 가까운 집으로 들어간다. 동물은 성문 쪽으로 달아난다.
+        const home = homes.reduce((a, b) => (Math.abs(b - w.x) < Math.abs(a - w.x) ? b : a));
+        w.target = home;
+        if (Math.abs(w.x - home) < 2) w.hidden = true;
+        w.wait = 0;
+      } else if (w.hidden) {
+        w.hidden = false;
+        w.wait = random(0, 3);
+        w.target = random(w.from, w.to);
+      }
+      if (w.hidden) continue;
+      if (w.wait > 0) {
+        w.wait -= dt;
+        continue;
+      }
+      const far = w.target - w.x;
+      const step = w.speed * (war ? 5 : 1) * dt;
+      if (Math.abs(far) <= step) {
+        w.x = w.target;
+        w.target = random(w.from, w.to);
+        w.wait = random(2, w.person ? 9 : 14);
+      } else {
+        w.x += Math.sign(far) * step;
+        w.flip = far < 0;
+      }
+    }
+    this.sail(land, now, dt, pc);
+    if (now > this.flock.next) {
+      this.flock.x += 7 * dt;
+      if (this.flock.x > land.width + 30) this.flock = { x: -30, y: random(8, 20), next: now + random(20_000, 90_000) };
+    }
+  }
+
+  /** 받는 양만큼 배가 들어오고, 보내는 양만큼 나간다. */
+  private sail(land: Land, now: number, dt: number, pc: Pc | null) {
+    const kind = land.era.boat;
+    const dock = land.shore + 105;
+    const out = land.width + 6;
+    const [down, up] = pc ? [pc.down, pc.up] : [0, 0];
+    const count = (going: string) => this.boats.filter((b) => b.going === going).length;
+    const launch = (going: "in" | "out", y: number) => {
+      const sprite = kind === "boat" && Math.random() < 0.5 ? "boat2" : going === "out" && widthOf(kind) > 24 ? "boat" : kind;
+      this.boats.push({ sprite, x: going === "in" ? out : dock, y, going, until: 0 });
+      this.lastBoat = now;
+    };
+    if (!this.boats.length && dock + 30 < land.width) this.boats.push({ sprite: kind, x: Math.min(dock + 30, land.width - widthOf(kind) - 4), y: 5, going: "stay", until: now + 60_000 });
+    if (now - this.lastBoat > 7000) {
+      if (count("in") < down) launch("in", 4 + (this.boats.length % 2) * 3);
+      else if (count("out") < up) launch("out", 1);
+    }
+    for (const boat of this.boats) {
+      if (boat.going === "in") {
+        boat.x -= 9 * dt;
+        if (boat.x <= dock) Object.assign(boat, { going: "stay", until: now + 6000 });
+      } else if (boat.going === "out") boat.x += 9 * dt;
+      else if (now > boat.until && (this.boats.length > 1 || boat.until === 0)) boat.going = "out";
+    }
+    this.boats = this.boats.filter((b) => b.x <= out);
+  }
+
+  draw(ctx: CanvasRenderingContext2D, sheet: Sheet, tick: number) {
+    for (const w of [...this.animals, ...this.people]) {
+      if (w.hidden) continue;
+      const moving = w.wait <= 0;
+      sheet.draw(ctx, w.sprite, moving && w.person ? tick >> 1 : 0, w.x, !w.person && moving && tick % 4 < 2 ? -1 : 0, w.flip);
+    }
+  }
+
+  drawSea(ctx: CanvasRenderingContext2D, sheet: Sheet, land: Land, tick: number, dark: number) {
+    for (const b of this.boats) sheet.draw(ctx, b.sprite, 0, b.x, b.y + ((tick >> 3) % 2), b.going === "in");
+    if (land.era.crossing) sheet.draw(ctx, "fisher", 0, land.x(806));
+    if (dark < 0.6) {
+      for (let i = 0; i < 3; i++) {
+        const t = tick / 60 + i * 2;
+        sheet.draw(ctx, "gull", (tick + i * 5) % 16 < 5 ? 1 : 0, land.x(810) + i * 44 + Math.sin(t) * 26, -30 + i * 4 + Math.sin(t * 2.3) * 4);
+      }
+      for (let i = 0; i < 3; i++) sheet.draw(ctx, "bird", (tick + i * 2) % 8 < 3 ? 1 : 0, this.flock.x + i * 9, this.flock.y - GY + ((i * 5) % 7));
+    }
+    const leap = tick % 170;
+    if (leap < 8) sheet.draw(ctx, "fish", 0, land.shore + 40 + noise(Math.floor(tick / 170), 1, 431) * 160 + leap, 4 - Math.sin((leap / 8) * Math.PI) * 7);
+  }
+}

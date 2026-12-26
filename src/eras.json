@@ -1,0 +1,7 @@
+[
+  { "id": "camp", "name": "야영지", "at": 0 },
+  { "id": "village", "name": "작은 마을", "at": 30 },
+  { "id": "medieval", "name": "중세", "at": 180 },
+  { "id": "capital", "name": "왕도", "at": 330 },
+  { "id": "modern", "name": "현대", "at": 1200 }
+]

@@ -1,0 +1,78 @@
+//! 트레이에서 고르는 보기 옵션. 보이는 것만 바꾸고 점수에는 영향이 없다.
+
+use crate::{ledger, war::Often};
+use serde::{Deserialize, Serialize};
+use std::{fs, path::Path};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Options {
+    /// `auto`, `cycle` 또는 고른 값의 이름.
+    pub era: String,
+    pub time: String,
+    pub weather: String,
+    pub war: Often,
+    pub pc: bool,
+    pub show: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        let auto = || String::from("auto");
+        Self {
+            era: auto(),
+            time: auto(),
+            weather: auto(),
+            war: Often::Normal,
+            pc: true,
+            show: true,
+        }
+    }
+}
+
+const FILE: &str = "options.json";
+
+impl Options {
+    pub fn load(folder: &Path) -> Self {
+        fs::read(folder.join(FILE))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, folder: &Path) {
+        if let Ok(bytes) = serde_json::to_vec(self) {
+            let _ = ledger::write(&folder.join(FILE), &bytes);
+        }
+    }
+
+    /// 메뉴 항목 `<묶음>:<값>`을 반영한다.
+    pub fn choose(&mut self, group: &str, value: &str) {
+        match group {
+            "era" => self.era = value.into(),
+            "time" => self.time = value.into(),
+            "weather" => self.weather = value.into(),
+            "war" => {
+                self.war = match value {
+                    "more" => Often::More,
+                    "off" => Often::Off,
+                    _ => Often::Normal,
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn chosen(&self, group: &str) -> &str {
+        match group {
+            "era" => &self.era,
+            "time" => &self.time,
+            "weather" => &self.weather,
+            _ => match self.war {
+                Often::Normal => "normal",
+                Often::More => "more",
+                Often::Off => "off",
+            },
+        }
+    }
+}

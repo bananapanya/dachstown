@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler", "lib": ["ES2022", "DOM"],
-    "types": ["vite/client"], "strict": true, "skipLibCheck": true, "noUnusedLocals": true, "noEmit": true
+    "types": ["vite/client"], "strict": true, "resolveJsonModule": true, "skipLibCheck": true, "noUnusedLocals": true, "noEmit": true
   },
   "include": ["src"]
 }

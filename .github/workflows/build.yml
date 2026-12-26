@@ -20,7 +20,7 @@ jobs:
         with: { node-version: '24', cache: npm }
       - run: npm ci
       - run: npm run build
-      - run: cargo fmt --check && cargo clippy --release --locked -- -D warnings
+      - run: cargo fmt --check && cargo clippy --release --locked -- -D warnings && cargo test --locked
         shell: bash
         working-directory: src-tauri
       - run: npx tauri build --bundles nsis -- --locked
@@ -39,7 +39,7 @@ jobs:
       - run: npm ci
       - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
       - run: npm run build
-      - run: cargo clippy --release --locked -- -D warnings
+      - run: cargo clippy --release --locked -- -D warnings && cargo test --locked
         working-directory: src-tauri
       - run: npx tauri build --bundles dmg --target universal-apple-darwin -- --locked
       - uses: actions/upload-artifact@v4
@@ -54,7 +54,11 @@ jobs:
           cp -R /tmp/dmg/DachsTown.app /Applications/
           mkdir shots
           screencapture -x shots/before.png
-          DACHSTOWN_MODE=work /Applications/DachsTown.app/Contents/MacOS/dachstown > shots/log.txt 2>&1 &
+          # 일하는 세션이 하나 있는 것처럼 꾸며, 닥스가 움직일 때의 CPU를 잰다.
+          mkdir -p fake/sessions fake/projects/p data
+          echo '{"pid":'$$',"sessionId":"s-1","status":"busy"}' > fake/sessions/1.json
+          echo '{"type":"assistant","timestamp":"'$(date -u +%Y-%m-%dT%H:%M:%S.000Z)'","message":{"id":"m","stop_reason":"tool_use","content":[{"type":"tool_use","name":"Bash"}]}}' > fake/projects/p/s-1.jsonl
+          CLAUDE_CONFIG_DIR=$PWD/fake DACHSTOWN_DATA=$PWD/data /Applications/DachsTown.app/Contents/MacOS/dachstown > shots/log.txt 2>&1 &
           sleep 12
           screencapture -x shots/after1.png
           sleep 1.3
