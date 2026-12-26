@@ -71,6 +71,8 @@ fn watch(app: &AppHandle, mut town: Town) {
                 // 배율이 다른 모니터로 옮기면 크기가 바뀔 수 있어 위치를 먼저 정한다.
                 let _ = window.set_position(spot.0);
                 let _ = window.set_size(spot.1);
+                // macOS는 아래쪽을 기준으로 크기를 바꿔 위쪽이 밀리므로 다시 정한다.
+                let _ = window.set_position(spot.0);
                 last = Some(spot);
             }
             if visible != shown {
