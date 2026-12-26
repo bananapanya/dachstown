@@ -22,12 +22,7 @@ fn groups() -> [(&'static str, &'static str, Choices); 5] {
         (
             "size",
             "크기",
-            list(&[
-                ("auto", "자동"),
-                ("small", "작게"),
-                ("large", "크게"),
-                ("huge", "아주 크게"),
-            ]),
+            list(&[("small", "작게"), ("medium", "중간"), ("large", "크게")]),
         ),
         ("era", "시대", eras),
         (
@@ -80,8 +75,16 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         options.board,
         None::<&str>,
     )?;
+    let tour = CheckMenuItem::with_id(
+        app,
+        "tour",
+        "전체 순환 · 시연",
+        true,
+        options.tour,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(app, "quit", "종료", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &PredefinedMenuItem::separator(app)?])?;
+    let menu = Menu::with_items(app, &[&show, &tour, &PredefinedMenuItem::separator(app)?])?;
     let mut items: Vec<CheckMenuItem<Wry>> = Vec::new();
     for (group, title, choices) in groups() {
         let submenu = Submenu::new(app, title, true)?;
@@ -118,6 +121,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
                         }
                     }
                 }
+                None if id == "tour" => options.tour = tour.is_checked().unwrap_or(false),
                 None if id == "show" => options.show = show.is_checked().unwrap_or(true),
                 None if id == "board" => options.board = board.is_checked().unwrap_or(true),
                 None => options.pc = pc.is_checked().unwrap_or(true),

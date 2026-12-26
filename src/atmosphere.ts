@@ -1,13 +1,15 @@
-import { noise } from "./art";
+import { clamp, noise } from "./art";
 import type { Land } from "./land";
-import type { Light, Weather } from "./sky";
+import { paintOrb, type Light, type Weather } from "./sky";
 import { season } from "./garden";
 
-const preview = import.meta.env.DEV ? new URLSearchParams(location.search).get("sky") : null;
+const override = import.meta.env.DEV ? new URLSearchParams(location.search).get("sky") : null;
 
-export function skyMotion(ctx: CanvasRenderingContext2D, land: Land, light: Light, weather: Weather, now: number) {
+export function skyMotion(ctx: CanvasRenderingContext2D, land: Land, light: Light, weather: Weather, now: number, sky?: string) {
+  const preview = sky ?? override;
   if (light.dark < 0.55 || light.gloom || weather === "snow" || weather === "rain") return;
   const width = land.width;
+  const high = land.extra;
   const at = (x: number, y: number) =>
     land.openSky(Math.round(x), Math.round(y)) && (!light.moon || Math.hypot(x - light.moon.x, y - light.moon.y) > 8);
   const t = now / 1000;
@@ -20,21 +22,21 @@ export function skyMotion(ctx: CanvasRenderingContext2D, land: Land, light: Ligh
     const span = Math.min(255, middle);
     for (let x = middle - span; x < middle + span; x++) {
       const wave = 4 * Math.sin(x / 35 + t * 0.55) + 2 * Math.sin(x / 13 - t * 0.74);
-      const base = Math.floor(22 + wave + 3 * Math.sin(x / 87 - t * 0.34));
-      const h = 12 + Math.floor(4 * Math.sin(t * 0.73 + x / 6) + 3 * noise(x >> 1, 2, 902));
+      const base = Math.floor(22 - high * 0.47 + wave + 3 * Math.sin(x / 87 - t * 0.34));
+      const h = 12 + Math.floor(high * 0.22 + 4 * Math.sin(t * 0.73 + x / 6) + 3 * noise(x >> 1, 2, 902));
       const power = (1 - Math.abs(x - middle) / span) * alpha * (0.43 + 0.28 * noise(x >> 1, 4, 903));
       for (let j = 0; j < h; j += 2) {
         const y = base - j;
-        if (y < 3 || !at(x, y)) continue;
+        if (y < 3 - high || !at(x, y)) continue;
         ctx.globalAlpha = power * (1 - j / h);
         ctx.fillStyle = colors[Math.floor((4 * j) / h)];
         ctx.fillRect(x, y, 1, 2);
       }
     }
   }
-  for (let i = 0; i < width / 14; i++) {
+  for (let i = 0; i < (width / 14) * (1 + high / 38); i++) {
     const x = Math.floor(noise(i, 1, 905) * width),
-      y = 6 + Math.floor(noise(i, 2, 905) * 32);
+      y = 6 - high + Math.floor(noise(i, 2, 905) * (32 + high));
     if (!at(x, y)) continue;
     const twinkle = Math.sin(t * 1.8 + i * 3.7);
     ctx.globalAlpha = 0.56 + 0.38 * twinkle;
@@ -54,8 +56,8 @@ export function skyMotion(ctx: CanvasRenderingContext2D, land: Land, light: Ligh
       const x = width * (0.15 + 0.84 * noise(n, Math.floor(k / 6), 906)) - p * 62;
       for (let j = 0; j < 27; j++) {
         const u = Math.round(x + j),
-          v = Math.round(4 + p * 32 - j * 0.5);
-        if (v < 3 || !at(u, v)) continue;
+          v = Math.round(4 - high * 0.8 + p * (32 + high * 0.8) - j * 0.5);
+        if (v < 3 - high || !at(u, v)) continue;
         ctx.globalAlpha = (1 - j / 27) * (1 - p * p);
         ctx.fillStyle = j < 4 ? "#fffbd5" : "#99d9ff";
         ctx.fillRect(u, v, 1, j < 3 ? 2 : 1);
@@ -79,6 +81,65 @@ export function driftingLeaves(ctx: CanvasRenderingContext2D, land: Land, now: n
     ctx.fillRect(x, y, 2, 1);
     if (Math.cos(i + p * 22) > 0) ctx.fillRect(x + 1, y - 1, spring ? 1 : 2, 1);
     if (!spring) ctx.fillRect(x - 1, y + 1, 1, 1);
+  }
+  ctx.restore();
+}
+
+export function upperSky(ctx: CanvasRenderingContext2D, land: Land, light: Light, weather: Weather, now: number) {
+  const h = land.extra;
+  if (!h) return;
+  ctx.save();
+  const wet = weather === "rain" || weather === "snow";
+  const color = wet || light.gloom > 0.5 ? light.cloud[1] : light.top;
+  const css = (c: number[]) => "rgb(" + c.map(Math.round).join(",") + ")";
+  for (let j = 0; j < h; j++) {
+    const p = j / h;
+    ctx.fillStyle = css(color.map((v, i) => v * (0.62 + 0.38 * p) + (1 - p) * i * 6));
+    ctx.globalAlpha = 0.48 * Math.pow(p, 0.8);
+    ctx.fillRect(0, j - h, land.width, 1);
+  }
+  ctx.globalAlpha = 0.9;
+  paintOrb(light, wet, (x, y, c) => {
+    if (y < 0) {
+      ctx.fillStyle = css(c);
+      ctx.fillRect(x, y, 1, 1);
+    }
+  });
+  for (let i = 0; i < land.width / 100; i++) {
+    const x = Math.floor((noise(i, 1, 967) * land.width + now / (230 + 50 * (i % 4))) % (land.width + 140)) - 70;
+    const y = -Math.round(h * (0.19 + 0.6 * noise(i, 2, 967)));
+    ctx.fillStyle = css(light.cloud[0]);
+    for (let k = 0; k < 10; k++) {
+      ctx.globalAlpha = 0.05 + noise(i, k, 968) * 0.11;
+      ctx.fillRect(
+        x + Math.floor(noise(i, k, 969) * 44),
+        y + Math.floor(noise(i, k, 970) * 6),
+        Math.floor(13 + noise(i, k, 971) * 48),
+        1 + (k % 2),
+      );
+    }
+  }
+  ctx.restore();
+}
+
+// 낮에는 햇빛을 받는 부분만 얇게 보인다. 지평선 근처와 구름 낀 날에는 더 옅어진다.
+export function drawMoon(ctx: CanvasRenderingContext2D, land: Land, light: Light, weather: Weather) {
+  if (!light.moon) return;
+  const { x, y, phase } = light.moon;
+  const edge = Math.cos(phase * 2 * Math.PI);
+  const dusk = clamp((light.dark - 0.04) / 0.83);
+  const opacity = (0.34 + 0.66 * dusk) * (weather === "cloud" ? 0.58 : 1) * (1 - light.gloom) * clamp((31 - y) / 7);
+  ctx.save();
+  for (let j = -6; j <= 6; j++) {
+    const radius = Math.sqrt(6.5 ** 2 - j * j);
+    for (let i = -6; i <= 6; i++) {
+      if (Math.abs(i) > radius || !land.openSky(x + i, y + j)) continue;
+      const lit = (phase < 0.5 ? i : -i) >= edge * radius;
+      if (!lit && !dusk) continue;
+      ctx.globalAlpha = opacity * (lit ? 1 : 0.78 * dusk ** 3);
+      ctx.fillStyle = lit ? (dusk > 0.5 ? "#fff7dc" : "#f3fbff") : "#1c2b51";
+      ctx.fillRect(x + i, y + j, 1, 1);
+    }
   }
   ctx.restore();
 }

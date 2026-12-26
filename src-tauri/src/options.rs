@@ -7,8 +7,9 @@ use std::{fs, path::Path};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
-    /// `auto`, `small`, `large`, `huge`.
+    /// `small`, `medium`, `large`.
     pub size: String,
+    pub tour: bool,
     /// `auto`, `cycle` 또는 고른 값의 이름.
     pub era: String,
     pub time: String,
@@ -25,7 +26,8 @@ impl Default for Options {
     fn default() -> Self {
         let auto = || String::from("auto");
         Self {
-            size: auto(),
+            size: "small".into(),
+            tour: false,
             era: auto(),
             time: auto(),
             weather: auto(),
@@ -41,10 +43,16 @@ const FILE: &str = "options.json";
 
 impl Options {
     pub fn load(folder: &Path) -> Self {
-        fs::read(folder.join(FILE))
+        let mut options: Self = fs::read(folder.join(FILE))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        match options.size.as_str() {
+            "huge" => options.size = "large".into(),
+            "auto" => options.size = "small".into(),
+            _ => {}
+        }
+        options
     }
 
     pub fn save(&self, folder: &Path) {
@@ -71,12 +79,10 @@ impl Options {
         }
     }
 
-    /// 화면에 맞춘 도트 크기에 더할 픽셀. 도트가 뭉개지지 않게 한 픽셀씩만 바꾼다.
-    pub fn size_step(&self) -> i32 {
+    pub fn sky_rows(&self) -> u32 {
         match self.size.as_str() {
-            "small" => -1,
-            "large" => 1,
-            "huge" => 2,
+            "medium" => 44,
+            "large" => 88,
             _ => 0,
         }
     }
@@ -93,5 +99,22 @@ impl Options {
                 Often::Off => "off",
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn sky_height_changes_without_changing_agent_preferences() {
+        let mut options = Options::default();
+        assert_eq!(options.sky_rows(), 0);
+        for (size, expected) in [("small", 0), ("medium", 44), ("large", 88)] {
+            options.choose("size", size);
+            assert_eq!(options.sky_rows(), expected);
+        }
+        let old: Options = serde_json::from_str(r#"{"board":false,"war":"off"}"#).unwrap();
+        assert!(!old.tour && !old.board);
+        assert_eq!(old.disaster, Often::Off);
     }
 }

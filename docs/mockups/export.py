@@ -300,14 +300,32 @@ def medieval():
         P('house1', a, lambda: timber(299, 30, 17), brk=1, lane=F), P('house3', a + 7, lambda: timber(346, 28, 17, OAK), brk=3, lane=F), P('stall1', a + 34, lambda: stall(420, 'd9483b'), lane=F), P('stall2', a + 54, lambda: stall(622, '3f77b8'), lane=F), P('house5', a + 95, lambda: timber(656, 29, 17), lane=F)]
 def capital():
     a = AT['capital']; back = lambda n, at, x, roof=BLUE: P(f'back{n}', a + at, lambda: timber(x, 14, 13, roof, 'efe6d2'), lane=B)
-    return [back(1, 15, 312), back(2, 50, 338, RED), back(3, 95, 430), back(4, 145, 494, RED), back(5, 200, 602), back(6, 260, 640, RED), back(7, 330, 672), back(8, 410, 378, OAK), back(9, 470, 700), back(10, 590, 408, RED),
-        P('chimney1', a + 520, lambda: chimney(343, 34)), P('chimney2', a + 670, lambda: chimney(412, 38)),
+    return [back(1, 15, 312), back(2, 50, 338, RED), back(3, 95, 430), back(4, 145, 494, RED), back(5, 200, 602), back(6, 260, 640, RED), back(7, 330, 672), back(8, 410, 378, OAK), back(9, 470, 700), back(10, 447, 408, RED),
+        P('chimney1', a + 418, lambda: chimney(343, 34)), P('chimney2', a + 492, lambda: chimney(412, 38)),
         P('smelter', a, lambda: smelter(92), land=1), P('windmill', a, lambda: windmill(262), rotor=[262, 25]), P('farm', a, lambda: farm(276, 10)), *lots('capital', a + 45, 213),
         P('crafts', a, lambda: craft_row(352), brk=2), P('clock', a + 370, lambda: clocktower(416)),
         P('tree', a, story_tree(434, 11)), P('library', a, lambda: library(446), brk=3), P('bell', a, lambda: bell(497)), P('palace', a, lambda: palace(558), brk=4), P('gate', a, lambda: castle_gate(610)),
         P('bridge', a, lambda: stone_bridge(716)), P('dock', a, lambda: dock(784)), P('lighthouse', a, lambda: lighthouse(846)),
         P('mansion2', a + 30, lambda: mansion(322, 'e8cdb8', ('8a4236','a85545','cc7a64'))), P('mansion4', a + 120, lambda: mansion(688)), P('crates', a + 170, lambda: crates(805)), P('stables', a + 230, lambda: fence(160, 46), land=1),
-        P('mansion1', a, lambda: mansion(296), brk=1, lane=F), P('mansion3', a + 70, lambda: mansion(660, 'dfe3e0', ('3f6f6a','56908a','8fc0b4')), lane=F), P('stall1', a + 105, lambda: stall(404, '7a4fb8'), lane=F), P('carriage', a + 290, lambda: carriage(614), lane=F), P('stall2', a + 620, lambda: stall(384, 'd9483b'), lane=F)]
+        P('mansion1', a, lambda: mansion(296), brk=1, lane=F), P('mansion3', a + 70, lambda: mansion(660, 'dfe3e0', ('3f6f6a','56908a','8fc0b4')), lane=F), P('stall1', a + 105, lambda: stall(404, '7a4fb8'), lane=F), P('carriage', a + 290, lambda: carriage(614), lane=F), P('stall2', a + 485, lambda: stall(384, 'd9483b'), lane=F)]
+def industrial():
+    a = AT['industrial']
+    def site(name, day, x, w, h, **kw):
+        return dict(name=name, at=a+day, site=(x,GY-h,w,h), **kw)
+    return [
+        *[site(f'row{i}', day, x, 26, h, lane=B) for i,(day,x,h) in enumerate([
+            (16,312,25),(73,410,27),(124,506,26),(172,618,30),(205,675,27),(246,451,24),(300,350,26)])],
+        P('tunnel', a+32, tunnel, land=1), site('millWest',57,182,45,39,land=1),
+        *lots('capital', a+78, 230),
+        site('rowA',24,292,29,24,brk=1), site('rowB',48,322,27,29),
+        site('millCotton',88,352,56,43,brk=2), P('clock',a+102,lambda: clocktower(416)),
+        P('tree',a,story_tree(434,11)), site('exchange',138,448,42,30,brk=3),
+        P('bell',a,lambda: bell(497)), site('terminal',196,520,76,49,brk=4),
+        site('millSteel',258,602,53,47), site('rowC',222,658,30,24), site('rowD',283,687,27,28),
+        P('bridge',a+125,lambda: stone_bridge(716)), P('dock',a+43,lambda: dock(784)),
+        P('lighthouse',a+95,lambda: lighthouse(846)), P('crates',a+131,lambda: crates(805)),
+        P('carriage',a+148,lambda: carriage(608),lane=F), P('stall',a+201,lambda: stall(385,'357670'),lane=F),
+        *[P(f'lamp{i}',a+55+i*51,lambda x=x: street_lamp(x),lane=8) for i,x in enumerate((292,366,469,564,647,710))]]
 def modern():
     a = AT['modern']; back = lambda n, at, x, h, c: P(f'back{n}', a + at, lambda: tower(x, 15, h, c, seed=170 + n, lit=.5), lane=B)
     return [P('skyline1', a + 110, lambda: skyline(14, 28), back=1), P('skyline2', a + 170, lambda: skyline(28, 42), back=1), P('skyline3', a + 230, lambda: skyline(4, 14), back=1), P('skyline4', a + 290, lambda: skyline(42, 50), back=1),
@@ -339,6 +357,7 @@ FOLK = {
     'village': [MAN(top='d9b45a', hat='straw', tool='hoe'), MAN(skin='c98d62', top='8f5fa8', hat='straw', skirt=True, tool='basket'), MAN(skin='e8b88a', hair='a8562f', top='3f8f86', skirt=True), MAN(skin='c98d62', hair='241c22', top='5b7fc0'), MAN(hair='e0b050', top='5b7fc0', skirt=True, hat='scarf', tool='basket'), MAN(skin='8d5a3c', hair='241c22', top='e08a3c', leg='3f4a6b'), MAN(skin='d9a27a', hair='dedbd6', top='7d6a9a')],
     'medieval': [MAN(hair='a8562f', top='5f7a4a', skirt=True, hat='scarf'), MAN(skin='e8b88a', hair='6b4a32', top='6b5040', leg='6b5040', skirt=True), MAN(top='2f7a6a'), MAN(skin='8d5a3c', hair='241c22', top='e08a3c', skirt=True, tool='basket'), MAN(hair='e0b050', top='c97aa0', skirt=True), MAN(skin='c98d62', hair='241c22', top='4f86a8'), MAN(skin='e8b88a', hair='8d97a8', top='3f77b8', leg='3a3f55', tool='spear')],
     'capital': [MAN(hair='e0b050', top='3f5fa8', leg='2e3550'), MAN(skin='e8b88a', hair='a8562f', top='c97aa0', skirt=True), MAN(skin='8d5a3c', hair='241c22', top='e08a3c', leg='3f4a6b'), MAN(skin='d9a27a', hair='dedbd6', top='7d6a9a', tool='bag'), MAN(top='2f7a6a', skirt=True), MAN(skin='c98d62', hair='8d97a8', top='b8402f', leg='3a3f55', tool='spear'), MAN(hair='7a4a2a', top='6a8f4f', tool='basket')],
+    'industrial': [MAN(hair='342c36',top='366177',leg='372c38'), MAN(top='ad5332',leg='333043',tool='bag'), MAN(skin='8d5a3c',top='e7bb70',leg='253c4a'), MAN(top='52716a',skirt=True), MAN(hair='a8562f',top='943c35',skirt=True), MAN(top='443549',leg='272536',tool='bag')],
     'modern': [MAN(top='9fc0e0', leg='3a4a6a'), MAN(skin='c98d62', hair='241c22', top='e08a3c', skirt=True, tool='bag'), MAN(skin='8d5a3c', hair='241c22', top='fbf7ec', leg='4a5a7a', tool='bag'), MAN(hair='4a3328', top='2e3a55', leg='1f2840', tool='bag'), MAN(skin='e8b88a', hair='a8562f', top='b83a5a', skirt=True), MAN(hair='f2a0c0', top='2b2430', leg='5a6478'), MAN(skin='e8b88a', hair='241c22', top='4fd0c0', leg='2e3550')],
     'future': [MAN(top='f2f5f8', leg='8fa3b8'), MAN(skin='c98d62', hair='6ad5ff', top='3a3f7a', leg='2b2a3a'), MAN(skin='8d5a3c', hair='241c22', top='7affc0', leg='3a4a6a'), MAN(hair='4a3328', top='3f5f86', leg='1f2840', tool='bag'), MAN(skin='e8b88a', hair='ff9ae0', top='e6ebf2', skirt=True), MAN(hair='dedbd6', top='f2b705', leg='5a6478')],
 }
@@ -351,6 +370,8 @@ ERAS = {
         fire=None, cargo=[600, 'crate'], boat='boat', animals=[['cow',230,14],['sheep',240,10],['sheep',277,8],['hen',338,10],['hen2',699,10],['horse',600,40],['cat',420,30]], crossing=1),
     'capital': dict(fn=capital, path='stone', city=[286, 722], bell=497, spots=dict(read=464, run=142, edit=374, web=712, play=606, plaza=540), homes=[302, 332, 662, 694],
         fire=None, cargo=[586, 'crate'], boat='galleon', animals=[['horse',170,14],['horse2',188,12],['hen',280,10],['cat',400,40],['hen2',540,20]], crossing=1),
+    'industrial': dict(fn=industrial, path='stone', city=[286,722], bell=497, spots=dict(read=468,run=200,edit=374,web=712,play=560,plaza=540), homes=[304,332,670,696],
+        fire=None, cargo=[586,'crate'], boat='ship', animals=[['horse',265,14],['pigeon',565,20],['pigeon2',423,17],['cat',675,25]], crossing=1),
     'modern': dict(fn=modern, path='road', city=[290, 722], bell=450, spots=dict(read=392, run=204, edit=500, web=712, play=250, plaza=570), homes=[304, 330, 354, 640],
         fire=None, cargo=[604, 'box'], boat='ship', animals=[['pigeon',266,14],['pigeon',588,20],['pigeon2',604,20],['cat',420,40]], crossing=2),
     'future': dict(fn=future, path='road', city=[290, 722], bell=456, spots=dict(read=392, run=204, edit=500, web=712, play=250, plaza=570), homes=[304, 340, 530, 650],

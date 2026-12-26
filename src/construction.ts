@@ -33,10 +33,11 @@ const openings: Record<string, Record<string, number>> = {
     mansion1: 64,
     outpost: 182,
   },
+  industrial: { outpost: 104 },
   modern: {
     back1: 30,
     back2: 56,
-    tunnel: 20,
+    tunnel: 0,
     datacenter: 45,
     turbine: 12,
     flat1: 18,
@@ -91,7 +92,7 @@ export function previousDistrict(era: string, points: number, path: string) {
   const index = ERAS.findIndex((e) => e.id === era);
   if (index < 1) return [];
   const start = ERAS[index].at;
-  const duration = [0, 55, 98, 360, 190, 265][index];
+  const duration = [0, 55, 98, 360, 190, 190, 265][index];
   if (points >= start + duration) return [];
   const current = ART.eras[era].pieces.filter((p) => (!p.path || p.path === path) && progress(p, points) >= 0);
   return ART.eras[ERAS[index - 1].id].pieces.filter((p) => {

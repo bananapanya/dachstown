@@ -5,8 +5,10 @@
 pub mod claude;
 pub mod codex;
 pub mod files;
+mod milestones;
 pub mod process;
 
+pub use milestones::{Milestone, Notice};
 use serde::{Deserialize, Serialize};
 
 /// 도구 종류에 따른 일터.
@@ -38,6 +40,10 @@ pub enum Fact {
 #[serde(default)]
 pub struct Reading {
     pub offset: u64,
+    #[serde(skip)]
+    pub notices: Vec<Notice>,
+    #[serde(skip)]
+    pending: std::collections::BTreeMap<u64, Milestone>,
     /// 이번 턴에 도구를 썼다.
     pub tool: bool,
     /// 턴이 끝나지 않았다.
@@ -67,15 +73,22 @@ impl Reading {
     }
 
     /// 턴을 닫는다. 도구를 쓴 턴만 사실로 남긴다.
-    fn finish(&mut self, id: &str) -> Option<Fact> {
+    fn finish(&mut self, id: &str, at: i64) -> Option<Fact> {
         self.open = false;
         self.spot = None;
         self.streak = 0;
         let used = std::mem::take(&mut self.tool);
-        (used && !self.side).then(|| Fact::Turn(hash(id)))
+        self.pending.clear();
+        if used && !self.side {
+            self.notice(at, Milestone::Done, id);
+            Some(Fact::Turn(hash(id)))
+        } else {
+            None
+        }
     }
 
     fn drop_turn(&mut self) {
+        self.pending.clear();
         self.open = false;
         self.tool = false;
         self.spot = None;

@@ -59,6 +59,9 @@ struct Block {
     kind: Option<String>,
     name: Option<String>,
     is_error: Option<bool>,
+    id: Option<String>,
+    tool_use_id: Option<String>,
+    input: Option<serde_json::Value>,
     text: Option<Asked>,
 }
 
@@ -162,13 +165,16 @@ pub fn line(bytes: &[u8], reading: &mut Reading, facts: &mut Facts) {
             for block in &message.content.blocks {
                 if block.kind.as_deref() == Some("tool_use") {
                     let name = block.name.as_deref().unwrap_or_default();
+                    if matches!(name, "Bash" | "PowerShell") {
+                        reading.watch(block.id.as_deref(), block.input.as_ref());
+                    }
                     facts.push((at, reading.use_tool(spot(name))));
                 }
             }
             if message.stop_reason.as_deref() == Some("end_turn") {
                 // 응답 하나가 여러 줄로 나뉘어 `end_turn`이 되풀이되지만, 첫 줄에서 턴이 닫힌다.
                 let id = message.id.as_deref().unwrap_or_default();
-                facts.extend(reading.finish(id).map(|fact| (at, fact)));
+                facts.extend(reading.finish(id, at).map(|fact| (at, fact)));
             }
         }
         Some("user") => {
@@ -177,6 +183,7 @@ pub fn line(bytes: &[u8], reading: &mut Reading, facts: &mut Facts) {
                 match block.kind.as_deref() {
                     Some("tool_result") => {
                         let failed = block.is_error.unwrap_or(false);
+                        reading.resolve(block.tool_use_id.as_deref(), !failed, at);
                         facts.push((at, reading.result(failed)));
                     }
                     Some("text") => prompt |= block.text.as_ref().is_some_and(|text| text.0),

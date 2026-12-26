@@ -266,12 +266,68 @@ class Model:
         self.rect(mid-1,-2,2,3,'8d4730','ff8833')
         for i in range(mid*2,w,3): self.rect(i,-3-(i-mid*2)//3,1,2,p[0])
 
+    def works(self,n):
+        w,h = self.w,self.h
+        r,ln = self.rect,self.line
+        mill = n.startswith('mill') or n=='outpost'
+        station = n=='terminal'
+        d=6
+        span=w-d
+        wall=15 if mill else 20 if station else h-8
+        brick=self.rng.choice(['ae5137','bf6242','984338'])
+        if mill:
+            for x,top in [(w-21,3-h),(w-11,10-h)]:
+                r(x,top,6,-top,INK)
+                r(x+1,top,4,-top,'a24333')
+                r(x+1,top,1,-top,'e78349')
+                for j in (0,4,9): r(x-1,top+j,8,2,INK if not j else 'efbb80')
+                self.smoke.append((x+2,top))
+        self.box(0,0,span,wall,d,brick,'623039','325161')
+        for y in range(2,wall-2,3):
+            for i in range(y%4,span-2,5):
+                r(i,-y,2,1,self.rng.choice(['d5764a','903732',brick]))
+        if mill:
+            for i in reversed(range(0,span-8,10)):
+                y=-wall
+                self.poly([(i,y),(i+9,y-6),(i+9,y)],'6ca0a1','ffc765')
+                self.poly([(i,y),(i+6,y-3),(i+15,y-9),(i+9,y-6)],'335065')
+                ln(i,y,i+9,y-6,'cfdfcb')
+                ln(i+9,y-6,i+9,y,INK)
+        else:
+            self.roof(0,-wall,span,d,5,TEAL if station or n=='exchange' else SLATE)
+        for i in range(2,span-4,6):
+            self.window(i,-4,3,7 if mill else 5)
+            if wall>=19: self.window(i,-13,3,4)
+            r(i-1,-2,5,1,'f3be7f')
+        r(0,-wall+2,span,1,'f9cb97')
+        r(0,-1,span,1,'6a3934')
+        x=span//2
+        if station:
+            self.box(x-8,0,17,36,5,'b35639','703441','344052')
+            self.roof(x-9,-36,19,5,9,TEAL,True)
+            for j,b in enumerate([2,4,5,5,5,5,5,4,2]):
+                r(x-b,-32+j,2*b+1,1,INK)
+                r(x-b+1,-32+j,2*b-1,1,BONE,'ffda84')
+            ln(x,-28,x,-31,INK)
+            ln(x,-28,x+3,-27,INK)
+            for i in range(-5,6,5): self.window(x+i-1,-11,3,8)
+            self.slab(0,-8,span,5,'427575')
+            r(0,-8,span,1,GOLD)
+            for i in range(1,span,8): r(i,-7,1,7,INK)
+        r(x-4,-9,9,9,INK)
+        r(x-3,-8,7,8,'713733')
+        r(x-3,-8,7,2,'dc8b48','ffb446')
+        r(x,-6,1,6,INK)
+        r(x-5,-10,11,1,'ffc87c')
+
     def build(self,era,n,path):
         w,h = self.w,self.h
         future = era=='future'
         city = era in ('modern','future')
         p = self.rng.choice([RED,BLUE,TEAL,HAY])
-        if n == 'outpost':
+        if era=='industrial' and (n.startswith(('mill','row')) or n in ('terminal','exchange','outpost')):
+            self.works(n)
+        elif n == 'outpost':
             if era == 'camp':
                 self.shelter(HAY)
                 for i in range(4):

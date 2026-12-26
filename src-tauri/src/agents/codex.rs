@@ -20,6 +20,10 @@ struct Payload {
     name: Option<String>,
     turn_id: Option<String>,
     root_turn_id: Option<String>,
+    call_id: Option<String>,
+    arguments: Option<Value>,
+    output: Option<Value>,
+    exit_code: Option<i64>,
     item: Option<Item>,
     /// 어디서 시작했는지. 다른 세션이 부른 세션은 `{"subagent": …}`다.
     source: Option<Value>,
@@ -79,7 +83,7 @@ pub fn line(bytes: &[u8], reading: &mut Reading, facts: &mut Facts) {
                 reading.drop_turn();
             } else {
                 let id = payload.turn_id.unwrap_or_default();
-                facts.extend(reading.finish(&id).map(|fact| (at, fact)));
+                facts.extend(reading.finish(&id, at).map(|fact| (at, fact)));
             }
         }
         ("event_msg", "turn_aborted") => reading.drop_turn(),
@@ -96,7 +100,38 @@ pub fn line(bytes: &[u8], reading: &mut Reading, facts: &mut Facts) {
         }
         ("response_item", "function_call" | "custom_tool_call") => {
             let name = payload.name.as_deref().unwrap_or_default();
+            if matches!(name, "exec_command" | "shell" | "shell_command" | "exec") {
+                reading.watch(payload.call_id.as_deref(), payload.arguments.as_ref());
+            }
             facts.push((at, reading.use_tool(spot(name))));
+        }
+        ("event_msg", "exec_command_end") => {
+            reading.resolve(payload.call_id.as_deref(), payload.exit_code == Some(0), at);
+        }
+        ("response_item", "function_call_output") if !reading.pending.is_empty() => {
+            if let Some(output) = payload.output {
+                let text = output.as_str().unwrap_or_default();
+                let parsed = serde_json::from_str::<Value>(text).ok();
+                let code = parsed
+                    .as_ref()
+                    .unwrap_or(&output)
+                    .pointer("/metadata/exit_code")
+                    .and_then(Value::as_i64)
+                    .or_else(|| {
+                        text.lines()
+                            .take_while(|line| *line != "Output:")
+                            .take(6)
+                            .find_map(|line| {
+                                line.strip_prefix("Process exited with code ")?
+                                    .trim()
+                                    .parse()
+                                    .ok()
+                            })
+                    });
+                if let Some(code) = code {
+                    reading.resolve(payload.call_id.as_deref(), code == 0, at);
+                }
+            }
         }
         ("response_item", "local_shell_call") => facts.push((at, reading.use_tool(Spot::Run))),
         ("response_item", "web_search_call") => facts.push((at, reading.use_tool(Spot::Web))),

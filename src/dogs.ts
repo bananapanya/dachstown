@@ -2,8 +2,24 @@
 import { GY, bellLane, noise, shadow, widthOf, type Era, type Sheet } from "./art";
 import type { Effects } from "./effects";
 import type { Land } from "./land";
-import type { Session } from "./state";
+import { cheer } from "./festival";
+import type { Session, Notice } from "./state";
 
+const lines = {
+  read: ["파일 읽는 중", "단서 찾는 중!", "여기 좀 볼게"],
+  edit: ["수정 중이야", "한 줄 더!", "다듬고 있어"],
+  run: ["명령 실행 중", "결과 기다려!", "돌려 볼게"],
+  web: ["검색 중이야", "자료 찾는 중", "더 찾아볼게"],
+  play: ["친구 부를게!", "같이 하자!", "나눠서 할게"],
+  plaza: ["일하는 중", "맡겨 줘!", "진행 중이야"],
+  think: ["생각 중…", "음, 잠깐만", "방법을 찾자"],
+  idle: ["잠깐 쉴게", "산책 갈까?", "다음 일 줘!", "간식 시간!"],
+  wait: ["승인해 줘!", "승인 기다려!"],
+  error: ["오류가 났어", "앗, 실패했어!"],
+  done: ["작업 끝!", "한 건 완료!", "다 했어!"],
+  commit: ["커밋 완료!", "커밋 성공!", "변경 기록 완료!"],
+  push: ["푸시 성공!", "푸시 완료!", "원격에 보냈어!"],
+};
 const HATS = ["blue", "red", "yellow", "green", "purple", "white"];
 /** 도구가 빠르게 바뀌어도 이보다 자주 옮겨 다니지 않는다. */
 const SETTLE = 6000;
@@ -21,6 +37,10 @@ const enum Pose {
 
 type Dog = {
   session: Session;
+  queue: Notice[];
+  party?: { kind: Notice["kind"]; start: number };
+  changed: number;
+  remark?: string;
   seed: number;
   look: string;
   x: number;
@@ -54,8 +74,10 @@ export class Dogs {
   ringing = false;
 
   get busy() {
-    return this.list.some((d) => d.gone || d.session.doing !== "idle" || Math.abs(d.x - d.target) > 1);
+    return this.list.some((d) => d.queue.length || d.party || d.gone || d.session.doing !== "idle" || Math.abs(d.x - d.target) > 1);
   }
+
+  private seen = new Map<string, number>();
 
   sync(sessions: Session[], land: Land, now: number, first: boolean) {
     for (const dog of this.list) {
@@ -63,6 +85,12 @@ export class Dogs {
       dog.gone = !session;
       if (!session) continue;
       if (session.doing === "idle" && dog.session.doing !== "idle") dog.idleSince = now;
+      const old = dog.session;
+      if (old.doing !== session.doing || old.spot !== session.spot || old.error !== session.error || old.pups !== session.pups) {
+        dog.changed = now;
+        dog.remark =
+          session.pups > old.pups ? "지원군 왔다!" : old.doing === "wait" && session.doing === "work" ? "다시 출발!" : undefined;
+      }
       dog.session = session;
     }
     for (const session of sessions) {
@@ -74,6 +102,8 @@ export class Dogs {
       const home = this.home(land, seed);
       this.list.push({
         session,
+        changed: now,
+        queue: [],
         seed,
         look: `dog/${session.codex ? "black" : "cream"}/${hat}`,
         x: home,
@@ -88,14 +118,21 @@ export class Dogs {
         pups: [],
       });
     }
-  }
-
-  /** 턴을 끝낸 닥스가 자재를 공사장으로 나른다. */
-  deliver(now: number) {
-    const dog = this.list.find((d) => d.session.doing === "idle" && now - d.idleSince < 8000 && !d.carry);
-    if (dog) {
-      dog.carry = "plank";
-      dog.moved = -SETTLE;
+    for (const [key, at] of this.seen) if (now - at > 65000) this.seen.delete(key);
+    for (const dog of this.list) {
+      if (dog.gone) continue;
+      for (const note of dog.session.notices ?? []) {
+        const key = dog.session.id + ":" + note.kind + ":" + note.key;
+        if (this.seen.has(key)) continue;
+        this.seen.set(key, now);
+        if (Date.now() - note.at > 30000) continue;
+        dog.queue.push(note);
+        if (note.kind === "done") {
+          dog.carry = "plank";
+          dog.moved = -SETTLE;
+        }
+      }
+      dog.queue = dog.queue.slice(-8);
     }
   }
 
@@ -128,7 +165,8 @@ export class Dogs {
     const calm = now - dog.idleSince;
     if (calm < NAP) return ["plaza", land.x(era.spots.plaza)];
     const turn = Math.floor(now / 60_000);
-    if (noise(dog.seed, turn, 420) < 0.2) return ["stroll", land.x(era.city[0] + 20 + noise(dog.seed, turn, 421) * (era.city[1] - era.city[0] - 50))];
+    if (noise(dog.seed, turn, 420) < 0.2)
+      return ["stroll", land.x(era.city[0] + 20 + noise(dog.seed, turn, 421) * (era.city[1] - era.city[0] - 50))];
     return ["home", this.home(land, dog.seed)];
   }
 
@@ -189,59 +227,111 @@ export class Dogs {
     }
   }
 
-  /** 한 번에 한 마리만 말한다. 승인을 기다리거나 오류가 난 세션이 우선이다. */
-  bubbles(ctx: CanvasRenderingContext2D, scene: Scene, greeting: string | null) {
+  /** 닥스마다 자기 소식을 순서대로 말한다. 같은 일터에서는 말풍선 자리를 나눈다. */
+  bubbles(ctx: CanvasRenderingContext2D, scene: Scene, greeting: string[] | null, effects: Effects) {
+    const { now, right } = scene;
     const dogs = this.list.filter((d) => !d.gone);
-    if (!dogs.length) return;
-    const { now } = scene;
-    const urgent = dogs.find((d) => d.session.doing === "wait") ?? dogs.find((d) => d.session.error);
-    const speaker = urgent ?? dogs[Math.floor(now / 14500) % dogs.length];
-    for (const dog of dogs) {
-      const { doing, error, codex } = dog.session;
-      if (doing === "idle" && !error) continue;
-      const u = Math.round(dog.x) + 7,
-        v = GY + Math.round(dog.lane) - 16;
-      ctx.fillStyle = "#222238";
-      ctx.fillRect(u - 3, v, 7, 4);
-      ctx.fillRect(u - 1, v + 4, 3, 1);
-      ctx.fillStyle = codex ? "#8edcff" : "#ffd298";
-      ctx.fillRect(u - 2, v + 1, 2, 2);
-      ctx.fillStyle = error ? "#ff5545" : doing === "wait" ? "#ffd447" : doing === "think" ? "#dba1ff" : "#70f3a6";
-      ctx.fillRect(u + 1, v + 1, 2, 2);
-    }
-    if (!urgent && !greeting && now % 14500 > 3600) return;
-    const { doing, spot, error, codex } = speaker.session;
-    const jobs = { read: "읽는 중", edit: "수정 중", run: "명령 실행", web: "검색 중", play: "놀자!", plaza: "여기야!" };
-    const text =
-      doing === "wait"
-        ? "승인해 줘!"
-        : error
-          ? "오류 발생!"
-          : (greeting ?? (doing === "work" && spot ? jobs[spot] : doing === "think" ? "생각 중…" : "잠깐 쉴게"));
+    let reply = 0;
+    const occupied: { x: number; y: number; w: number }[] = [];
     ctx.save();
     ctx.font = 'bold 10px "Malgun Gothic", "Apple SD Gothic Neo", sans-serif';
-    const w = Math.ceil(ctx.measureText(text).width) + 8;
-    const tip = Math.round(speaker.x) + 7;
-    const x = Math.max(1, Math.min(scene.right - w - 1, tip - Math.floor(w / 2)));
-    const y = GY + Math.round(speaker.lane) - 34;
-    ctx.fillStyle = "#292333";
-    ctx.fillRect(x, y + 1, w, 12);
-    ctx.fillRect(x + 1, y, w - 2, 14);
-    ctx.fillRect(tip - 2, y + 14, 5, 1);
-    ctx.fillRect(tip - 1, y + 15, 3, 1);
-    ctx.fillStyle = urgent ? "#ffdd98" : codex ? "#d4f3ff" : "#fff1c8";
-    ctx.fillRect(x + 1, y + 1, w - 2, 12);
-    ctx.fillRect(tip - 1, y + 13, 3, 2);
-    ctx.fillStyle = "#241e2f";
-    ctx.fillText(text, x + 4, y + 11);
+    // 사람이 많은 곳에서는 같은 닥스가 매번 가장 좋은 자리를 차지하지 않는다.
+    const rotation = Math.floor(now / 4200) % Math.max(1, dogs.length);
+    dogs.push(...dogs.splice(0, rotation));
+    const urgency = (dog: Dog) => (dog.session.doing === "wait" || dog.session.error ? 2 : dog.party || dog.queue.length ? 1 : 0);
+    dogs.sort((a, b) => urgency(b) - urgency(a));
+    for (const dog of dogs) {
+      const { doing, spot, error, codex } = dog.session;
+      const urgent = doing === "wait" || error;
+      const tip = Math.round(dog.x) + 7;
+      const head = GY + Math.round(dog.lane) - 16;
+      if (dog.party && now - dog.party.start >= 4200) dog.party = undefined;
+      if (!urgent && !dog.party) {
+        while (dog.queue.length && Date.now() - dog.queue[0].at > 30000) dog.queue.shift();
+        const note = dog.queue.shift();
+        if (note) {
+          dog.party = { kind: note.kind, start: now };
+          if (note.kind === "push") effects.fireworks(Math.max(10, tip - 145), Math.min(right, tip + 145), now, 8, scene.land.extra);
+        }
+      }
+      if (dog.party && !urgent) cheer(ctx, tip, head, now - dog.party.start, dog.party.kind, dog.seed, right);
+      if (doing !== "idle" || error) {
+        ctx.fillStyle = "#222238";
+        ctx.fillRect(tip - 3, head, 7, 4);
+        ctx.fillStyle = codex ? "#8edcff" : "#ffd298";
+        ctx.fillRect(tip - 2, head + 1, 2, 2);
+        ctx.fillStyle = error ? "#ff5545" : doing === "wait" ? "#ffd447" : doing === "think" ? "#dba1ff" : "#70f3a6";
+        ctx.fillRect(tip + 1, head + 1, 2, 2);
+      }
+      const age = now - dog.changed;
+      const cycle = 10500 + (dog.seed % 3500);
+      const phase = (age + dog.seed * 239) % cycle;
+      if (!urgent && !dog.party && !greeting && age > 4300 && phase > 3800) continue;
+      const pick = (choices: string[]) => choices[(dog.seed + Math.floor((age + dog.seed * 239) / cycle)) % choices.length];
+      const key = doing === "wait" ? "wait" : error ? "error" : (dog.party?.kind ?? (doing === "work" ? (spot ?? "plaza") : doing));
+      const text =
+        urgent || dog.party ? pick(lines[key]) : (age < 3200 && dog.remark) || (greeting && greeting[reply++]) || pick(lines[key]);
+      const w = Math.ceil(ctx.measureText(text).width) + 8;
+      let box;
+      for (const rise of [0, 17, 34]) {
+        const y = head - 18 - rise;
+        if (y < 1 - scene.land.extra) continue;
+        for (const offset of [0, -1, 1, -2, 2]) {
+          const x = Math.max(1, Math.min(right - w - 1, tip - Math.floor(w / 2) + offset * Math.ceil(w * 0.55)));
+          if (occupied.some((b) => Math.abs(b.y - y) < 16 && x < b.x + b.w + 2 && x + w + 2 > b.x)) continue;
+          box = { x, y, w };
+          break;
+        }
+        if (box) break;
+      }
+      if (!box) continue;
+      occupied.push(box);
+      const { x, y } = box;
+      const anchor = Math.round(Math.max(x + 4, Math.min(tip, x + w - 5)));
+      const fill = urgent ? "#ffdd98" : dog.party ? "#dfffc2" : codex ? "#d4f3ff" : "#fff1c8";
+      const steps = Math.max(head - y - 15, Math.abs(tip - anchor), 1);
+      for (let j = 0; j < steps; j++) {
+        const u = Math.round(anchor + ((tip - anchor) * j) / steps),
+          v = Math.round(y + 13 + ((head - y - 15) * j) / steps);
+        if (occupied.some((b) => v >= b.y && v < b.y + 14 && u >= b.x && u < b.x + b.w)) continue;
+        ctx.fillStyle = "#292333";
+        ctx.fillRect(u - 1, v, 3, 1);
+        ctx.fillStyle = fill;
+        ctx.fillRect(u, v, 1, 1);
+      }
+      ctx.fillStyle = "#292333";
+      ctx.fillRect(x, y + 1, w, 12);
+      ctx.fillRect(x + 1, y, w - 2, 14);
+      ctx.fillStyle = fill;
+      ctx.fillRect(x + 1, y + 1, w - 2, 12);
+      ctx.fillStyle = codex ? "#3b8bb8" : "#d18b32";
+      ctx.fillRect(x + 1, y + 2, 2, 10);
+      ctx.fillStyle = "#241e2f";
+      ctx.fillText(text, x + 4, y + 11);
+    }
     ctx.restore();
   }
-  private one(ctx: CanvasRenderingContext2D, sheet: Sheet, { now, tick }: Scene, effects: Effects, dog: Dog, lane: number, ringer: boolean) {
+  private one(
+    ctx: CanvasRenderingContext2D,
+    sheet: Sheet,
+    { now, tick }: Scene,
+    effects: Effects,
+    dog: Dog,
+    lane: number,
+    ringer: boolean,
+  ) {
     const { x, look, session, seed } = dog;
     const moving = Math.abs(dog.target - x) > 0.5;
     shadow(ctx, x, widthOf(look), 0);
     dog.pups.forEach((at, i) =>
-      sheet.draw(ctx, session.codex ? "pup/black" : "pup/cream", moving ? tick + i : 0, at, moving || (tick + i * 3) % 14 > 1 ? 0 : -2, dog.flip),
+      sheet.draw(
+        ctx,
+        session.codex ? "pup/black" : "pup/cream",
+        moving ? tick + i : 0,
+        at,
+        moving || (tick + i * 3) % 14 > 1 ? 0 : -2,
+        dog.flip,
+      ),
     );
     const dots = (n: number) => {
       ctx.fillStyle = "#ffffff";
@@ -320,5 +410,4 @@ export class Dogs {
     }
     return beat ? Pose.Dip : Pose.Stand;
   }
-
 }

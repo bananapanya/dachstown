@@ -4,9 +4,11 @@ import type { Land } from "./land";
 import type { Light } from "./sky";
 
 const query = import.meta.env.DEV ? new URLSearchParams(location.search) : null;
-export const season =
+const localSeason =
   query?.get("season") ||
   ["winter", "winter", "spring", "spring", "spring", "summer", "summer", "summer", "autumn", "autumn", "autumn", "winter"][new Date().getMonth()];
+export let season=localSeason;
+export function setSeason(value?:string){season=value??localSeason;}
 const petals = ["#fff4da", "#f35c67", "#ffb239", "#ed8ae0", "#9275e9"];
 type Paint = (x: number, y: number, color: string, w?: number, h?: number) => void;
 
@@ -146,12 +148,12 @@ export class Garden {
           : era === "modern" && points < 1250
             ? 2
             : 3;
-    const key = [land.width, era, snow, stage].join("/");
+    const key = [land.width, era, snow, stage, season].join("/");
     if (key !== this.key) {
       this.key = key;
       this.frames = [];
     }
-    const park = land.era.path === "road" || era === "capital";
+    const park = land.era.path === "road" || era === "capital" || era === "industrial";
     const phase = park ? 0 : Math.floor(now / 370) % 4;
     const frame = (this.frames[phase] ??= gardenFrame(land, era, phase, snow, stage));
     ctx.save();
@@ -174,7 +176,7 @@ export class Garden {
     dot(53, 14, "#7995a1", 9, 2);
     dot(54, 13, "#d1e1ea", 7);
     if (light.dark > 0.7 || stage < 3) return;
-    if (era !== "capital") {
+    if (era !== "capital" && era !== "industrial") {
       const angle = Math.sin(now / 780) * 0.63;
       for (let j = 0; j < 14; j++) for (const k of [-3, 3]) dot(125 + k + j * Math.sin(angle), 2 + j * Math.cos(angle), "#504153");
       const x = 125 + 14 * Math.sin(angle),

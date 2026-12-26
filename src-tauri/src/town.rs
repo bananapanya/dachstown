@@ -2,7 +2,7 @@
 
 use crate::{
     agents::{
-        Fact, Facts, Reading, Spot,
+        Fact, Facts, Notice, Reading, Spot,
         files::{self, Folders, Live, Program, Status},
         hash,
     },
@@ -39,6 +39,8 @@ pub struct Era {
     pub id: String,
     pub name: String,
     pub at: u32,
+    /// 저장 장부의 갈림길 번호. 시대 순서가 바뀌어도 그대로 둔다.
+    key: usize,
 }
 
 /// 화면 쪽과 함께 쓰는 시대 목록.
@@ -63,6 +65,7 @@ pub struct Dog {
     pub spot: Option<Spot>,
     pub error: bool,
     pub pups: u32,
+    pub notices: Vec<Notice>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -91,6 +94,7 @@ pub struct Town {
     dogs: Vec<Dog>,
     read: Option<Instant>,
     scanned: Option<Instant>,
+    started: i64,
 }
 
 pub fn now() -> i64 {
@@ -120,6 +124,7 @@ impl Town {
             dogs: Vec::new(),
             read: None,
             scanned: None,
+            started: now(),
         }
     }
 
@@ -142,7 +147,7 @@ impl Town {
         if self.disaster.tick(now()) {
             self.ledger.trophies += 1;
         }
-        self.turn_age(now(), visible);
+        self.turn_age(now(), visible && !options.tour);
     }
 
     /// 시대가 바뀌면 갈림길을 정하고, 마지막 시대까지 다 자라면 세상을 끝내고 다시 시작한다.
@@ -155,7 +160,7 @@ impl Town {
             None if grown >= END && visible && self.disaster.event.is_none() => {
                 self.ledger.doom = Some(now);
             }
-            None => self.ledger.choose_path(era_at(grown)),
+            None => self.ledger.choose_path(ERAS[era_at(grown)].key),
         }
     }
 
@@ -191,7 +196,10 @@ impl Town {
             self.handle_hazards(&facts, options, now);
         }
         let ledger = &self.ledger;
-        self.dogs = live.iter().map(|l| dog(l, ledger)).collect();
+        self.dogs = live
+            .iter()
+            .map(|l| dog(l, ledger, self.started.max(now - 30_000)))
+            .collect();
         self.dogs.sort_by(|a, b| a.id.cmp(&b.id));
         let working = self.dogs.iter().any(|dog| dog.doing == Doing::Work);
         if working && now >= self.ledger.raid && self.ledger.doom.is_none() {
@@ -269,7 +277,7 @@ fn era_at(points: u32) -> usize {
     ERAS.iter().rposition(|era| era.at <= points).unwrap_or(0)
 }
 
-fn dog(live: &Live, ledger: &Ledger) -> Dog {
+fn dog(live: &Live, ledger: &Ledger, since: i64) -> Dog {
     let empty = Reading::default();
     let reading = live
         .record
@@ -301,6 +309,12 @@ fn dog(live: &Live, ledger: &Ledger) -> Dog {
         spot: reading.spot.filter(|_| busy),
         error: busy && reading.streak > 0,
         pups: live.pups,
+        notices: reading
+            .notices
+            .iter()
+            .filter(|n| n.at >= since)
+            .cloned()
+            .collect(),
     }
 }
 
@@ -312,6 +326,10 @@ mod tests {
     #[test]
     fn eras_come_in_order() {
         assert_eq!(ERAS[0].at, 0);
+        assert_eq!(
+            [839, 840, 1199, 1200, 1600].map(|p| ERAS[era_at(p)].key),
+            [3, 6, 6, 4, 5]
+        );
         assert!(ERAS.windows(2).all(|pair| pair[0].at < pair[1].at));
         assert!(ERAS.last().unwrap().at < END);
         assert_eq!([0, 29, 30, END].map(era_at), [0, 0, 1, ERAS.len() - 1]);

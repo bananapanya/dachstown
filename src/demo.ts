@@ -4,7 +4,7 @@
  * `doom=20`은 세상이 끝나기 시작해 20초가 지난 모습, `path=run`은 갈림길이다.
  * 콘솔에서 `demo({ points: 201 })`로 바꿀 수 있다. 배포본에는 들어가지 않는다.
  */
-import type { Path, Place, Session, View } from "./state";
+import type { Notice, Path, Place, Session, View } from "./state";
 
 export function start(receive: (view: View) => void) {
   const query = new URLSearchParams(location.search);
@@ -43,6 +43,9 @@ export function start(receive: (view: View) => void) {
       now: [23, 67, 41, 12, 3],
     },
     options: {
+      phase: query.get("phase") ? number("phase") : undefined,
+      tour: query.get("scene") === "tour",
+      size: query.get("size") ?? "small",
       era: query.get("era") ?? "auto",
       time: query.get("time") ?? "day",
       weather: query.get("weather") ?? "clear",
@@ -61,15 +64,49 @@ export function start(receive: (view: View) => void) {
   if (view.doom !== null) {
     // 배포 앱에서는 town.rs의 turn_age가 같은 시점에 새 문명을 시작한다.
     const began = view.doom;
-    setTimeout(() => {
-      if (view.doom !== began) return;
-      view = {
-        ...view, points: 0, built: 0, damage: 0, past: view.past + 1,
-        doom: null, event: null, path: "read", options: { ...view.options, era: "auto" },
-      };
-      receive(view);
-    }, Math.max(0, began + 58_000 - Date.now()));
+    setTimeout(
+      () => {
+        if (view.doom !== began) return;
+        view = {
+          ...view,
+          points: 0,
+          built: 0,
+          damage: 0,
+          past: view.past + 1,
+          doom: null,
+          event: null,
+          path: "read",
+          options: { ...view.options, era: "auto" },
+        };
+        receive(view);
+      },
+      Math.max(0, began + 58_000 - Date.now()),
+    );
     return;
+  }
+  const scene = query.get("scene");
+  if (view.dogs.length && (scene === "party" || scene === "done" || scene === "commit" || scene === "push")) {
+    const events: Notice["kind"][] = scene === "party" ? ["done", "commit", "push"] : [scene];
+    events.forEach((kind, i) =>
+      setTimeout(
+        () => {
+          const dogs = view.dogs.map((dog, j): Session =>
+            j !== i % view.dogs.length
+              ? dog
+              : {
+                  ...dog,
+                  doing: kind === "done" ? "idle" : "work",
+                  spot: kind === "done" ? null : "run",
+                  error: false,
+                  notices: [{ kind, at: Date.now(), key: String(i) }],
+                },
+          );
+          view = { ...view, dogs };
+          receive(view);
+        },
+        600 + i * 4600,
+      ),
+    );
   }
   if (query.get("scene") === "fire" || query.get("scene") === "hurricane") {
     const stage = (ms: number, change: Partial<View>) =>

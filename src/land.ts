@@ -10,6 +10,8 @@ const TOWN_W = 960;
 const SEAM = 260;
 export const LANDMARK = 4;
 export const IMPACT_RUIN = 0.6;
+export const FRAGMENTS = 15;
+export const SHOCK_SPEED = 185;
 /** 수평선이 땅보다 이만큼 위에 있다. */
 export const SEA = 6;
 export const RAIL = { mouth: 109, level: -8, stop: 112, end: 180 };
@@ -65,8 +67,9 @@ export class Land {
   private sky = new Float32Array(0);
   private shade = new Float32Array(0);
 
+  extra=0;
   openSky(x: number, y: number) {
-    return x >= 0 && x < this.width && y >= 0 && y < GY && this.depth[y * this.width + x] === Kind.Sky;
+    return x >= 0 && x < this.width && y >= -this.extra && y < GY && (y<0 || this.depth[y * this.width + x] === Kind.Sky);
   }
 
   /** 시안의 x를 화면의 x로. */
@@ -122,6 +125,16 @@ export class Land {
     this.canopy = surface(width, H);
   }
 
+  impactCenter() {
+    const p = this.era.pieces.find(piece => piece.breaks === LANDMARK);
+    return p ? Math.round(this.x(p.x) + p.w/2) : this.x(570);
+  }
+
+  fragment(i: number) {
+    const [from,to] = this.era.city.map(x=>this.x(x));
+    return from + 10 + noise(i,1,470)*(to-from-20);
+  }
+
   build(plan: Plan) {
     this.era = ART.eras[plan.era];
     this.ruin = plan.ruin;
@@ -129,6 +142,9 @@ export class Land {
     this.site = null;
     const sites: Standing[] = [];
 
+    const strikes = Array.from({length: Math.min(FRAGMENTS,Math.round(plan.ruin * FRAGMENTS / 0.55))}, (_,i)=>this.fragment(i));
+    const center = this.impactCenter();
+    const reach = (plan.ruin-IMPACT_RUIN) * this.width / (1-IMPACT_RUIN);
     for (const piece of this.era.pieces) {
       if (piece.path && piece.path !== plan.path) continue;
       if (piece.until !== undefined && plan.points >= piece.until) continue;
@@ -141,7 +157,10 @@ export class Land {
         continue;
       }
       const rank = piece.breaks ?? 99;
-      const fallen = !offshore && noise(piece.x, piece.w, 409) < plan.ruin && piece.name !== "bell";
+      // 소형 운석은 맞은 곳만, 마지막 충돌은 충격파가 도착한 곳부터 무너뜨린다.
+      const middle = this.x(piece.x)+piece.w/2;
+      const struck = rank !== LANDMARK && strikes.some(x=>Math.abs(x-middle)<10+piece.w/2);
+      const fallen = !offshore && piece.name !== "bell" && (struck || Math.abs(middle-center)<=reach);
       const ruined = fallen || (rank < LANDMARK ? plan.damage > rank - 1 : rank < 99 && plan.damage > LANDMARK - 1);
       const up = !ruined ? 1 : fallen ? 0 : rank < LANDMARK ? clamp(rank - plan.damage) : clamp((6 - plan.damage) / 3);
       this.standing.push({ piece, x: this.x(piece.x), up, ruined });
@@ -283,7 +302,7 @@ export class Land {
     };
     bins(75, 5);
     if (this.era.path !== "road" && this.era.path !== "stone") return;
-    const lots = this.era.pieces.filter((p) => /^(back[1-9]|tent[23]|stall[12]|cafe1)$/.test(p.name));
+    const lots = this.era.pieces.filter((p) => /^(back[1-9]|row[0-9]|tent[23]|stall[12]|cafe1)$/.test(p.name));
     const end = this.x(this.era.city[0]) - 22;
     const begin = this.era.path === "road" ? 286 : 280;
     for (let x = begin, n = 0; x + 40 < end; x += 85, n++) {
@@ -526,7 +545,7 @@ export class Land {
     const road = ["d5d9de", "b4bac3", "8b929e", "e9e4cf", "4b5160", "3e4350"].map(c);
     const flowers = ["f7f3ea", "f2a7b8", "f7d358", "c79be0"].map(c);
     const start = ERAS.find((e) => ART.eras[e.id] === era)!.at;
-    const roadEnd = 104 + (this.shore - 104) * clamp((points - start) / ({ 0: 14, 30: 30, 180: 45, 330: 140, 1200: 60, 1600: 1 }[start] ?? 1));
+    const roadEnd = 104 + (this.shore - 104) * clamp((points - start) / ({ 0: 14, 30: 30, 180: 45, 330: 140, 840: 1, 1200: 60, 1600: 1 }[start] ?? 1));
     const harbour = era.path === "stone" || era.path === "road";
     // 돌바닥은 앞으로 올수록 한 줄이 두껍고 돌이 넓다.
     const row = [0, 1, 2, 2, 3, 3, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 6, 7, 7, 7, 7, 7, 7];
@@ -910,10 +929,10 @@ export class Land {
         }
         // 위로 갈수록 투명해져 뒤의 창을 덜 가린다.
         const fade = y < FADE ? Math.min(1, Math.floor((y / FADE) ** 1.4 * 8 + BAYER[(y % 4) * 4 + (x % 4)]) / 8) : 1;
-        const discCenter = light.sun ?? light.moon;
+        const discCenter = light.sun;
         const disc =
           d === Kind.Sky && discCenter && !rain && !snow && Math.abs(x - discCenter.x) < 10 && Math.hypot(x - discCenter.x, y - discCenter.y) < 9;
-        out[i4 + 3] = d > 1 || disc ? 255 : fade * 255;
+        out[i4 + 3] = d > 1 || disc ? 255 : (this.extra ? 0.48+fade*0.52 : fade) * 255;
       }
     }
     pen(this.canvas).putImageData(image, 0, 0);

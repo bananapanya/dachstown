@@ -35,7 +35,7 @@ const FONT: Record<string, number[]> = {
   "-": [0, 0, 7, 0, 0],
 };
 const LEVEL = ["#8fe39a", "#e9e58c", "#ffb35a", "#ff6f60"];
-const [W, TALL, FOOT] = [77, 40, 24];
+const [W, FOOT] = [77, 24];
 
 export const BOARD_SPACE = W + 6;
 function write(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string) {
@@ -52,11 +52,16 @@ const styles: Record<string, string[]> = {
   village: ["#783e29", "#e9ae62", "#36201c", "#f8cd86"],
   medieval: ["#515266", "#b6b3ae", "#202039", "#e6e0c9"],
   capital: ["#9d682b", "#ffcf69", "#202846", "#ffe1a1"],
+  industrial: ["#8b4934", "#ffb759", "#23232d", "#ffd993"],
   modern: ["#43596d", "#abc5cd", "#101e2b", "#a3d2ef"],
   future: ["#2b6592", "#5dfff6", "#161739", "#92faff"],
 };
 
 export function drawBoard(ctx: CanvasRenderingContext2D, width: number, era: string, pc: Pc | null, dogs: Session[]) {
+  const groups = [false, true].map((codex) => dogs.filter((d) => d.codex === codex)).filter((group) => group.length);
+  const rowHeight = 17;
+  const pcTop = rowHeight * groups.length;
+  const TALL = pcTop + 23;
   const [x, y] = [width - W - 4, GY + FOOT - TALL - 2];
   const [frame, edge, face, label] = styles[era];
   function rect(a: number, b: number, w: number, h: number, c: string) {
@@ -86,6 +91,15 @@ export function drawBoard(ctx: CanvasRenderingContext2D, width: number, era: str
     for (let i = 0; i < 6; i++) rect(8 + i * 5, -i - 1, W - 16 - i * 10, 1, i % 2 ? frame : edge);
     for (const i of [35, 38, 41]) rect(i, -8, 2, 5, edge);
     for (const a of [0, W - 2]) rect(a, 0, 2, TALL, edge);
+  } else if (era === "industrial") {
+    rect(-2, -4, W + 4, 5, frame);
+    for (let i = 1; i < W; i += 7) rect(i, -3, 2, 2, edge);
+    for (const a of [0, W - 3]) {
+      rect(a, 0, 3, TALL, frame);
+      for (let i = 3; i < TALL; i += 8) rect(a + 1, i, 1, 1, edge);
+      rect(a - 1, -9, 5, 6, frame);
+      rect(a - 2, -9, 7, 2, edge);
+    }
   } else if (era === "modern") {
     rect(0, -2, W, 2, frame);
     for (let i = 0; i < 4; i++) rect(58 + i * 4, -3 - i, 2, i + 2, "#92fbb8");
@@ -95,19 +109,23 @@ export function drawBoard(ctx: CanvasRenderingContext2D, width: number, era: str
     rect(0, TALL - 1, W, 1, edge);
     rect(14, TALL + 2, W - 28, 1, "#6384ff");
   }
-  const codex = dogs.filter((d) => d.codex).length;
   const count = (n: number) => (n > 99 ? "99+" : String(n));
-  write(ctx, "CLAUDE", x + 4, y + 3, "#ffd298");
-  write(ctx, count(dogs.length - codex), x + 29, y + 3, "#ffffff");
-  write(ctx, "CODEX", x + 43, y + 3, "#8edcff");
-  write(ctx, count(codex), x + 64, y + 3, "#ffffff");
-  const states = [
-    ["RUN", dogs.filter((d) => d.doing === "work" || d.doing === "think").length, "#88f3b0"],
-    ["WAIT", dogs.filter((d) => d.doing === "wait").length, "#ffd16d"],
-    ["+", dogs.reduce((n, d) => n + d.pups, 0), "#efabff"],
-  ] as const;
-  states.forEach(([key, n, c], i) => write(ctx, key + count(n), x + [4, 30, 58][i], y + 11, n ? c : label));
-  rect(2, 18, W - 4, 1, frame);
+  groups.forEach((group, index) => {
+    const top = index * rowHeight;
+    const codex = group[0].codex;
+    const color = codex ? "#8edcff" : "#ffd298";
+    write(ctx, codex ? "CODEX" : "CLAUDE", x + 4, y + top + 3, color);
+    write(ctx, count(group.length), x + 31, y + top + 3, "#ffffff");
+    const idle = group.filter((d) => d.doing === "idle").length;
+    if (idle) write(ctx, "IDLE" + count(idle), x + 45, y + top + 3, label);
+    const states = [
+      ["RUN", group.filter((d) => d.doing === "work" || d.doing === "think").length, "#88f3b0"],
+      ["WAIT", group.filter((d) => d.doing === "wait").length, "#ffd16d"],
+      ["+", group.reduce((n, d) => n + d.pups, 0), "#efabff"],
+    ] as const;
+    states.forEach(([key, n, c], i) => write(ctx, key + count(n), x + [4, 29, 58][i], y + top + 11, n ? c : label));
+    rect(2, top + 17, W - 4, 1, frame);
+  });
   if (!pc) return;
   const [cpu, memory, gpu, down, up] = pc.now;
   const net = Math.max(down, up) / 10;
@@ -118,7 +136,7 @@ export function drawBoard(ctx: CanvasRenderingContext2D, width: number, era: str
     ["NET", net < 10 ? net.toFixed(1) : `${Math.min(999, Math.round(net))}`, Math.min(1, net / 20), Math.max(pc.down, pc.up)],
   ];
   cells.forEach(([name, value, full, level], n) => {
-    const [cx, cy] = [x + 5 + (n % 2) * 37, y + 21 + (n >> 1) * 9];
+    const [cx, cy] = [x + 5 + (n % 2) * 37, y + pcTop + 4 + (n >> 1) * 9];
     write(ctx, name, cx, cy, label);
     write(ctx, value, cx + 28 - value.length * 4, cy, LEVEL[level]);
     ctx.fillStyle = frame;

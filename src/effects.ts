@@ -109,9 +109,9 @@ export class Effects {
     }
   }
 
-  fireworks(from: number, to: number, now: number, count: number) {
+  fireworks(from: number, to: number, now: number, count: number,high=0) {
     for (let i = 0; i < count; i++)
-      this.add("burst", from + noise(i, this.seed, 305) * (to - from), 12 + RISE + noise(i, this.seed, 306) * 12, 1300, now, i * 420);
+      this.add("burst", from + noise(i, this.seed, 305) * (to - from), 12 + RISE -high*0.84+noise(i, this.seed, 306) * (12+high*0.72), 1300, now, i * 420);
   }
 
   collapse(x: number, width: number, now: number) {

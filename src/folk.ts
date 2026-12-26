@@ -1,4 +1,5 @@
 /** 사람, 동물, 배, 차. 세션과 상관없이 마을에 사는 것들. */
+import { Shipping, freighter } from "./ships";
 import { GY, RISE, noise, shadow, widthOf, type Sheet } from "./art";
 import type { Land } from "./land";
 import type { Path, Pc } from "./state";
@@ -19,7 +20,7 @@ type Walker = {
   /** 땅에서 앞으로 나온 도트. 클수록 가깝다. */ lane: number;
 };
 type Cart = { x: number; way: 1 | -1; loaded: boolean };
-type Boat = { sprite: string; x: number; y: number; going: "in" | "stay" | "out"; until: number };
+type Boat = { x: number; y: number; going: "in" | "stay" | "out"; until: number };
 
 const random = (low: number, high: number) => low + Math.random() * (high - low);
 
@@ -147,7 +148,9 @@ export class Folk {
     const [from, to] = [108, (land.bridgeEnd ?? land.shore - 8) - 26];
     if (!evacuating && this.carts.length < 2 && now - this.lastCart > 26_000) {
       this.lastCart = now;
-      this.carts.push(this.lastCart && this.carts.length ? { x: from, way: 1, loaded: true } : { x: random(from, to), way: 1, loaded: true });
+      this.carts.push(
+        this.lastCart && this.carts.length ? { x: from, way: 1, loaded: true } : { x: random(from, to), way: 1, loaded: true },
+      );
     }
     for (const cart of this.carts) {
       cart.x += cart.way * (evacuating ? 40 : 9) * dt;
@@ -167,14 +170,12 @@ export class Folk {
 
   /** 받는 양만큼 배가 들어오고, 보내는 양만큼 나간다. 해상에 위험이 닥치면 모두 달아난다. */
   private sail(land: Land, now: number, dt: number, pc: Pc | null) {
-    const kind = land.era.boat;
     const dock = land.shore + 55;
     const out = land.width + 6;
     const [down, up] = pc ? [pc.down, pc.up] : [0, 0];
     const count = (going: string) => this.boats.filter((b) => b.going === going).length;
     const launch = (going: "in" | "out", y: number) => {
-      const sprite = kind === "raft" ? kind : going === "out" ? "boat2" : "boat";
-      this.boats.push({ sprite, x: going === "in" ? out : dock, y, going, until: 0 });
+      this.boats.push({ x: going === "in" ? out : dock, y, going, until: 0 });
       this.lastBoat = now;
     };
 
@@ -187,7 +188,7 @@ export class Folk {
         boat.x -= 9 * dt;
         if (boat.x <= dock) Object.assign(boat, { going: "stay", until: now + 6000 });
       } else if (boat.going === "out") boat.x += 9 * dt;
-      else if (now > boat.until && (this.boats.length > 1 || boat.until === 0)) boat.going = "out";
+      else if (now > boat.until) boat.going = "out";
     }
     this.boats = this.boats.filter((b) => b.x <= out);
   }
@@ -198,48 +199,57 @@ export class Folk {
       if (w.hidden || w.lane < 8 !== behind) continue;
       shadow(ctx, w.x, widthOf(w.sprite), w.lane);
       const moving = w.wait <= 0;
-      sheet.draw(ctx, w.sprite, moving && w.person ? tick >> 1 : 0, w.x, w.lane - (!w.person && moving && tick % 4 < 2 ? 1 : 0), w.flip);
+      sheet.draw(
+        ctx,
+        w.sprite,
+        moving && w.person ? tick >> 1 : 0,
+        w.x,
+        w.lane - (!w.person && moving && tick % 4 < 2 ? 1 : 0),
+        w.flip,
+      );
     }
   }
 
   /** 화면 안쪽 항로를 왕복하는 대표 선박. 네트워크 화물선과 다른 앞쪽 수로를 쓴다. */
-  drawFerry(ctx: CanvasRenderingContext2D, sheet: Sheet, land: Land, right: number, now: number, dark: number) {
-    const sprite = this.era === "medieval" ? "galleon" : land.era.boat;
-    const scale = sprite === "ship" ? 1.38 : sprite === "galleon" ? 1.48 : 1.85;
-    const w = Math.ceil(widthOf(sprite) * scale);
-    const west = land.shore + 45,
-      east = Math.max(west, right - w - 7);
-    const phase = (now / (19000 + (east - west) * 105)) * Math.PI * 2;
-    const x = Math.round(west + (east - west) * (0.5 - 0.5 * Math.cos(phase + 1.1)));
-    const left = Math.sin(phase + 1.1) < 0;
-    const y = GY + 20 + Math.round(Math.sin(now / 820));
-    ctx.save();
-    ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = "#16354a99";
-    ctx.fillRect(x + 3, y, w - 5, 3);
-    ctx.fillStyle = dark > 0.6 ? "#7cbadd" : "#d6fcff";
-    for (let i = 0; i < 14; i++) {
-      const k = (i * 5 + Math.floor(now / 180)) % 24;
-      const u = left ? x + w - 8 + k : x + 6 - k;
-      ctx.fillRect(u, y + 1 + (i % 3), (i % 4) + 1, 1);
-    }
-    ctx.translate(x, y);
-    ctx.scale(scale, scale);
-    sheet.draw(ctx, sprite, 0, 0, -GY, left);
-    ctx.restore();
+  private shipping = new Shipping();
+  drawFerry(
+    ctx: CanvasRenderingContext2D,
+    sheet: Sheet,
+    land: Land,
+    right: number,
+    now: number,
+    dark: number,
+    points: number,
+    closed: boolean,
+  ) {
+    this.shipping.draw(ctx, sheet, land, this.era, right, now, dark, points, closed);
   }
-  drawSea(ctx: CanvasRenderingContext2D, sheet: Sheet, land: Land, tick: number, dark: number) {
-    for (const b of [...this.boats].sort((a, b) => a.y - b.y)) sheet.draw(ctx, b.sprite, 0, b.x, b.y + ((tick >> 3) % 2), b.going === "in");
+  drawSea(ctx: CanvasRenderingContext2D, sheet: Sheet, land: Land, tick: number, dark: number, now: number) {
+    for (const b of [...this.boats].sort((a, b) => a.y - b.y))
+      freighter(ctx, this.era, b.x, b.y, b.going !== "out", b.going !== "stay", now, dark);
     if (land.era.crossing && land.bridgeEnd) sheet.draw(ctx, "fisher", 0, land.x(806));
     if (dark < 0.6) {
       for (let i = 0; i < 3; i++) {
         const t = tick / 60 + i * 2;
-        sheet.draw(ctx, "gull", (tick + i * 5) % 16 < 5 ? 1 : 0, land.x(810) + i * 44 + Math.sin(t) * 26, -30 + i * 4 + Math.sin(t * 2.3) * 4);
+        sheet.draw(
+          ctx,
+          "gull",
+          (tick + i * 5) % 16 < 5 ? 1 : 0,
+          land.x(810) + i * 44 + Math.sin(t) * 26,
+          -30 + i * 4 + Math.sin(t * 2.3) * 4,
+        );
       }
-      for (let i = 0; i < 3; i++) sheet.draw(ctx, "bird", (tick + i * 2) % 8 < 3 ? 1 : 0, this.flock.x + i * 9, this.flock.y - GY + ((i * 5) % 7));
+      for (let i = 0; i < 3; i++)
+        sheet.draw(ctx, "bird", (tick + i * 2) % 8 < 3 ? 1 : 0, this.flock.x + i * 9, this.flock.y - GY + ((i * 5) % 7));
     }
     const leap = tick % 170;
     if (leap < 8)
-      sheet.draw(ctx, "fish", 0, land.shore + 60 + noise(Math.floor(tick / 170), 1, 431) * 140 + leap, 14 - Math.sin((leap / 8) * Math.PI) * 7);
+      sheet.draw(
+        ctx,
+        "fish",
+        0,
+        land.shore + 60 + noise(Math.floor(tick / 170), 1, 431) * 140 + leap,
+        14 - Math.sin((leap / 8) * Math.PI) * 7,
+      );
   }
 }

@@ -52,11 +52,12 @@ fn dot_size(scale: f64, screen: PhysicalSize<u32>, step: i32) -> u32 {
 type Spot = (PhysicalPosition<i32>, PhysicalSize<u32>);
 
 /// 도트 크기와, 주 모니터 작업 영역의 바닥에 붙일 자리.
-fn place(window: &WebviewWindow, step: i32) -> Option<(u32, Spot)> {
+fn place(window: &WebviewWindow, sky: u32) -> Option<(u32, Spot)> {
     let monitor = window.primary_monitor().ok()??;
     let area = monitor.work_area();
-    let dot = dot_size(monitor.scale_factor(), *monitor.size(), step);
-    let height = STRIP_DOTS * dot;
+    let dot = dot_size(monitor.scale_factor(), *monitor.size(), -1);
+    let height = ((STRIP_DOTS + sky) as f64 * f64::from(dot).min(area.size.width as f64 / 920.0))
+        .ceil() as u32;
     let y = area.position.y + area.size.height as i32 - height as i32;
     let spot = (
         PhysicalPosition::new(area.position.x, y),
@@ -75,7 +76,7 @@ fn watch(app: &AppHandle, mut town: Town) {
         town.update(&options, visible);
 
         if let Some(window) = app.get_webview_window("strip") {
-            let placed = place(&window, options.size_step());
+            let placed = place(&window, options.sky_rows());
             dot = placed.map_or(dot, |(dot, _)| dot);
             if let Some((_, spot)) = placed
                 && Some(spot) != last

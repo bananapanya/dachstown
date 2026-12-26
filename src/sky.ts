@@ -1,4 +1,5 @@
 /** 시각과 날씨에 따른 하늘과 빛깔. */
+import { lunarPhase, moonTrack } from "./lunar";
 import { BAYER, GY, H, RISE, clamp, mix, noise, rgb, type Rgb } from "./art";
 
 export type Weather = "clear" | "cloud" | "rain" | "snow";
@@ -56,7 +57,7 @@ export function daylight(date: Date) {
   return { rise: 6.4 + winter * 1.25, set: 18.7 - winter * 1.3 };
 }
 
-export function lightAt(hour: number, date: Date, weather: Weather, width: number, gloom = 0): Light {
+export function lightAt(hour: number, date: Date, weather: Weather, width: number, gloom = 0, phase = lunarPhase(date)): Light {
   const { rise, set } = daylight(date);
   const keys: [number, Key][] = [
     [rise - 1.1, NIGHT],
@@ -107,17 +108,15 @@ export function lightAt(hour: number, date: Date, weather: Weather, width: numbe
   }
   const arc = (t: number) => ({ x: Math.round(width * (0.06 + 0.88 * t)), y: Math.round(30 - 20 * Math.sin(Math.PI * t)) });
   const sunAt = (hour - rise + 0.4) / (set - rise + 0.8);
-  const night = 24 - set + rise;
-  const moonAt = ((hour - set + 24) % 24) / night;
-  // 2000-01-06 18:14 UTC의 그믐에서 센다. 0 그믐, 0.5 보름.
-  const phase = ((date.getTime() - 947_182_440_000) / 86_400_000 / 29.530588) % 1;
+  const { progress: moonAt } = moonTrack(hour, phase, rise, set);
+  const visible = moonAt < 1 && phase > 0.03 && phase < 0.97 && gloom < 0.5 && weather !== "rain" && weather !== "snow";
   return {
     hour,
     ...now,
     gloom,
     mist: weather === "rain" || weather === "snow" ? 0 : clamp(1 - Math.abs(hour - rise - 0.3) / 1.5) * (1 - gloom),
     sun: sunAt > 0 && sunAt < 1 && gloom < 0.5 ? arc(sunAt) : null,
-    moon: moonAt < 1 && gloom < 0.5 ? { ...arc(moonAt), x: Math.round(width * (0.91 - 0.78 * moonAt)), phase } : null,
+    moon: visible ? { ...arc(moonAt), phase } : null,
   };
 }
 
@@ -129,14 +128,23 @@ const CLOUD = [
 ];
 
 /** 하늘 전체를 `out`(RGB)에 칠한다. `drift`는 구름이 흘러간 도트다. */
-export function paintSky(out: Float32Array, width: number, light: Light, weather: Weather, drift: number, glare: boolean, rainbow: boolean) {
+export function paintSky(
+  out: Float32Array,
+  width: number,
+  light: Light,
+  weather: Weather,
+  drift: number,
+  glare: boolean,
+  rainbow: boolean,
+) {
   const put = (x: number, y: number, c: Rgb, t = 1) => {
     if (x < 0 || x >= width || y < 0 || y >= H) return;
     const i = (y * width + x) * 3;
     for (let k = 0; k < 3; k++) out[i + k] += (c[k] - out[i + k]) * t;
   };
   const steps: Rgb[] = [];
-  for (let q = 0; q <= 12; q++) steps.push(q < 6 ? mix(light.top, light.mid, q / 6) : mix(light.mid, light.low, Math.min(1, q / 6 - 1)));
+  for (let q = 0; q <= 12; q++)
+    steps.push(q < 6 ? mix(light.top, light.mid, q / 6) : mix(light.mid, light.low, Math.min(1, q / 6 - 1)));
   for (let y = 0; y < H; y++) {
     const v = Math.min(1, y / (GY - 3)) * 12;
     for (let x = 0; x < width; x++) {
@@ -155,26 +163,7 @@ export function paintSky(out: Float32Array, width: number, light: Light, weather
     for (let i = 0; i < count; i++)
       put(Math.floor(noise(i, 1, 400) * 1023 * 7 + i * 13) % width, Math.floor(noise(i, 2, 400) * (GY - 15)), colors[i % 4]);
   }
-  if (light.sun && !wet) {
-    const low = clamp((light.sun.y - GY + 31) / 18);
-    const [core, halo] = [mix(rgb("fff3b0"), rgb("fff0b8"), low), mix(rgb("ffe070"), rgb("ffb35a"), low)];
-    for (let j = -9; j <= 9; j++)
-      for (let i = -9; i <= 9; i++) {
-        const d = Math.hypot(i, j);
-        if (d <= 6) put(light.sun.x + i, light.sun.y + j, core);
-        else if (d <= 8.5 && (i + j) % 2 === 0) put(light.sun.x + i, light.sun.y + j, halo);
-      }
-  }
-  if (light.moon && light.dark > 0.4 && !wet) {
-    const { x, y, phase } = light.moon;
-    for (let j = -6; j <= 6; j++)
-      for (let i = -6; i <= 6; i++) {
-        if (Math.hypot(i, j) > 6) continue;
-        const edge = Math.cos(phase * Math.PI * 2) * Math.sqrt(36 - j * j);
-        const lit = phase < 0.5 ? i >= edge : i <= -edge;
-        put(x + i, y + j, lit ? rgb("fdf6d8") : mix(light.top, rgb("8f9cc8"), 0.18));
-      }
-  }
+  paintOrb(light, wet, put);
   if (rainbow) {
     const colors = ["e2564f", "f29a3f", "f7d95a", "6fc46a", "5aa7e0", "8f74cc"].map(rgb);
     for (let x = 0; x < width; x++)
@@ -201,5 +190,18 @@ export function paintSky(out: Float32Array, width: number, light: Light, weather
         for (let i = -8; i < 9; i++)
           if ((i / 1.35) ** 2 + j * j <= (r * s) ** 2 && oy + j <= 3)
             put(Math.floor(cx + ox * s + i), Math.floor(cy + oy * s + j), light.cloud[oy + j > 1 ? 1 : 0], 0.73);
+  }
+}
+
+export function paintOrb(light: Light, wet: boolean, put: (x: number, y: number, c: Rgb) => void) {
+  if (light.sun && !wet) {
+    const low = clamp((light.sun.y - GY + 31) / 18);
+    const [core, halo] = [mix(rgb("fff3b0"), rgb("fff0b8"), low), mix(rgb("ffe070"), rgb("ffb35a"), low)];
+    for (let j = -9; j <= 9; j++)
+      for (let i = -9; i <= 9; i++) {
+        const d = Math.hypot(i, j);
+        if (d <= 6) put(light.sun.x + i, light.sun.y + j, core);
+        else if (d <= 8.5 && (i + j) % 2 === 0) put(light.sun.x + i, light.sun.y + j, halo);
+      }
   }
 }

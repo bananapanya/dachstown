@@ -2,7 +2,9 @@
 /** 지난 시대에 가장 많이 한 일. 학문, 장인, 공업, 무역의 갈림길이다. */
 export type Path = "read" | "edit" | "run" | "web";
 export type Place = "read" | "edit" | "run" | "web" | "play" | "plaza";
+export type Notice = { kind: "done" | "commit" | "push"; at: number; key: string };
 export type Session = {
+  notices?: Notice[];
   id: string;
   codex: boolean;
   doing: "work" | "think" | "wait" | "idle";
@@ -12,7 +14,14 @@ export type Session = {
 };
 export type Disaster = { kind: "fire" | "hurricane"; id: number; level: number; phase: "active" | "resolved" | "expired" };
 /** 0~3단계. `now`는 CPU %, 메모리 %, GPU %, 초당 받은 양과 보낸 양(0.1MB)이다. */
-export type Pc = { cpu: number; memory: number; gpu: number | null; down: number; up: number; now: [number, number, number | null, number, number] };
+export type Pc = {
+  cpu: number;
+  memory: number;
+  gpu: number | null;
+  down: number;
+  up: number;
+  now: [number, number, number | null, number, number];
+};
 export type View = {
   visible: boolean;
   /** 1도트의 물리 픽셀 수. */
@@ -30,5 +39,5 @@ export type View = {
   dogs: Session[];
   event: Disaster | null;
   pc: Pc | null;
-  options: { era: string; time: string; weather: string; pc: boolean; board: boolean };
+  options: { phase?: number; tour?: boolean; size: string; era: string; time: string; weather: string; pc: boolean; board: boolean };
 };
