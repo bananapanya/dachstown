@@ -5,6 +5,7 @@ import themes from "../src/themes.json" with { type: "json" };
 import art from "../src/themes/fantasy/art.json" with { type: "json" };
 import { campaign, orders, bosses, clash } from "../src/themes/fantasy/campaign.ts";
 import { along, routes } from "../src/themes/fantasy/routes.ts";
+import { Duel, motion } from "../src/themes/fantasy/combat.ts";
 
 const { eras, end } = themes.find((t) => t.id === "fantasy");
 
@@ -77,6 +78,50 @@ test("평시에도 마왕군이 우세하고 완료 시 반격한 뒤 확보한 
     }
 });
 
+test("시위를 당겨 발사한 뒤 명중한 순간에만 피격하며 방어하면 덜 밀린다", () => {
+  assert.ok(motion(-0.6, false, true).windup);
+  const flight = motion(-0.2, false, true);
+  assert.ok(flight.flight > 0 && flight.flight < 1);
+  assert.equal(flight.impact, false);
+  assert.equal(flight.recoil, 0);
+  const hit = motion(0, false, true);
+  assert.equal(hit.flight, null);
+  assert.ok(hit.impact && hit.hurt);
+  assert.equal(motion(0, false, false).step, 1);
+  const guard = motion(0.21, true, false);
+  assert.ok(guard.brace && !guard.hurt);
+  assert.ok(guard.recoil > 0 && guard.recoil < motion(0.21, false, false).recoil);
+  const rest = motion(0.9, false, false);
+  assert.equal(rest.step + rest.recoil, 0);
+  assert.equal(rest.impact, false);
+});
+
+test("전선별 반격과 공방 시점은 다르고, 한 합 도중에는 공격자가 바뀌지 않는다", () => {
+  const wave = [0, 1, 2].map((lane) => clash(1, lane, 2, 0.8).counter);
+  assert.ok(wave[1] > wave[0] && wave[0] > wave[2]);
+  for (const dt of [0.125, 0.25]) {
+    const duels = [0, 1, 2, 3].map((id) => new Duel(id));
+    const first = [];
+    for (const duel of duels) {
+      const hits = new Set();
+      for (let tick = 0; tick < 30 / dt; tick++) {
+        const { age, ally } = duel;
+        duel.update(dt, false, false);
+        if (duel.age >= age) assert.equal(ally, duel.ally);
+        if (age < 0 && duel.age >= 0) {
+          if (!hits.size) first.push(tick);
+          hits.add(duel.ally);
+          assert.ok(motion(duel.age, duel.blocked, false).impact);
+        }
+      }
+      assert.equal(hits.size, 2);
+      for (let tick = 0; tick < 3 / dt; tick++) duel.update(dt, true, false);
+      assert.ok(duel.ally && !duel.blocked);
+    }
+    assert.equal(new Set(first).size, duels.length);
+  }
+});
+
 test("수비대는 일의 종류에 맞춰 지원하며 대기와 오류는 가산하지 않는다", () => {
   for (const [spot, order] of Object.entries({ read: "grove", edit: "road", run: "pass", web: "supply" })) {
     const work = { doing: "work", spot };
@@ -103,6 +148,9 @@ test("건물과 밤 조명, 전투 동작, 닥스 복장이 도트 시트 안에
   for (const { src, w, h, lit } of Object.values(art.buildings)) town([...src, w, lit ? 2 * h : h]);
   for (const [, boxes] of Object.values(art.sprites)) boxes.forEach(sprite);
   for (const name of ["standard", "raider"]) assert.equal(art.sprites[name][1].length, 4);
+  for (const name of ["guard", "archer", "axe", "mage", "goblin", "orc", "skeleton", "demon"])
+    assert.equal(art.sprites[name][1].length, 6);
+  assert.equal(art.sprites.knight[1].length, 7);
   for (const name of [...bosses, "island", "griffin", "wyrm", "axe", "archer", "guard", "mage", "cannon", "knight"])
     assert.ok(art.sprites[name]);
   for (const coat of ["cream", "black"])
