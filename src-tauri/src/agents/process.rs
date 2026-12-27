@@ -1,5 +1,27 @@
 //! 세션 파일이 가리키는 프로세스가 아직 살아 있는지.
 
+use std::path::PathBuf;
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+
+/// `pid`와, 그것을 켠 프로그램들의 실행 파일. 가까운 것부터 몇 개만 본다.
+pub fn programs(pid: u32) -> Vec<PathBuf> {
+    let Ok(mut system) = System::new() else {
+        return Vec::new();
+    };
+    let mut programs = Vec::new();
+    let mut next = Some(Pid::from_u32(pid));
+    while let Some(pid) = next.filter(|_| programs.len() < 6) {
+        let exe = ProcessRefreshKind::nothing().with_exe(UpdateKind::Always);
+        system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, exe);
+        let Some(process) = system.process(pid) else {
+            break;
+        };
+        programs.push(process.exe().map_or_else(PathBuf::new, PathBuf::from));
+        next = process.parent();
+    }
+    programs
+}
+
 /// 번호를 물려받은 다른 프로세스는 세션보다 한참 뒤에 시작했다. 파일을 쓰기까지의 틈으로 1분을 준다.
 fn taken_over(session_started: Option<i64>, process_started: i64) -> bool {
     session_started.is_some_and(|at| process_started > at + 60_000)
@@ -74,6 +96,14 @@ pub fn alive(pid: u32, started: Option<i64>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_what_started_this_process() {
+        let programs = programs(std::process::id());
+        assert_eq!(programs[0], std::env::current_exe().unwrap());
+        assert!(programs.len() > 1);
+        assert!(super::programs(u32::MAX - 1).is_empty());
+    }
 
     #[test]
     fn knows_this_process_and_reused_ids() {

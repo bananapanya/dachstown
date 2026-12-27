@@ -16,7 +16,7 @@ use crate::{
 };
 use serde::{Serialize, Serializer};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     path::Path,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -43,6 +43,10 @@ const FRESH: i64 = 60_000;
 const DAY: i64 = 86_400_000;
 /// 서브에이전트는 수가 많고 다시 쓰이지 않으므로, 이만큼 조용한 기록은 어디까지 읽었는지도 잊는다.
 const PUPS: i64 = 4 * DAY;
+/// 응답은 시각이 적히고 조금 뒤에 기록에 쓰인다. 훑은 때보다 이만큼 앞선 것만 이미 센 것으로 본다.
+const LATE: i64 = 60_000;
+/// 세션을 읽는 데 걸리는 시간. 쉬는 것을 안 때보다 이만큼 뒤에 끝난 턴까지는 그 일의 끝으로 본다.
+const SLACK: i64 = 2_000;
 /// 끝나는 모습을 보여 주는 시간. `doom.ts`의 순서가 이 안에 끝난다.
 const DOOM: i64 = 58_000;
 
@@ -77,6 +81,12 @@ pub struct Dog {
     /// 턴을 마지막으로 제대로 끝낸 시각.
     #[serde(skip)]
     ended: i64,
+    /// 오래 조용해 쉬는 것으로 보지만 턴은 끝나지 않았다.
+    #[serde(skip)]
+    stalled: bool,
+    /// 세션이 적어 둔, 승인을 기다리기 시작한 시각.
+    #[serde(skip)]
+    asked: Option<i64>,
 }
 
 fn whether<S: Serializer>(link: &Option<String>, to: S) -> Result<S::Ok, S::Error> {
@@ -89,6 +99,14 @@ pub struct Done {
     pub id: String,
     pub codex: bool,
     pub minutes: i64,
+}
+
+/// 오래 일하다 쉬기 시작한 세션. 제대로 끝냈는지는 아직 모른다.
+struct Rest {
+    id: String,
+    /// 그 일을 시작한 시각과, 쉬는 것을 안 시각.
+    began: i64,
+    at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -131,9 +149,10 @@ impl Dog {
         matches!(self.doing, Doing::Work | Doing::Think)
     }
 
-    /// 하던 일을 이어서 하는지. 일하다 생각하는 것은 한 가지로 본다.
+    /// 하던 일을 이어서 하는지. 일하다 생각하는 것은 한 가지로 본다. 승인을 받고 곧바로 다시 기다리면
+    /// 새로 기다리는 것이다.
     fn goes_on_as(&self, next: &Self) -> bool {
-        self.doing == next.doing || self.busy() && next.busy()
+        self.doing == next.doing && self.asked == next.asked || self.busy() && next.busy()
     }
 }
 
@@ -144,14 +163,17 @@ pub struct Town {
     disaster: Hazards,
     pc: Pc,
     dogs: Vec<Dog>,
-    /// 승인을 기다린다고 이미 알린 세션.
-    called: Vec<String>,
-    /// 오래 일하다 쉬기 시작한 세션과 그 일을 시작한 시각. 제대로 끝냈는지는 아직 모른다.
-    rested: Vec<(String, i64)>,
+    /// 승인을 기다린다고 이미 알린 세션과 그때 기다리기 시작한 시각.
+    called: Vec<(String, i64)>,
+    rested: Vec<Rest>,
     /// 작업이 끝났다고 알렸고 아직 쉬고 있는 세션.
     told: Vec<String>,
     /// Claude Code의 사용 한도와 그것을 읽은 때. 기록 창이 열려 있을 때만 읽는다.
     limits: Option<(Instant, Option<Limits>)>,
+    /// 켜진 뒤로 토큰을 센 응답들.
+    billed: HashSet<u64>,
+    /// 마지막으로 훑은 뒤에 새로 센 것이 있다.
+    counted: bool,
     read: Option<Instant>,
     scanned: Option<Instant>,
     started: i64,
@@ -186,6 +208,8 @@ impl Town {
             rested: Vec::new(),
             told: Vec::new(),
             limits: None,
+            billed: HashSet::new(),
+            counted: false,
             read: None,
             scanned: None,
             started: now(),
@@ -261,16 +285,24 @@ impl Town {
                 .get(&files::key(&path))
                 .cloned()
                 .unwrap_or_default();
-            files::read(program, &path, &mut reading, &mut facts);
+            let whole = files::read(program, &path, &mut reading, &mut facts);
+            drop_copies(&mut facts, whole, self.ledger.scanned, &mut self.billed);
+            self.counted |= !facts.is_empty();
             self.ledger.files.insert(files::key(&path), reading);
             self.ledger.count(&facts);
             self.handle_hazards(hash(&files::key(&path)), &facts, options, now);
         }
         if scan && let Some(folders) = &self.folders {
-            if !self.ledger.daily {
-                recount(&mut self.ledger, folders);
+            let unfilled = self.ledger.scanned == 0;
+            if unfilled {
+                self.billed = recount(&mut self.ledger, folders);
             }
-            count_pups(&mut self.ledger, folders, now - PUPS);
+            let counted = count_pups(&mut self.ledger, folders, &mut self.billed);
+            // 새로 센 것이 없으면 적지 않는다. 쉬는 동안 저장 파일을 되풀이해 쓰지 않으려는 것이다.
+            if unfilled || counted || self.counted {
+                self.ledger.scanned = now;
+                self.counted = false;
+            }
         }
         let ledger = &self.ledger;
         let before = std::mem::take(&mut self.dogs);
@@ -300,7 +332,20 @@ impl Town {
             if old.goes_on_as(dog) {
                 dog.since = old.since;
             } else if old.busy() && dog.doing == Doing::Idle && now - old.since >= LONG {
-                self.rested.push((dog.id.clone(), old.since));
+                self.rested.push(Rest {
+                    id: dog.id.clone(),
+                    began: old.since,
+                    at: now,
+                });
+            }
+            // 조용했을 뿐 같은 턴을 이어 왔다. 다시 일하는 모습이 보이면 처음 시작한 때부터 잰다.
+            if old.stalled
+                && let Some(rest) = self.rested.iter_mut().find(|rest| rest.id == dog.id)
+            {
+                rest.at = now;
+                if dog.busy() {
+                    dog.since = rest.began;
+                }
             }
         }
     }
@@ -381,11 +426,14 @@ impl Town {
     pub fn call(&mut self, now: i64) -> Option<usize> {
         let waits = |dog: &&Dog| dog.doing == Doing::Wait;
         let waiting: Vec<_> = self.dogs.iter().filter(waits).collect();
-        self.called.retain(|id| waiting.iter().any(|d| d.id == *id));
-        let late: Vec<String> = waiting
+        let call = |dog: &Dog| (dog.id.clone(), dog.since);
+        self.called
+            .retain(|old| waiting.iter().any(|dog| call(dog) == *old));
+        let late: Vec<_> = waiting
             .iter()
-            .filter(|dog| now - dog.since >= PATIENCE && !self.called.contains(&dog.id))
-            .map(|dog| dog.id.clone())
+            .filter(|dog| now - dog.since >= PATIENCE)
+            .map(|dog| call(dog))
+            .filter(|new| !self.called.contains(new))
             .collect();
         let count = waiting.len();
         self.called.extend_from_slice(&late);
@@ -393,23 +441,26 @@ impl Town {
     }
 
     /// 오래 걸린 작업을 새로 끝낸 세션들. 쉬고 있다는 표시가 기록보다 먼저 올 수 있어, 일을 시작한
-    /// 뒤에 끝낸 턴이 보일 때까지 기다린다. 중단했으면 끝내 보이지 않고, 다시 일하면 잊는다.
+    /// 뒤에 끝낸 턴이 보일 때까지 기다린다. 중단했으면 끝내 보이지 않고, 다시 일하면 잊는다. 쉬기 시작한
+    /// 뒤에 끝난 턴은 그사이에 새로 시킨 다른 일이다.
     pub fn finished(&mut self) -> Vec<Done> {
         let mut done = Vec::new();
-        self.rested.retain(|(id, began)| {
-            let resting = |dog: &&Dog| dog.id == *id && dog.doing == Doing::Idle;
+        self.rested.retain(|rest| {
+            let resting = |dog: &&Dog| dog.id == rest.id && dog.doing == Doing::Idle;
             let Some(dog) = self.dogs.iter().find(resting) else {
                 return false;
             };
-            if dog.ended < *began {
+            if dog.ended < rest.began {
                 return true;
             }
-            self.told.push(id.clone());
-            done.push(Done {
-                id: id.clone(),
-                codex: dog.codex,
-                minutes: (dog.ended - began) / 60_000,
-            });
+            if dog.ended <= rest.at + SLACK {
+                self.told.push(rest.id.clone());
+                done.push(Done {
+                    id: rest.id.clone(),
+                    codex: dog.codex,
+                    minutes: (dog.ended - rest.began) / 60_000,
+                });
+            }
             false
         });
         done
@@ -477,38 +528,59 @@ impl Town {
     }
 }
 
+/// 이미 센 토큰을 뺀다. 갈라내거나 폴더를 옮긴 세션은 앞 기록을 통째로 베껴 온다. 처음부터 읽은(`whole`)
+/// 기록에 마지막으로 훑은 때보다 앞선 응답이 있으면, 원래 기록에서 이미 센 것이다. 그 뒤의 것은 응답 ID로
+/// 가려낸다.
+fn drop_copies(facts: &mut Facts, whole: bool, scanned: i64, billed: &mut HashSet<u64>) {
+    facts.retain(|(at, fact)| match fact {
+        Fact::Spent(_, _, id) => {
+            !(whole && *at < scanned - LATE) && id.is_none_or(|id| billed.insert(id))
+        }
+        _ => true,
+    });
+}
+
 /// 날짜별 기록이 없던 때의 일을 기록 파일에서 다시 세어 채운다. 장부가 이미 읽은 데까지만 읽으므로
-/// 점수와 어긋나거나 두 번 세지 않는다.
-fn recount(ledger: &mut Ledger, folders: &Folders) {
+/// 점수와 어긋나거나 두 번 세지 않는다. 토큰을 센 응답들을 돌려준다.
+fn recount(ledger: &mut Ledger, folders: &Folders) -> HashSet<u64> {
     let mut fresh = Ledger::new(ledger.since);
+    let mut billed = HashSet::new();
     for (program, path) in folders.records(ledger.since) {
         let Some(read) = ledger.files.get_mut(&files::key(&path)) else {
             continue;
         };
         let (mut reading, mut facts) = (Reading::default(), Facts::new());
         files::read_until(program, &path, read.offset, &mut reading, &mut facts);
+        drop_copies(&mut facts, true, 0, &mut billed);
         fresh.count(&facts);
-        (read.billed, read.total) = (reading.billed, reading.total);
+        (read.billed, read.total, read.copied) = (reading.billed, reading.total, reading.copied);
     }
     (ledger.days, ledger.codex) = (fresh.days, fresh.codex);
-    ledger.daily = true;
+    ledger.pups.clear();
+    billed
 }
 
-/// 서브에이전트가 쓴 토큰을 센다.
-fn count_pups(ledger: &mut Ledger, folders: &Folders, since: i64) {
+/// 서브에이전트가 쓴 토큰을 센다. 새로 센 것이 있으면 참이다. 앱이 며칠 꺼져 있었어도 빠뜨리지 않게, 지금이
+/// 아니라 마지막으로 훑은 때부터 거슬러 본다.
+fn count_pups(ledger: &mut Ledger, folders: &Folders, billed: &mut HashSet<u64>) -> bool {
+    let since = ledger.since.max(ledger.scanned - PUPS);
+    let mut counted = false;
     let mut old = std::mem::take(&mut ledger.pups);
     for path in folders.pups(since) {
         let key = files::key(&path);
-        let Pup { offset, billed } = old.remove(&key).unwrap_or_default();
+        let pup = old.remove(&key).unwrap_or_default();
         let (mut reading, mut facts) = (Reading::default(), Facts::new());
-        (reading.offset, reading.billed) = (offset, billed);
-        files::read(Program::Claude, &path, &mut reading, &mut facts);
-        // 잊었던 기록이 다시 늘면 처음부터 읽는다. 그때 이미 센 것은 모두 `since`보다 앞선다.
-        facts.retain(|(at, fact)| *at >= since && matches!(fact, Fact::Spent(..)));
+        (reading.offset, reading.billed) = (pup.offset, pup.billed);
+        // 잊었던 기록이 다시 늘면 처음부터 읽는다. 앞서 센 것은 베낀 것과 마찬가지로 빠진다.
+        let whole = files::read(Program::Claude, &path, &mut reading, &mut facts);
+        facts.retain(|(_, fact)| matches!(fact, Fact::Spent(..)));
+        drop_copies(&mut facts, whole, ledger.scanned, billed);
         ledger.count(&facts);
+        counted |= !facts.is_empty();
         let Reading { offset, billed, .. } = reading;
         ledger.pups.insert(key, Pup { offset, billed });
     }
+    counted
 }
 
 fn dog(live: &Live, ledger: &Ledger, since: i64) -> Dog {
@@ -539,11 +611,15 @@ fn dog(live: &Live, ledger: &Ledger, since: i64) -> Dog {
         spot: reading.spot.filter(|_| busy),
         error: busy && reading.streak > 0,
         // 쉬는 세션은 기록이 멈춘 때부터 쉰 것이다.
-        since: live
-            .touched
-            .filter(|_| !busy && live.status != Status::Waiting)
-            .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
-            .map_or_else(now, |at| at.as_millis() as i64),
+        since: match live.status {
+            Status::Waiting => live.asked,
+            _ => live
+                .touched
+                .filter(|_| !busy)
+                .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+                .map(|at| at.as_millis() as i64),
+        }
+        .unwrap_or_else(now),
         pups: live.pups,
         away: false,
         notices: reading
@@ -556,6 +632,8 @@ fn dog(live: &Live, ledger: &Ledger, since: i64) -> Dog {
         project: live.project.clone(),
         link: live.link.clone().filter(|_| live.status == Status::Waiting),
         ended: reading.ended,
+        stalled: live.status == Status::Unknown && !busy && reading.open,
+        asked: live.asked.filter(|_| live.status == Status::Waiting),
     }
 }
 
@@ -616,6 +694,7 @@ mod tests {
             name: Some("알림".into()),
             project: Some("town".into()),
             link: Some("claude://x".into()),
+            asked: None,
         };
         let seen = |live: &Live| serde_json::to_value(dog(live, &Ledger::default(), 0)).unwrap();
         let shown = seen(&waiting);
@@ -658,6 +737,7 @@ mod tests {
             name: None,
             project: None,
             link: None,
+            asked: None,
         };
         let ledger = Ledger::default();
         let away = |live: &[Live]| {
@@ -750,6 +830,8 @@ mod tests {
             project: None,
             link: None,
             ended: 0,
+            stalled: false,
+            asked: Some(since),
         };
         town.dogs = vec![waiting("a", 0), waiting("b", 8_000)];
         // 금방 승인하면 알리지 않는다.
@@ -763,6 +845,16 @@ mod tests {
         assert_eq!(town.call(PATIENCE + 9_000), None);
         town.dogs[0] = waiting("a", 30_000);
         assert_eq!(town.call(30_000 + PATIENCE), Some(2));
+        // 보지 않는 사이에 승인하고 곧바로 다시 기다려도 새로 기다리는 것으로 안다.
+        let look = |town: &mut Town, since, now| {
+            let before = std::mem::replace(&mut town.dogs, vec![waiting("a", since)]);
+            town.go_on(&before, now);
+            town.call(now)
+        };
+        assert_eq!(look(&mut town, 30_000, 60_000), None);
+        assert_eq!(look(&mut town, 61_000, 62_000), None);
+        assert_eq!(look(&mut town, 61_000, 61_000 + PATIENCE), Some(1));
+        assert_eq!(look(&mut town, 61_000, 90_000), None);
         let _ = fs::remove_dir_all(root);
     }
 
@@ -772,7 +864,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let mut town = Town::new(&root, None);
         // 1분마다 한 번 본 모습. `ended`는 마지막으로 끝낸 턴의 시각(분)이다.
-        let step = |town: &mut Town, minute: i64, doing, ended: i64| {
+        let look = |town: &mut Town, minute: i64, doing, ended: i64, stalled| {
             let at = minute * 60_000;
             let before = std::mem::take(&mut town.dogs);
             town.dogs = vec![Dog {
@@ -789,11 +881,14 @@ mod tests {
                 project: None,
                 link: None,
                 ended: ended * 60_000,
+                stalled,
+                asked: None,
             }];
             town.go_on(&before, at);
             let done = town.finished().iter().map(|done| done.minutes).collect();
             (done, town.resumed().len())
         };
+        let step = |town: &mut Town, minute, doing, ended| look(town, minute, doing, ended, false);
         use Doing::{Idle, Think, Wait, Work};
         let quiet = (vec![], 0);
         for (minute, doing, ended, told) in [
@@ -809,12 +904,14 @@ mod tests {
             // 다시 일을 시키면 알림을 거둔다. 이번 일은 중단했다.
             (20, Work, 14, (vec![], 1)),
             (30, Idle, 14, quiet.clone()),
-            (31, Work, 14, quiet.clone()),
-            (32, Idle, 32, quiet.clone()),
+            // 보지 않는 사이에 시작하고 끝난 짧은 턴에 중단한 일의 시간을 붙이지 않는다.
+            (35, Idle, 35, quiet.clone()),
+            (36, Work, 35, quiet.clone()),
+            (37, Idle, 37, quiet.clone()),
             // 승인한 때부터 다시 잰다.
-            (40, Work, 32, quiet.clone()),
-            (50, Wait, 32, quiet.clone()),
-            (51, Work, 32, quiet.clone()),
+            (40, Work, 37, quiet.clone()),
+            (50, Wait, 37, quiet.clone()),
+            (51, Work, 37, quiet.clone()),
             (52, Idle, 52, quiet.clone()),
         ] {
             assert_eq!(step(&mut town, minute, doing, ended), told, "{minute}분");
@@ -824,6 +921,21 @@ mod tests {
         assert_eq!(step(&mut town, 70, Idle, 70), (vec![10], 0));
         town.dogs.clear();
         assert_eq!(town.resumed(), ["a"]);
+        // 긴 명령을 돌리느라 조용해 쉬는 것으로 보였지만 같은 턴이다.
+        for (minute, doing, ended, stalled, told) in [
+            (100, Work, 0, false, quiet.clone()),
+            (110, Idle, 0, true, quiet.clone()),
+            (114, Idle, 0, true, quiet.clone()),
+            (115, Work, 0, false, quiet.clone()),
+            (116, Idle, 116, false, (vec![16], 0)),
+            // 다시 일하는 모습을 보기 전에 끝날 수도 있다.
+            (120, Work, 116, false, (vec![], 1)),
+            (130, Idle, 116, true, quiet.clone()),
+            (135, Idle, 135, false, (vec![15], 0)),
+        ] {
+            let seen = look(&mut town, minute, doing, ended, stalled);
+            assert_eq!(seen, told, "{minute}분");
+        }
         let _ = fs::remove_dir_all(root);
     }
 
@@ -852,13 +964,13 @@ mod tests {
         files::read(Program::Claude, &record, &mut reading, &mut Facts::new());
         reading.billed = 0;
         ledger.files.insert(files::key(&record), reading);
-        (ledger.points, ledger.daily) = (1, false);
+        (ledger.points, ledger.scanned) = (1, 0);
 
         // 장부가 아직 읽지 않은 줄은 채우지 않는다. 다음 읽기에서 센다.
         let mut text = line("m1", false, "end_turn");
         text += &line("m2", false, "end_turn");
         fs::write(&record, text).unwrap();
-        recount(&mut ledger, &folders);
+        let mut billed = recount(&mut ledger, &folders);
         let total = |ledger: &Ledger| {
             let days = ledger.days.values();
             days.fold((0, 0), |(turns, tokens), day| {
@@ -866,22 +978,87 @@ mod tests {
             })
         };
         assert_eq!(total(&ledger), (1, 10));
-        assert!(ledger.daily);
 
-        let since = now() - PUPS;
-        count_pups(&mut ledger, &folders, since);
-        count_pups(&mut ledger, &folders, since);
+        assert!(count_pups(&mut ledger, &folders, &mut billed));
+        assert!(!count_pups(&mut ledger, &folders, &mut billed));
         assert_eq!(total(&ledger), (1, 20));
         // 이미 센 응답의 나머지 줄은 다시 세지 않는다.
         let more = line("p1", true, "tool_use") + &line("p2", true, "tool_use");
         fs::write(&pup, line("p1", true, "tool_use") + &more).unwrap();
-        count_pups(&mut ledger, &folders, since);
+        count_pups(&mut ledger, &folders, &mut billed);
         assert_eq!(total(&ledger), (1, 30));
         // 오래된 기록은 읽은 자리를 잊고, 다시 읽어도 앞서 센 것은 빼놓는다.
-        count_pups(&mut ledger, &folders, now() + DAY);
+        ledger.scanned = now() + PUPS + DAY;
+        count_pups(&mut ledger, &folders, &mut billed);
         assert!(ledger.pups.is_empty());
-        assert_eq!(total(&ledger), (1, 30));
+        ledger.scanned = now() + 2 * LATE;
+        count_pups(&mut ledger, &folders, &mut HashSet::new());
+        assert_eq!((ledger.pups.len(), total(&ledger)), (1, (1, 30)));
         assert!(folders.live().is_empty());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn counts_tokens_once_whatever_happens_to_the_records() {
+        let root = std::env::temp_dir().join(format!("dachstown-copies-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let projects = root.join("claude").join("projects");
+        let pups = projects.join("p").join("a").join("subagents");
+        fs::create_dir_all(&pups).unwrap();
+        let line = |id: &str, days: i64| {
+            format!(
+                "{{\"type\":\"assistant\",\"timestamp\":\"{}\",\"message\":{{\"id\":\"{id}\",\"content\":[],\"usage\":{{\"input_tokens\":10}}}}}}\n",
+                stamp(now() - days * DAY)
+            )
+        };
+        // 저장한 장부로 앱을 다시 켠다.
+        let open = |ledger: Ledger| {
+            let folders = Folders::new(root.join("claude"), root.join("codex"));
+            let mut town = Town::new(&root, Some(folders));
+            town.ledger = ledger;
+            town
+        };
+        let scan = |town: &mut Town| {
+            town.scanned = None;
+            town.read_sessions(&Options::default());
+            let days = town.ledger.days.values();
+            days.map(|day| day.claude.input).sum::<u64>()
+        };
+
+        // 날짜별 기록이 없던 때의 장부. 나흘이 넘은 서브에이전트의 토큰도 채운다.
+        let mut ledger = Ledger::new(now() - 20 * DAY);
+        ledger.scanned = 0;
+        let mut town = open(ledger);
+        let first = line("m1", 15);
+        fs::write(projects.join("p/a.jsonl"), &first).unwrap();
+        fs::write(pups.join("agent-1.jsonl"), line("p1", 15)).unwrap();
+        assert_eq!(scan(&mut town), 20);
+        assert!(town.ledger.scanned > 0);
+
+        // 앱이 열흘 꺼져 있는 동안 세션을 이어 하고, 갈라내고, 서브에이전트를 불렀다.
+        town.ledger.scanned = now() - 10 * DAY;
+        let mut town = open(town.ledger.clone());
+        let more = first + &line("m2", 8);
+        fs::write(projects.join("p/a.jsonl"), &more).unwrap();
+        let forked = more + &line("m3", 7);
+        fs::write(projects.join("p/b.jsonl"), &forked).unwrap();
+        fs::write(pups.join("agent-2.jsonl"), line("p2", 8)).unwrap();
+        assert_eq!(scan(&mut town), 50);
+
+        // 폴더의 이름을 바꾸면 모두 처음 보는 기록이 된다.
+        let mut town = open(town.ledger.clone());
+        fs::rename(projects.join("p"), projects.join("q")).unwrap();
+        assert_eq!(scan(&mut town), 50);
+
+        // 켜져 있는 동안 방금 끝난 응답까지 갈라냈다.
+        fs::write(projects.join("q/c.jsonl"), line("m4", 0)).unwrap();
+        assert_eq!(scan(&mut town), 60);
+        fs::write(projects.join("q/d.jsonl"), forked + &line("m4", 0)).unwrap();
+        assert_eq!(scan(&mut town), 60);
+        // 새로 센 것이 없으면 저장할 것도 없다.
+        let before = town.ledger.clone();
+        assert_eq!(scan(&mut town), 60);
+        assert_eq!(town.ledger, before);
         let _ = fs::remove_dir_all(root);
     }
 

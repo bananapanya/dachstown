@@ -1,7 +1,7 @@
 import { GY, clamp, noise, shadow, widthOf } from "../../art";
 import type { Notice } from "../../state";
 import type { Frame, Life } from "../../theme";
-import { bosses, clash, orders } from "./campaign";
+import { Rally, bosses, clash, orders } from "./campaign";
 import { Duel, motion } from "./combat";
 import type { Basin } from "./land";
 import { along } from "./routes";
@@ -43,7 +43,7 @@ export class Company implements Life {
   private fired = -1e6;
   private fireball: { start: number; x: number; y: number; target: number; floor: number } | null = null;
   private duels = [0, 1, 2, 3].map((id) => new Duel(id));
-  private repulse = -1e6;
+  private rally = new Rally();
   private time = 0;
   private march = [0, 0, 0, 0];
 
@@ -53,7 +53,7 @@ export class Company implements Life {
     this.previous = [];
     this.gains.clear();
     this.raised.fill(-1e6);
-    this.repulse = -1e6;
+    this.rally.clear();
     this.fireball = null;
   }
 
@@ -71,7 +71,7 @@ export class Company implements Life {
   }
 
   celebrate(kind: Notice["kind"], now: number) {
-    if (kind === "push" || (kind === "done" && now - this.repulse > 900)) this.repulse = now;
+    if (kind !== "commit") this.rally.call(now);
     if (kind === "done" || (this.victory?.start === now && this.victory.kind === "push")) return;
     this.victory = { kind, start: now };
   }
@@ -81,12 +81,15 @@ export class Company implements Life {
     if (f.fleeing || f.ending) {
       this.victory = null;
       this.clear();
+      // 경계는 기억해 둔다. 잊으면 재난 뒤 처음 얻은 땅에 깃발이 오르지 않는다.
+      this.previous = this.land.fronts;
       return;
     }
     const { now, effects } = f;
     const dt = f.dt * (1 + this.task.pressure * 0.06);
     this.time += dt;
-    if (this.gains.size && now - this.repulse > 4000) this.repulse = now;
+    if (this.gains.size) this.rally.call(now);
+    this.rally.update(now);
     for (const i of this.gains) {
       const x = this.land.fronts[i];
       if (now - this.raised[i] > 1000) {
@@ -100,7 +103,7 @@ export class Company implements Life {
       this.courier =
         (this.courier + f.dt * (this.task.supply ? 0.12 : 0.032 + 0.012 * Math.max(f.pc?.down ?? 0, f.pc?.up ?? 0))) % 1;
     }
-    const since = (now - this.repulse) / 1000;
+    const since = (now - this.rally.start) / 1000;
     const counter = since < 3.8;
     // 경로를 거꾸로 따라 퇴각시켜 방향 전환 전후에 같은 위치가 이어진다.
     for (let i = 0; i < 4; i++) {
@@ -249,7 +252,7 @@ export class Company implements Life {
     if (!dive) return;
     const floor = land.roadY(x - 47);
     dot(ctx, x - 16, land.roadY(x), "#25163555", 32, 2);
-    if (t < 3 || t > 6 || f.now - this.repulse < 3000) return;
+    if (t < 3 || t > 6 || f.now - this.rally.start < 3000) return;
     const length = floor - y + 1;
     for (let j = 0; j < length; j++) {
       const r = Math.round(0.6 + j * 0.13);
@@ -297,7 +300,7 @@ export class Company implements Life {
   /** 반격 때 뒤쪽 성문에서 나와 방패병을 지나쳐 달리는 기병대. */
   private charge(ctx: Ctx, f: Frame) {
     const { land } = this;
-    const elapsed = (f.now - this.repulse) / 1000;
+    const elapsed = (f.now - this.rally.start) / 1000;
     if (elapsed >= 5) return;
     for (let k = 0; k < 4; k++) {
       const t = (elapsed - k * 0.32) / (3.18 + k * 0.11);
@@ -370,7 +373,7 @@ export class Company implements Life {
     const { land } = this;
     const { ridge, gorge, woods, reserves } = land.tracks;
     const track = [ridge, gorge, woods, reserves][i];
-    const since = (f.now - this.repulse) / 1000;
+    const since = (f.now - this.rally.start) / 1000;
     const { line, counter } = clash(this.time, i % 3, this.task.pressure, since);
     const ally = i === 2;
     const speed = [7.6, 5.9, 4.6, Math.max(7, reserves.length / 28)][i];
@@ -431,7 +434,7 @@ export class Company implements Life {
 
   private fight(ctx: Ctx, f: Frame, i: number) {
     const { land } = this;
-    const since = (f.now - this.repulse) / 1000;
+    const since = (f.now - this.rally.start) / 1000;
     const { line, counter, phase } = clash(this.time, i, this.task.pressure, since);
     const mid = land.fronts[i],
       x = mid + line;

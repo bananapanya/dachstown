@@ -33,6 +33,8 @@ struct Payload {
     item: Option<Item>,
     /// 어디서 시작했는지. 다른 세션이 부른 세션은 `{"subagent": …}`다.
     source: Option<Value>,
+    /// 다른 세션에서 갈라냈으면 그 세션의 ID.
+    forked_from_id: Option<Value>,
     info: Option<Value>,
     rate_limits: Option<Value>,
 }
@@ -94,10 +96,14 @@ fn spot(tool: &str) -> Spot {
     }
 }
 
-/// 입력에는 캐시에서 읽은 것도 들어 있어 뺀다.
-fn total(info: &Value) -> Option<Tokens> {
-    let total = info.get("total_token_usage")?;
-    let count = |name: &str| total.get(name).and_then(Value::as_u64).unwrap_or(0);
+/// 갈라낸 세션은 시작하면서 앞 기록을 한꺼번에 베껴 적는다. 첫 줄에서 이만큼 안에 적힌 것은 베낀 것이다.
+const COPYING: i64 = 2_000;
+
+/// `name`은 합계인 `total_token_usage`나 마지막 요청만 적은 `last_token_usage`다. 입력에는 캐시에서 읽은
+/// 것도 들어 있어 뺀다.
+fn usage(info: &Value, name: &str) -> Option<Tokens> {
+    let usage = info.get(name)?;
+    let count = |name: &str| usage.get(name).and_then(Value::as_u64).unwrap_or(0);
     let cached = count("cached_input_tokens");
     Some(Tokens {
         input: count("input_tokens").saturating_sub(cached),
@@ -169,6 +175,10 @@ pub fn line(bytes: &[u8], reading: &mut Reading, facts: &mut Facts) {
             reading.side = payload
                 .source
                 .is_some_and(|source| source.get("subagent").is_some());
+            // 베낀 기록에는 앞 세션의 `session_meta`도 있다.
+            if payload.forked_from_id.is_some() && reading.copied == 0 {
+                reading.copied = at + COPYING;
+            }
         }
         ("event_msg", "task_started") => {
             reading.drop_turn();
@@ -187,11 +197,16 @@ pub fn line(bytes: &[u8], reading: &mut Reading, facts: &mut Facts) {
         }
         ("event_msg", "turn_aborted") => reading.drop_turn(),
         ("event_msg", "token_count") => {
-            if let Some(total) = payload.info.as_ref().and_then(total) {
-                let spent = total.since(reading.total);
+            let info = payload.info.unwrap_or_default();
+            if let Some(total) = usage(&info, "total_token_usage") {
+                let mut spent = total.since(reading.total);
+                if reading.copied > 0 && reading.total == Tokens::default() {
+                    // 앞 세션의 합계에서 이어 세는데 그 합계가 얼마였는지 적혀 있지 않다.
+                    spent = usage(&info, "last_token_usage").unwrap_or_default();
+                }
                 reading.total = total;
-                if spent != Tokens::default() {
-                    facts.push((at, Fact::Spent(Program::Codex, spent)));
+                if at >= reading.copied && spent != Tokens::default() {
+                    facts.push((at, Fact::Spent(Program::Codex, spent, None)));
                 }
             }
             let limits = payload.rate_limits.and_then(|value| limits(&value, at));
@@ -291,7 +306,7 @@ mod tests {
                 output,
                 cached,
             };
-            Fact::Spent(Program::Codex, tokens)
+            Fact::Spent(Program::Codex, tokens, None)
         };
         let limits = Fact::Limits(Limits {
             at: 0,
@@ -311,6 +326,39 @@ mod tests {
         assert_eq!(reading.total.output, 9);
         let other = r#"{"type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"limit_id":"codex_other","primary":{"used_percent":1,"window_minutes":300,"resets_at":1}}}}"#;
         assert!(run(&[other]).1.is_empty());
+    }
+
+    #[test]
+    fn leaves_the_tokens_of_the_session_it_was_forked_from() {
+        let meta = |more: &str| {
+            format!(
+                r#"{{"timestamp":"2026-12-27T01:00:00.000Z","type":"session_meta","payload":{{"source":"cli"{more}}}}}"#
+            )
+        };
+        let count = |second: u32, total: u64, last: u64| {
+            format!(
+                r#"{{"timestamp":"2026-12-27T01:00:{second:02}.500Z","type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"input_tokens":{total}}},"last_token_usage":{{"input_tokens":{last}}}}}}}}}"#
+            )
+        };
+        let spent = |lines: &[&str]| -> Vec<u64> {
+            let spent = |(_, fact): &(i64, Fact)| match fact {
+                Fact::Spent(_, tokens, _) => Some(tokens.input),
+                _ => None,
+            };
+            let (mut reading, mut facts) = (Reading::default(), Facts::new());
+            for text in lines {
+                line(text.as_bytes(), &mut reading, &mut facts);
+            }
+            facts.iter().filter_map(spent).collect()
+        };
+        let (own, forked) = (meta(""), meta(r#","forked_from_id":"a-1""#));
+        let (first, second, later) = (count(0, 100, 100), count(0, 250, 150), count(9, 300, 50));
+        assert_eq!(spent(&[&own, &first, &second, &later]), [100, 150, 50]);
+        // 앞 세션의 기록을 통째로 베꼈다.
+        assert_eq!(spent(&[&forked, &own, &first, &second, &later]), [50]);
+        // 베낀 기록에 합계가 없으면 마지막 요청만 센다.
+        let last = count(12, 370, 70);
+        assert_eq!(spent(&[&forked, &later, &last]), [50, 70]);
     }
 
     fn run(lines: &[&str]) -> (Reading, Vec<Fact>) {

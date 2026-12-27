@@ -11,6 +11,8 @@ const root = document.getElementById("records")!;
 let report: Report | null = null;
 let span: 7 | 30 = 7;
 let table = false;
+/** 말풍선이 떠 있어 미룬 새 기록이 있다. */
+let late = false;
 
 type Child = Node | string | null;
 /** Tauri가 붙이는 보안 정책은 `style` 속성을 막는다. 스크립트로 넣은 스타일은 막지 않는다. */
@@ -91,7 +93,7 @@ function chart(label: string, days: [string, Day][], parts: (day: Day) => Part[]
       const said = `${named(name)}. ${list.map((r) => `${r.name} ${full(r.value)}`).join(", ")}`;
       const hit = shape("rect", { class: "slot", x: LEFT + slot * i, y: TOP, width: slot, height: floor - TOP, tabindex: 0, role: "img", "aria-label": said });
       const open = () => {
-        close();
+        hide();
         const tip = el("div", { class: "tip" }, el("p", {}, named(name)));
         for (const row of list)
           tip.append(el("div", {}, row.color ? el("i", { style: `background:var(${row.color})` }) : null, el("b", {}, full(row.value)), ` ${row.name}`));
@@ -100,7 +102,13 @@ function chart(label: string, days: [string, Day][], parts: (day: Day) => Part[]
         const side = middle + 14 + tip.offsetWidth > width ? middle - 14 - tip.offsetWidth : middle + 14;
         tip.style.left = `${Math.max(0, side)}px`;
       };
-      const close = () => plot.querySelector(".tip")?.remove();
+      const hide = () => plot.querySelector(".tip")?.remove();
+      const close = () => {
+        hide();
+        catchUp();
+      };
+      // 마우스로 누른 칸에 포커스가 남으면, 가리키지 않아도 말풍선이 다시 뜬다. 키보드로만 포커스를 옮긴다.
+      hit.addEventListener("mousedown", (event) => event.preventDefault());
       hit.addEventListener("pointerenter", open);
       hit.addEventListener("focus", open);
       hit.addEventListener("pointerleave", close);
@@ -281,6 +289,7 @@ function ages({ past, civs, now, era }: Report) {
 
 function render() {
   if (!report) return;
+  late = false;
   const { today, days } = report;
   const shown = recent(days, today, span);
   const sum = (of: (day: Day) => number) => shown.reduce((total, [, day]) => total + of(day), 0);
@@ -329,8 +338,16 @@ function render() {
 function receive(next: Report) {
   report = next;
   speak(next.english);
-  // 가리키는 동안 다시 그리면 말풍선이 사라진다. 손을 떼면 그린다.
-  if (!root.querySelector(".tip")) render();
+  late = true;
+  catchUp();
+}
+
+/** 미룬 기록을 그린다. 가리키는 동안 그리면 말풍선이 사라지므로 손을 뗄 때까지 기다린다. */
+function catchUp() {
+  // 옆 칸으로 옮기는 중이면 곧 다음 말풍선이 뜬다.
+  setTimeout(() => {
+    if (late && !root.querySelector(".tip")) render();
+  });
 }
 
 if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {

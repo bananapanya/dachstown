@@ -298,6 +298,8 @@ fn main() {
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            #[cfg(target_os = "macos")]
+            alert::start();
 
             // 시험할 때 실제 마을을 건드리지 않게 저장 폴더를 바꿀 수 있다.
             let data = match std::env::var_os("DACHSTOWN_DATA") {

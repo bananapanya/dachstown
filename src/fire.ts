@@ -57,7 +57,7 @@ function spray(dot: Dot, from: Point, to: Point, t: number, stream: boolean) {
     }
 }
 
-// 물통을 채우고, 들고 뛰고, 불길에 끼얹고, 빈 통으로 돌아간다.
+// 물통을 채우고, 들고 뛰고, 불길에 끼얹고, 빈 통으로 돌아간다. 우물이 불의 오른쪽에 있으면 좌우를 뒤집는다.
 function brigade(ctx: CanvasRenderingContext2D, dot: Dot, sheet: Sheet, era: string, source: number, site: Site, t: number) {
   const y = GY + 16;
   const stone = theme.rescue[era] !== "pool";
@@ -75,16 +75,19 @@ function brigade(ctx: CanvasRenderingContext2D, dot: Dot, sheet: Sheet, era: str
   }
   const count = 5;
   const cycle = 4;
+  const back = site.x < source;
+  const [from, to] = back ? [source - 18, site.x + 9] : [source + 10, site.x - 17];
   for (let i = 0; i < count; i++) {
     const p = (t / cycle + i / count) % 1;
     const pour = clamp((p - 0.44) / 0.21);
     const go = clamp((p - 0.08) / 0.36) - clamp((p - 0.65) / 0.35);
-    const x = Math.round(mix(source + 10, site.x - 17, go));
+    const x = Math.round(mix(from, to, go));
     const foot = y + (p > 0.65 ? 5 : 0);
     const bend = p < 0.08 ? 2 : 0;
+    const away = p > 0.65 || bend > 0;
     dot(x - 1, foot, 9, 1, "#34283988");
-    sheet.draw(ctx, "man/" + era + "/" + (i % 5), Math.floor(t * 10 + i), x, foot - GY + bend, p > 0.65 || bend > 0);
-    const bx = x + (p > 0.65 || bend ? -4 : 5),
+    sheet.draw(ctx, "man/" + era + "/" + (i % 5), Math.floor(t * 10 + i), x, foot - GY + bend, away !== back);
+    const bx = x + (back ? (away ? 7 : -2) : away ? -4 : 5),
       by = foot - 5 + bend - Math.round(6 * Math.sin(pour * Math.PI));
     dot(bx, by, 5, 5, "#552f23");
     dot(bx + 1, by, 3, 4, "#d48e4e");
@@ -204,12 +207,19 @@ export function drawFire(ctx: CanvasRenderingContext2D, dot: Dot, sheet: Sheet, 
     // 먼 동네에는 별도 급수대를 둔다. 각 조는 자기 동네의 불을 끈다.
     for (let i = 0; i < sites.length;) {
       const first = sites[i];
+      // 왼쪽 끝의 집은 왼쪽에 우물을 둘 자리가 없다. 오른쪽에 두고 그 집만 맡는다.
+      const edge = first.x - 74 < 12;
+      let well = first.x + (edge ? 74 : -74);
+      // 넓은 화면에서 다음 조의 우물과 겹치면 하나를 함께 쓴다.
+      const next = (sites[i + 1]?.x ?? 0) - 74;
+      if (edge && Math.abs(next - well) < 30) well = next;
+      const near = (site?: Site) => site && site.x >= first.x && site.x - first.x < 100;
       let end = i;
-      while (end + 1 < sites.length && sites[end + 1].x - first.x < 100) end++;
+      while (!edge && near(sites[end + 1])) end++;
       const final = sites[end];
       if (t >= first.lit && (t < 9 + final.lit * 1.24 || final === last)) {
         const aim = target.x < first.x ? first : target.x > final.x ? final : target;
-        brigade(ctx, dot, sheet, era, first.x - 74, aim, t - first.lit);
+        brigade(ctx, dot, sheet, era, well, aim, t - first.lit);
       }
       i = end + 1;
     }
