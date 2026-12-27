@@ -66,8 +66,9 @@ export class Company implements Life {
     this.previous = this.land.fronts;
   }
 
-  pace(): "busy" | "slow" {
-    return this.task.pressure || this.fireball ? "busy" : "slow";
+  pace(): "busy" {
+    // 세션이 쉬는 동안에도 행군과 공방은 이어진다.
+    return "busy";
   }
 
   celebrate(kind: Notice["kind"], now: number) {
@@ -88,7 +89,7 @@ export class Company implements Life {
     const { now, effects } = f;
     const dt = f.dt * (1 + this.task.pressure * 0.06);
     this.time += dt;
-    if (this.gains.size) this.rally.call(now);
+    if (this.gains.size && !f.touring) this.rally.call(now);
     this.rally.update(now);
     for (const i of this.gains) {
       const x = this.land.fronts[i];
@@ -105,11 +106,9 @@ export class Company implements Life {
     }
     const since = (now - this.rally.start) / 1000;
     const counter = since < 3.8;
-    // 경로를 거꾸로 따라 퇴각시켜 방향 전환 전후에 같은 위치가 이어진다.
-    for (let i = 0; i < 4; i++) {
-      const wave = clash(this.time, i % 3, this.task.pressure, since).counter;
-      this.march[i] += dt * (i === 2 ? 1 + 0.26 * wave : 1 - 2.28 * wave);
-    }
+    // 증원군은 집결지까지 행군한다. 전선이 밀리거나 길이가 바뀌어도 지난 거리를 되감지 않는다.
+    const durations = [7.6, 5.9, 4.6, Math.max(7, this.land.tracks.reserves.length / 28)];
+    for (let i = 0; i < durations.length; i++) this.march[i] = (this.march[i] + dt / durations[i]) % 1;
     const supports = [this.task.pass, this.task.road, this.task.grove, this.task.road];
     this.duels.forEach((duel, i) => duel.update(dt, counter, supports[i]));
     if (this.fireball && now - this.fireball.start >= 1050) {
@@ -165,18 +164,12 @@ export class Company implements Life {
     if (f.ending) return;
     // 높은 하늘에만 떠 있는 봉인석. 파편은 섬으로 다시 떠오른다.
     if (land.extra >= 38 && !f.storm) {
-      for (const [at, h] of [
-        [163, 0.53],
-        [498, 0.36],
-        [816, 0.61],
-      ]) {
-        const x = land.x(at);
-        const y = Math.round(Math.max(42 - land.extra, 14 - land.extra * h) + 3 * Math.sin(f.now / 2100 + at));
-        f.sheet.draw(ctx, "island", 0, x, y - GY);
-        for (let i = 0; i < 8; i++) {
-          const t = (noise(i, at) + f.now / 3200) % 1;
-          dot(ctx, x + 5 + noise(i, 17) * 37, y + 7 - 30 * t, i % 3 ? "#a4fff9" : "#60bbfa", 1, (i % 2) + 1);
-        }
+      const x = land.x(213);
+      const y = Math.round(Math.max(42 - land.extra, 14 - land.extra * 0.53) + 2 * Math.sin(f.now / 2100));
+      f.sheet.draw(ctx, "island", 0, x, y - GY);
+      for (let i = 0; i < 4; i++) {
+        const t = (noise(i, 213) + f.now / 3600) % 1;
+        dot(ctx, x + 13 + noise(i, 17) * 22, y + 6 - 16 * t, i % 2 ? "#acd6cb" : "#8db1ba", 1);
       }
     }
     for (let i = 0; i < 18; i++) {
@@ -266,24 +259,24 @@ export class Company implements Life {
 
   behind(ctx: Ctx, f: Frame) {
     if (f.fleeing || f.ending) return;
-    const at = this.land.fronts[1] + 72;
-    const x = Math.abs(at - this.land.crossing) < 50 ? this.land.crossing + 48 : at;
+    // 협곡 입구의 앞바위와 다리 난간이 천막 입구를 가리지 않는 둔덕에 선다.
+    const mouth = this.land.tracks.gorge.points[0][0];
+    const at = Math.max(this.land.fronts[1] + 72, mouth + 20);
+    const x = at + widthOf("field-camp") > this.land.crossing - 48 && at < this.land.crossing + 48 ? this.land.crossing + 48 : at;
     const dt = this.victory?.kind === "push" ? f.now - this.victory.start : 0;
     // 총공격에 쓰러진 야전 울타리는 다음 무리와 함께 돌아온다.
     const tall = 1 - clamp((dt - 550) / 550) + clamp((dt - 3500) / 700);
-    for (let i = 0; i < 10; i++) {
-      const h = Math.round(tall * (7 + (i % 3)));
-      dot(ctx, x + i * 3, 59 - h, "#452134", 3, h);
-      if (h) dot(ctx, x + i * 3 + 1, 58 - h, "#de975a", 1, h);
-    }
+    const foot = this.land.roadY(x + 16) - 5;
     if (tall > 0.05) {
-      const y = Math.round(59 - tall * 18);
-      for (let j = 0; j < 12 * tall; j++) dot(ctx, x + 4 + j, y - j, "#75283d", 22 - j * 2, 1);
-      dot(ctx, x + 9, y, "#3a1935", 11, Math.round(12 * tall));
-      dot(ctx, x + 13, y + 1, "#ffac47", 3, Math.round(6 * tall));
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.translate(Math.round(x), foot);
+      ctx.scale(1, tall);
+      f.hero.draw(ctx, "field-camp", 0, 0, -GY);
+      ctx.restore();
     }
     if (dt > 0 && dt < 1100) {
-      for (let k = 0; k < 12; k++) dot(ctx, x + 2 * k, 58 - 17 * Math.sin((dt / 1100) * Math.PI) * noise(k, 3), "#f39e44", 2, 3);
+      for (let k = 0; k < 12; k++) dot(ctx, x + 2 * k, foot - 17 * Math.sin((dt / 1100) * Math.PI) * noise(k, 3), "#f39e44", 2, 3);
     }
     if (this.land.stage < 4) this.advance(ctx, f, 3);
     this.advance(ctx, f, 1);
@@ -328,7 +321,7 @@ export class Company implements Life {
   }
 
   private bossX() {
-    return this.land.fronts[1] + 54 + 8 * Math.cos(this.time * 0.88);
+    return this.land.fronts[1] + 54;
   }
 
   private road(ctx: Ctx, f: Frame) {
@@ -373,14 +366,12 @@ export class Company implements Life {
     const { land } = this;
     const { ridge, gorge, woods, reserves } = land.tracks;
     const track = [ridge, gorge, woods, reserves][i];
-    const since = (f.now - this.rally.start) / 1000;
-    const { line, counter } = clash(this.time, i % 3, this.task.pressure, since);
     const ally = i === 2;
-    const speed = [7.6, 5.9, 4.6, Math.max(7, reserves.length / 28)][i];
-    const count = ally ? 4 : i === 0 ? 7 : i === 3 ? Math.min(14, Math.ceil(reserves.length / 21)) : 6;
-    const wave = (((this.march[i] / speed + i * 0.32) % 1) + 1) % 1;
-    const retreat = !ally && counter > 1 / 2.28;
-    const x = land.fronts[i % 3] + line;
+    // 같은 시대에는 출발지와 협곡 입구가 고정된다. 행군 중인 대열의 간격도 유지한다.
+    const reserveCount = Math.ceil((reserves.points[0][0] - gorge.points[0][0]) / 21);
+    const count = ally ? 4 : i === 0 ? 7 : i === 3 ? clamp(reserveCount, 1, 14) : 6;
+    const wave = (this.march[i] + i * 0.32) % 1;
+    const x = land.fronts[i % 3];
     const y = GY + land.footing(x, i % 3);
     const lead = ally ? (land.stage ? "archer" : "guard") : i === 3 ? "raider" : enemies[land.stage][i];
     const flank = ally ? (land.stage ? "mage" : "guard") : ["goblin", "orc", "orc", "skeleton", "demon"][land.stage];
@@ -397,7 +388,7 @@ export class Company implements Life {
       const py = p.y + (y - 3 - p.y) * rally + (k % 2) * 1.5;
       const s = clamp(0.41 + py * 0.0064, 0.5, 0.9);
       const name = !ally && k % 5 === 1 ? "standard" : k % 3 ? flank : lead;
-      const flip = (rally > 0 ? p.x > target : p.left) !== retreat;
+      const flip = rally > 0 ? p.x > target : p.left;
       const lift =
         name === "bat"
           ? 5 + Math.sin(this.time * 6 + k) * 2
@@ -406,7 +397,7 @@ export class Company implements Life {
             : Math.abs(Math.sin(this.time * 6 + k));
       ctx.save();
       ctx.imageSmoothingEnabled = false;
-      ctx.globalAlpha = clamp(Math.min(t * 16, (1 - t) * 10)) * (retreat ? clamp((0.94 - t) * 6) : 1);
+      ctx.globalAlpha = clamp(Math.min(t * 16, (1 - t) * 10));
       shadow(ctx, px - 3, 7, py - GY);
       ctx.translate(Math.round(px), Math.round(py - lift));
       ctx.scale(s, s);

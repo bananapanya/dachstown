@@ -7,7 +7,7 @@ import { along, routes, type Route } from "./routes";
 
 const snow = ["6683ae", "90b4d2", "b9daeb", "eefafa"].map(rgb);
 const ash = ["513653", "81506a", "ad6571", "d38674"].map(rgb);
-const meadow = ["47745a", "66944f", "8daf52", "b6cd69"].map(rgb);
+const meadow = ["466551", "5e8058", "83a060", "acb976"].map(rgb);
 const waste = ["522c41", "743745", "944743", "b25b43"].map(rgb);
 const cliff = ["242439", "3c3955", "534969", "726181", "9d8992", "d3b496"].map(rgb);
 const granite = ["29273f", "554862", "8b7a87", "c8bdb3", "ffedc9"].map(rgb);
@@ -179,8 +179,12 @@ export class Basin extends Land {
       const keel = stone ? Math.round(3 + 10 * Math.min(1, edge / 22) ** 3) : 3;
       const wall = stone ? (edge > 28 ? 4 : keel) : pier ? 11 : 3;
       for (let j = 0; j < wall; j++) {
-        const v = j === wall - 1 ? 0 : (Math.floor((u + 40 + (j % 4) * 0.6) / 4) + j) % 2;
-        this.put(x, y + 4 + j, mat[v + Number(stone && j === 0)], Kind.Front);
+        const course = Math.floor(j / 3);
+        const seam = (u + 39 + course * 3) % 6 === 0;
+        const shade = stone
+          ? j === wall - 1 ? 3 : j === wall - 2 || seam ? 1 : 2
+          : j === 0 ? 2 : pier && (u + 37) % 4 === 1 ? 2 : 0;
+        this.put(x, y + 4 + j, mat[shade], Kind.Front);
       }
       for (let j = -4; j <= 3; j++) {
         const joint = (u + 37 + Math.floor((j + 5) / 3)) % (stone ? 5 : 3) === 0;
@@ -317,7 +321,8 @@ export class Basin extends Land {
         const rise = 43 + 5 * Math.sin(x / 23);
         if (y < rise && Math.abs(x - this.crossing) > 65) continue;
         const enemy = x > border + 13 * Math.sin(y * 0.67) + noise(x >> 2, y >> 1) * 9;
-        const n = noise(x >> 2, y >> 1, 33) * 0.58 + noise(x, y, 2) * 0.25 + 0.17 * Math.cos((x + y * 3) / 16);
+        const n = noise((x + (y >> 2)) >> 3, y >> 2, 33) * 0.45
+          + noise(x >> 2, y >> 1, 2) * 0.27 + 0.18 + 0.16 * Math.cos((x + y * 3) / 16);
         const dy = y - this.roadY(x);
         const road = Math.abs(dy) + n * 3 < 4 + 1.7 * Math.sin(x / 50);
         const shade = clamp(Math.floor(4 * n), 0, 3);
@@ -325,7 +330,10 @@ export class Basin extends Land {
         let color = palette[shade];
         if (y < 55 || y > 78) color = palette[road ? 3 : Math.max(0, shade - 1)];
         const bank = Math.abs(x - middle) - radius;
-        if (bank < 0) this.put(x, y, water[bank > -3 ? 1 : shade], Kind.Water);
+        if (bank < 0) {
+          const ripple = noise((x + y * 2) >> 3, y, 41);
+          this.put(x, y, water[bank > -3 ? 1 : ripple > 0.87 ? 3 : ripple > 0.47 ? 2 : 1], Kind.Water);
+        }
         else if (bank < 4 + n * 3) this.put(x, y, cliff[bank < 1 ? 0 : bank < 3 ? shade : 4], Kind.Thing);
         else this.put(x, y, color, road ? Kind.Floor : Kind.Grass);
       }

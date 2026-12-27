@@ -51,8 +51,11 @@ def lamp(x, y, w=1, h=1, c='ffe579'):
 
 def save(name):
     a = np.asarray(body)
-    lit = glow.getbbox() is not None
-    src = town.add(np.vstack([a, np.asarray(glow)]) if lit else a)
+    # A nearer wall or branch may have covered an earlier window.
+    lights = np.asarray(glow).copy()
+    lights[np.any(lights != a, axis=2)] = 0
+    lit = lights[:,:,3].any()
+    src = town.add(np.vstack([a, lights]) if lit else a)
     buildings[name] = dict(src=src, w=body.width, h=body.height, lit=int(lit))
 
 
@@ -108,62 +111,134 @@ def turret(x, bottom, h, r, colors=blue):
     lamp(x, y-r*2-3)
 
 
+# Limestone in sun, slate in shadow; the deep recesses share one cool ink.
+limestone = ['3e4058','888495','d1c4ab','fff1cf']
+slate = ['292f50','384a70','536d92','92a8bc']
+iron = ['261e30','483344','674450','986453']
+
+
+def parapet(x, y, w, h, colors):
+    edge, shade, face, light = colors
+    masonry(x, y, w, h, colors)
+    rect(x, y+2, w, 2, shade)
+    for i in range(x+1, x+w-2, 5):
+        rect(i, y-2, 3, 3, face)
+        rect(i, y-2, 2, 1, light)
+        rect(i+2, y-1, 1, 2, shade)
+        if h > 8:
+            rect(i+1, y+3, 1, 2, edge)
+
+
+def lancet(x, y, hue):
+    rect(x, y, 1, 6, ink)
+    rect(x-1, y+2, 3, 4, ink)
+    lamp(x, y+2, 1, 3, hue)
+
+
+def slate_roof(x, y, w, h, hip):
+    # Ridge and hip catch the light; broken tile courses follow the plane.
+    a, b = x+hip, x+w-hip-1
+    poly(slate[0], (x,y),(a,y-h),(b,y-h),(x+w-1,y))
+    poly(slate[2], (x+1,y-1),(a,y-h),(b,y-h),(b-3,y-1))
+    poly(slate[1], (b-3,y-1),(b,y-h),(x+w-2,y-1))
+    for j in range(2,h,3):
+        inset = hip*j//h+2
+        for u in range(x+inset+(j%2), b-4, 5):
+            rect(u,y-j, min(3,b-3-u),1,slate[1])
+    line(slate[3],(x+1,y-1),(a,y-h),(b,y-h))
+    rect(x,y+1,w,1,limestone[1])
+
+
+def watchtower(x, foot, w, h, cap):
+    y = foot-h
+    masonry(x,y,w,h,limestone)
+    rect(x+w-3,y+1,2,h-2,limestone[1])
+    rect(x-1,y-1,w+2,3,limestone[2])
+    rect(x-1,y+2,w+2,1,limestone[0])
+    if cap:
+        slate_roof(x-2,y-2,w+4,cap,(w+2)//2)
+    else:
+        parapet(x-1,y-2,w+2,5,limestone)
+    if h >= 12:
+        lancet(x+w//2-1,y+5,'efbb75')
+
+
+def portal(x, foot, radius, height, wall, hot=False):
+    arch(x,foot,radius,height,wall[0])
+    arch(x,foot,radius-1,height-1,wall[2])
+    arch(x,foot,radius-3,height-3,ink)
+    rect(x+radius-4,foot-height+6,1,height-6,wall[1])
+    for j in range(2):
+        rect(x-radius+3+j,foot-1-j,2*(radius-3)-j,1,wall[1] if j==0 else wall[0])
+    rect(x-1,foot-height-1,3,3,wall[3])
+    for dx in range(3-radius, radius-2, 2):
+        tip = foot-height+6+abs(dx)//2
+        rect(x+dx,tip-2,1,3,wall[1])
+    for dx in (-radius-2,radius+2):
+        rect(x+dx-1,foot-7,3,2,wall[0])
+        lamp(x+dx,foot-9,1,2,'ff893d' if hot else 'ffcf76')
+
+
 def citadel(enemy):
     start(79, 53)
-    wall, tiles = (basalt, red) if enemy else (stone, blue)
     if enemy:
-        for x,h,lean in [(9,31,-8),(18,40,-6),(30,45,-4),(50,42,6),(61,36,8),(67,24,10)]:
-            poly(ink,(x-7,46),(x+lean,52-h),(x+7,46))
-            poly(basalt[2],(x-7,46),(x+lean,52-h),(x-1,46))
-            line(red[3],(x-4,45),(x+lean,53-h))
-            lamp(x-2,36,1,7,'ff6b2e')
-    else:
-        for x, h in [(14,24), (65,26), (28,31), (51,28)]:
-            turret(x, 52, h, 5, tiles)
-    masonry(23, 23, 34, 26, wall)
-    for x in range(25, 56, 5):
-        rect(x, 20, 3, 4, wall[2])
-        rect(x, 20, 3, 1, wall[3])
-    turret(39, 45, 25, 7, tiles)
-    if enemy:
-        # 왕관의 뿔 사이로 타오르는 외눈.
-        for sign in (-1, 1):
-            def pt(a, b):
-                return (39+sign*a, b)
-            poly(wall[0], pt(0,27), pt(11,16), pt(13,4), pt(16,14), pt(12,24), pt(4,32))
-            line(red[3], pt(2,28), pt(11,16), pt(13,5))
-        rect(33, 20, 13, 13, wall[0])
-        for i in range(-6,7):
-            a = (6-abs(i))//2
-            lamp(39+i, 25-a, 1, 1+2*a, 'ff582b' if abs(i)>3 else 'ffbc33')
-        rect(39, 22, 1, 7, ink)
-    else:
-        flag(39, 0, 'ce2443')
-        for x in (26, 50):
-            rect(x, 25, 4, 10, blue[1])
-            rect(x+1, 28, 2, 4, gold)
-            rect(x, 29, 4, 1, ivory)
-    masonry(5, 38, 69, 15, wall)
-    for x in range(7, 74, 5):
-        rect(x, 35, 3, 4, wall[2])
-        rect(x, 35, 3, 1, wall[3])
-    for x in (7, 71, 26, 52):
-        if enemy:
-            h = 19 if x in (7,71) else 23
-            masonry(x-5,53-h,11,h,basalt)
-            poly(ink,(x-6,53-h),(x-5,46-h),(x,52-h),(x+5,46-h),(x+6,53-h))
-            lamp(x-2,55-h,1,8,'ff542f')
-            lamp(x+1,55-h,1,6,'ff832b')
-        else:
-            turret(x, 53, 14 if x in (7,71) else 17, 5, tiles)
-    masonry(31, 37, 17, 16, wall)
-    arch(39,53,6,14,wall[1])
-    arch(39,53,5,12,ink)
-    for x in (35,37,39,41,43):
-        rect(x,42,1,4,wall[1])
-    for x in (13,20,31,47,57,64):
-        lamp(x,43,2,3,'ff5a27' if enemy else 'ffe78a')
-    save('throne' if enemy else 'castle')
+        # Split crown: both horns grow out of the furnace, leaving open sky between.
+        for x,top,lean in [(13,15,-7),(64,11,9),(26,4,-3),(48,1,7)]:
+            poly(iron[0],(x-8,45),(x-4,top+15),(x+lean,top),(x+lean+1,top+12),(x+6,top+19),(x+9,45))
+            poly(iron[2],(x-6,42),(x-3,top+16),(x+lean,top+2),(x,top+21))
+            line(iron[3],(x-3,top+15),(x+lean,top+1))
+        masonry(23,22,34,26,iron)
+        for dx in (23,49):
+            poly(iron[1],(dx-4,37),(dx,14),(dx+5,19),(dx+8,40))
+            line(iron[3],(dx-3,33),(dx,16))
+        poly(iron[0],(28,24),(38,16),(50,22),(45,29),(37,31))
+        for dx in range(-7,8):
+            v=(7-abs(dx))//2
+            lamp(39+dx,24-v,1,1+v*2,'ff742e' if abs(dx)>3 else 'ffd264')
+        rect(39,21,1,7,ink)
+        parapet(4,40,71,13,iron)
+        for x in (2,17,54,68):
+            masonry(x,34,8,18,iron)
+            poly(iron[0],(x-1,35),(x,25),(x+5,31),(x+8,28),(x+8,35))
+            line(iron[3],(x,26),(x+4,32))
+            lamp(x+2,38,1,5,'ff6932')
+        poly(iron[0],(25,52),(28,36),(39,30),(52,36),(55,52))
+        portal(39,53,8,17,iron,True)
+        save('throne')
+        return
+    # Stagger the watchtower, great hall and square donjon around the gate court.
+    watchtower(6,46,8,19,9)
+    watchtower(65,44,8,23,12)
+    masonry(19,21,19,25,limestone)
+    slate_roof(16,21,25,11,7)
+    flag(24,1,'af4354')
+    for x in (23,29):
+        lancet(x,24,'f4d998')
+    masonry(42,16,16,28,limestone)
+    parapet(40,13,20,6,limestone)
+    watchtower(43,15,7,5,5)
+    poly('60314a',(54,16),(57,16),(57,25),(56,27),(54,25))
+    rect(55,18,1,4,'e7ae65')
+    for x in (46,51):
+        lancet(x,21,'ffd58c')
+    masonry(19,32,36,14,limestone)
+    slate_roof(16,32,42,9,8)
+    for x in (28,40):
+        poly(limestone[2],(x-3,29),(x,24),(x+3,29),(x+3,31),(x-3,31))
+        line(slate[0],(x-4,28),(x,23),(x+4,28))
+        rect(x-1,27,2,4,slate[0])
+        lamp(x,28,1,2,'edca88')
+    for x in (23,30,37,44):
+        lancet(x,34,'edd294')
+    parapet(5,43,69,10,limestone)
+    for x,foot in ((4,51),(65,52)):
+        watchtower(x,foot,9,12,0)
+    parapet(32,38,22,15,limestone)
+    portal(43,53,7,12,limestone)
+    for x in (17,57):
+        poly('733447',(x,41),(x+4,41),(x+4,48),(x+2,50),(x,48))
+        rect(x+2,43,1,4,'efbc72')
+    save('castle')
 
 
 def gate():
@@ -187,6 +262,12 @@ def gate():
         if level>0:
             rect(mid-2,4,5,1,'cd8942')
             lamp(mid,4,1,1,'ffa233')
+            for dx in (-1,1):
+                line('ada193',(mid+dx,h-4),(mid+dx*4,h-1))
+        if level == 2:
+            line('c49963',(1,9),(5,5))
+            rect(w-6,4,1,7,'87725f')
+            rect(w-7,10,3,2,'504657')
         save(name)
     start(27,17)
     masonry(2,8,19,9,basalt_wall)
@@ -217,35 +298,44 @@ def gate():
 
 
 def forts():
-    for enemy in (False,True):
-        wall,tiles = (basalt,red) if enemy else (stone,blue)
-        start(47,34)
-        turret(23,30,17,5,tiles)
-        masonry(4,21,39,13,wall)
-        for x in range(5,43,4):
-            rect(x,19,2,3,wall[2])
-        for x in (6,40):
-            turret(x,34,14,5,tiles)
-        arch(23,34,4,10,ink)
-        for x in (14,31):
-            lamp(x,25,2,3,'ff6627' if enemy else gold)
-        save('fort' if enemy else 'keep')
+    start(47,34)
+    watchtower(6,33,9,17,8)
+    masonry(18,14,19,16,limestone)
+    slate_roof(16,14,23,9,6)
+    for x in (23,29):
+        lancet(x,16,'f8d490')
+    parapet(3,25,40,9,limestone)
+    parapet(19,21,15,13,limestone)
+    portal(26,34,5,11,limestone)
+    save('keep')
+    start(47,34)
+    for x,h in ((3,16),(14,27),(34,23)):
+        poly(iron[0],(x-2,33),(x+1,34-h),(x+8,21),(x+10,33))
+        line(iron[3],(x+1,35-h),(x+2,29))
+    parapet(4,22,39,12,iron)
+    masonry(17,17,16,17,iron)
+    portal(25,34,6,14,iron,True)
+    save('fort')
     start(106,48)
-    for x in (8,96):
-        turret(x,48,28,6,blue)
-        flag(x,1,'d72a44')
-    for x in (15,85):
-        masonry(x,34,8,14)
+    for x in (6,89):
+        watchtower(x,48,11,24,10)
+        # Covered gallery running back toward the inner ward.
+        gallery = x+10 if x < 20 else x-13
+        masonry(gallery,36,14,12,limestone)
+        slate_roof(gallery-1,36,16,4,3)
+        for u in (gallery+3,gallery+9):
+            arch(u,47,2,7,slate[0])
     save('wings')
-    start(44,32)
-    for i in range(4):
-        masonry(i*2,25-i*5,44-i*4,7)
-        rect(i*2,25-i*5,44-i*4,1,gold)
-    for x in (8,35):
-        turret(x,31,19,4,blue)
-    arch(21,32,6,15,blue[0])
-    arch(21,32,4,13,ink)
-    flag(21,0,'dc2550')
+    start(44,26)
+    parapet(5,12,34,14,limestone)
+    for x in (4,32):
+        watchtower(x,25,8,16,6)
+        poly('944152',(x+1,13),(x+4,13),(x+4,18),(x+2,20),(x+1,18))
+    portal(22,24,8,16,limestone)
+    for j in range(3):
+        rect(16-j,23+j,13+j*2,1,limestone[2-j%2])
+    poly('644056',(19,6),(25,6),(25,9),(22,12),(19,9))
+    line('e6b86b',(20,7),(22,9),(24,7))
     save('royal')
     start(38,29)
     for j in range(14):
@@ -272,12 +362,16 @@ def tree():
         rect(x-w+1,19+j,w,1,'84504a')
         rect(x-w+3,19+j,2,1,'c37c52')
     for x,y,r in [(43,12,21),(20,19,17),(65,18,16),(12,26,11),(51,23,14),(30,25,12),(32,10,12)]:
-        for layer,c in enumerate(['103948','16575b','198371','42af76','92d770','d0ef91']):
-            for _ in range(21):
-                a = rng.uniform(-1,1)
-                b = rng.uniform(-2,2)
-                u,v = round(x+a*(r-3)),round(y+abs(a)*4+b+4-layer*2)
-                d.ellipse((u-4,v-2,u+3,v+2), '#'+c)
+        for u in range(-r+3,r,5):
+            top = y-6+round(4*(u/r)**2)+rng.randrange(-2,2)
+            v = x+u
+            poly('174946',(v-6,top+4),(v-3,top),(v+4,top-1),(v+8,top+4),
+                 (v+7,top+9),(v+3,top+12),(v-3,top+10))
+            poly('328565',(v-5,top+4),(v-2,top),(v+3,top-1),(v+6,top+2),
+                 (v+4,top+5),(v,top+5),(v-2,top+7))
+            line('8dbd76',(v-4,top+3),(v-2,top+1),(v+1,top))
+            if rng.random() < .45:
+                rect(v-2,top+1,2,1,'c7d895')
     for i in range(55):
         x,y = rng.randrange(8,76),rng.randrange(11,30)
         if body.getpixel((x,y))[3] and rng.random()<.42:
@@ -340,6 +434,21 @@ def small():
         for x in (11,15):
             rect(x-1,10,3,4,ink)
             lamp(x,11,1,2,'ff8128' if colors==red else 'ffcb6a')
+        if name == 'den':
+            # Hide stretched over tusks; the entrance stays low and wide.
+            start(19,16)
+            poly('412c3a',(0,14),(3,8),(7,5),(13,6),(18,13),(17,15))
+            poly('915045',(1,13),(5,8),(9,6),(12,8),(8,13))
+            arch(10,16,3,6,'302334')
+            for x,dx in ((2,3),(16,-3)):
+                line('cab79a',(x,14),(x,7),(x+dx,3))
+            lamp(14,12,1,2,'fca051')
+        elif name == 'branch':
+            line('604539',(1,14),(8,10),(14,6),(16,2))
+            line('8eac69',(2,11),(4,8),(6,8))
+        else:
+            line(bronze[0],(9,15),(13,10))
+            rect(13,10,1,6,bronze[0])
         save(name)
     start(28,14)
     for x in (3,24):
@@ -349,6 +458,9 @@ def small():
     for x in range(2,26,3):
         rect(x,6,3,2,ivory if x%2==0 else red[2])
         rect(x,11,3,2,rng.choice([gold,'e25843','99cc4e']))
+        line('dfbc85' if x%2==0 else 'a3534d',(x+2,2),(x,5))
+    rect(2,10,3,3,'855240')
+    rect(23,10,3,3,'754937')
     rect(3,13,23,1,bronze[0])
     save('stalls')
     start(12,18)
@@ -369,12 +481,38 @@ def small():
     save('tent')
     for name,colors in [('spire',blue),('nest',jade),('tower',red)]:
         start(22,37)
-        turret(9,37,19,7,colors)
-        flag(9,0,colors[2])
-        if name=='nest':
-            for y in (19,28):
-                rect(0,y,21,2,bronze[0])
-                rect(0,y,21,1,gold)
+        if name == 'nest':
+            poly('48313c',(7,36),(9,23),(7,16),(12,16),(14,36))
+            line('b38257',(9,33),(10,23),(6,18))
+            line('775845',(11,28),(17,18))
+            for x,y in ((2,17),(6,15),(13,16),(17,15)):
+                line('976e4f',(x,y),(x+2,y+4),(11,22))
+            poly('785039',(1,15),(6,16),(10,14),(15,16),(20,13),(17,19),(11,22),(5,20))
+            line('e2b974',(1,15),(6,17),(14,18),(20,14))
+            for x,y in ((7,13),(12,12)):
+                d.ellipse((x,y,x+3,y+4),'#ddd6b1')
+                rect(x+1,y+1,1,2,ivory)
+        elif name == 'spire':
+            masonry(6,16,10,21,limestone)
+            for x in (4,14):
+                poly(slate[1],(x-2,36),(x+1,23),(x+3,36))
+            lancet(10,21,'91f1e3')
+            rect(3,15,16,2,slate[0])
+            rect(4,14,14,1,limestone[2])
+            for x in (5,15):
+                line(slate[1],(x,14),(x-1,10),(x,7))
+            poly('277c91',(7,8),(11,1),(14,7),(11,13))
+            line('aef9e3',(8,8),(11,2))
+            lamp(10,7,2,3,'86f5ec')
+        else:
+            masonry(5,17,12,20,iron)
+            parapet(3,14,16,6,iron)
+            for x in (3,15):
+                poly(iron[0],(x,15),(x-1,5),(x+4,12),(x+4,15))
+            arch(11,36,3,9,iron[0])
+            lamp(10,22,2,4,'ef7938')
+            lamp(9,11,4,3,'f17d38')
+            lamp(11,9,1,4,'ffd592')
         save(name)
     start(32,24)
     for x in range(1,32,4):
@@ -718,25 +856,70 @@ def raiders():
         sprites['raider' if rider else 'standard']=[26,frames]
 
 
+def field_camp():
+    """협곡의 야전 초소. 입구 앞을 비워 병사와 등불이 목책에 묻히지 않게 한다."""
+    start(34, 26)
+    # 뒤로 빠지는 천막 마루와 그늘진 옆면.
+    poly(ink, (2,22), (10,5), (21,3), (30,18), (28,22), (17,24))
+    poly('612b40', (10,5), (21,4), (29,18), (18,21))
+    poly('984153', (11,6), (20,5), (26,15), (17,17))
+    line('c56860', (11,5), (20,4), (22,7))
+    line('743449', (16,6), (23,17))
+    # 들춰 묶은 앞자락 사이에 어두운 출입구가 보인다.
+    poly('ad5157', (3,21), (10,6), (18,21))
+    poly('45283b', (6,22), (10,10), (15,22))
+    poly('ce7770', (3,20), (10,6), (7,16))
+    poly('803649', (11,9), (17,19), (15,18))
+    line('eac18b', (10,4), (5,17), (1,22))
+    line('bf9468', (21,4), (30,16), (32,21))
+    rect(0,21,2,3,bronze[1])
+    rect(31,20,2,3,bronze[1])
+    line('c58960', (8,21), (12,20), (15,21))
+    # 문 옆에 매단 등. 좌우 목책은 가운데 길을 터 둔다.
+    rect(17,15,1,7,bronze[0])
+    rect(15,15,3,1,bronze[2])
+    rect(14,16,3,4,ink)
+    rect(15,17,1,2,'ffdf82')
+    for x, y in ((1,24), (20,24)):
+        rect(x,y-2,11,2,'593e42')
+        for i,h in ((0,5), (4,4), (8,6)):
+            rect(x+i,y-h,3,h+1,'50363d')
+            rect(x+i+1,y-h-1,1,h,'ad7957')
+            rect(x+i,y-h+2,1,2,'8a5e49')
+        rect(x,y-2,11,1,'946c55')
+    sprites['field-camp'] = [body.width,[frame()]]
+
+
 def island():
     """높은 하늘에서만 보이는 부유섬과 봉인석."""
     start(48, 39)
-    for x in range(1, 47):
-        h = int((1-abs(x-24)/24) * (11+6*math.sin(x/3)) + rng.randrange(1,5))
-        rect(x,19,1,h,stone[0 if x>23 else 1])
-        rect(x,19,1,max(1,h//2),jade[0])
-        rect(x,17,1,3,jade[1])
-        rect(x,16,1,2,jade[2+x%2])
-    for x in (8,13,31,38):
-        rect(x,18,1,x%7+3,jade[2])
-    for x in (10,32):
-        masonry(x,6,6,10)
-        rect(x-1,5,8,2,bronze[2])
-        rect(x,4,6,1,ivory)
-    for i in range(-4,5):
-        rect(24+i,1+abs(i)*2,1,17-4*abs(i),['7effee','3ccde9','2982de'][int(i>0)+int(i>2)])
-    line(ivory,(24,1),(20,9),(24,14))
-    rect(23,5,1,5,'ffffff')
+    # An exposed, tilted shelf with three large fracture planes underneath.
+    poly('36394f',(2,20),(12,16),(37,16),(45,19),(40,25),(34,27),
+         (31,33),(26,30),(22,37),(15,29),(10,28),(7,24))
+    poly('687383',(3,21),(17,22),(21,35),(15,28),(10,27))
+    poly('4e536b',(17,22),(29,21),(26,28),(22,36))
+    poly('2c324b',(30,20),(44,19),(40,24),(34,26),(31,32))
+    line('a3a39a',(7,23),(13,25),(15,28))
+    line('798493',(24,26),(22,31),(22,33))
+    poly('36544e',(1,19),(9,15),(25,13),(37,14),(46,17),(41,21),(24,24),(8,22))
+    poly('688b64',(2,18),(10,15),(25,13),(38,15),(44,17),(34,20),(17,21))
+    line('b4bc7e',(3,18),(12,15),(18,15))
+    for x,y,h in ((7,21,3),(12,21,5),(29,22,4),(38,20,3)):
+        line('49725b',(x,y),(x,y+h),(x-1,y+h+1))
+    # Broken stones around a low dais, with air between the crystal and its socket.
+    poly('858d89',(14,17),(25,14),(35,16),(25,20))
+    line('cfccb0',(16,17),(24,15),(30,15))
+    poly('4f6470',(19,17),(25,15),(31,17),(25,19))
+    for x,y,h in ((9,17,6),(34,16,4)):
+        poly('90958e',(x,y),(x,y-h),(x+2,y-h-2),(x+4,y-h),(x+4,y))
+        rect(x+3,y-h,2,h,'58636a')
+        rect(x,y-h,1,h-1,'d6ccaa')
+    poly('176071',(19,8),(24,0),(29,7),(26,12),(24,14))
+    poly('8ff7d6',(19,8),(24,1),(23,9),(24,13))
+    poly('42bcc4',(24,1),(28,7),(24,13),(23,9))
+    line('ddfff0',(20,7),(24,1))
+    rect(15,33,3,2,'65697d')
+    rect(33,34,2,3,'4e536b')
     sprites['island'] = [48,[frame()]]
 
 
@@ -757,6 +940,7 @@ if __name__ == '__main__':
     demon_lord()
     raiders()
     island()
+    field_camp()
     DEST.mkdir(exist_ok=True,parents=True)
     DATA.parent.mkdir(exist_ok=True,parents=True)
     town.save(DEST / 'town.png')
