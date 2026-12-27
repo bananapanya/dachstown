@@ -15,7 +15,9 @@ pub struct Options {
     pub strip: String,
     /// 창을 다른 창들 뒤에 깔아 둔다.
     pub behind: bool,
-    /// `small`, `medium`, `large`.
+    /// 마을 크기. `small`, `medium`, `large`. 모니터에 없는 크기면 그중 가장 큰 것으로 보여 준다.
+    pub zoom: String,
+    /// 하늘 높이. `small`, `medium`, `large`.
     pub size: String,
     pub tour: bool,
     /// `themes.json`에 있는 테마의 이름표.
@@ -48,6 +50,7 @@ impl Default for Options {
             monitor: monitors::AUTO.into(),
             strip: "bottom".into(),
             behind: false,
+            zoom: "small".into(),
             size: "small".into(),
             tour: false,
             theme: themes::THEMES[0].id.clone(),
@@ -101,6 +104,7 @@ impl Options {
                 }
             }
             "monitor" => self.monitor = value.into(),
+            "zoom" => self.zoom = value.into(),
             "size" => self.size = value.into(),
             "theme" => self.wear(value),
             "era" => self.era = value.into(),
@@ -136,6 +140,15 @@ impl Options {
         self.mode = self.strip.clone();
     }
 
+    /// 모니터에 맞는 가장 작은 마을에서 몇 단계 키웠는지.
+    pub fn zoom_step(&self) -> usize {
+        match self.zoom.as_str() {
+            "medium" => 1,
+            "large" => 2,
+            _ => 0,
+        }
+    }
+
     pub fn sky_rows(&self) -> u32 {
         match self.size.as_str() {
             "medium" => 44,
@@ -148,6 +161,7 @@ impl Options {
         match group {
             "mode" => &self.mode,
             "monitor" => &self.monitor,
+            "zoom" => &self.zoom,
             "size" => &self.size,
             "theme" => &self.theme,
             "era" => &self.era,
@@ -180,14 +194,19 @@ mod tests {
     #[test]
     fn sky_height_changes_without_changing_agent_preferences() {
         let mut options = Options::default();
-        assert_eq!(options.sky_rows(), 0);
+        assert_eq!((options.sky_rows(), options.zoom_step()), (0, 0));
         for (size, expected) in [("small", 0), ("medium", 44), ("large", 88)] {
             options.choose("size", size);
-            assert_eq!(options.sky_rows(), expected);
+            assert_eq!((options.sky_rows(), options.zoom_step()), (expected, 0));
+        }
+        for (zoom, step) in [("small", 0), ("medium", 1), ("large", 2)] {
+            options.choose("zoom", zoom);
+            assert_eq!((options.sky_rows(), options.zoom_step()), (88, step));
         }
         let old: Options = serde_json::from_str(r#"{"board":false,"war":"off"}"#).unwrap();
         assert!(!old.tour && !old.board);
         assert_eq!(old.chosen("monitor"), monitors::AUTO);
+        assert_eq!(old.zoom_step(), 0);
         assert_eq!(old.disaster, Often::Off);
         assert!(old.auto_update && old.done && old.hotkey);
         assert_eq!(old.chosen("theme"), "europe");

@@ -97,11 +97,14 @@ fn photo(app: AppHandle, request: tauri::ipc::Request) -> Result<(), String> {
     })
 }
 
-/// 1도트의 물리 픽셀 수. 배율만 보면 배율이 낮은 4K에서 띠가 얇아져, 화면 높이로도 재서 큰 쪽을 쓴다.
-fn dot_size(scale: f64, screen: PhysicalSize<u32>, step: i32) -> u32 {
-    let short = f64::from(screen.width.min(screen.height));
-    let fit = (2.0 * scale).max(short / 540.0).round() as i32;
-    (fit + step).max(1) as u32
+/// 모니터에서 고를 수 있는 1도트의 물리 픽셀 수를 작은 것부터 셋까지 늘어놓는다. 배율만 보면 배율이 낮은
+/// 4K에서 띠가 얇아져, 화면 높이로도 재서 큰 쪽에서 시작한다. 마을이 다 들어가지 않는 크기는 뺀다.
+fn dots(screen: &Screen) -> Vec<u32> {
+    let short = f64::from(screen.size.width.min(screen.size.height));
+    let most = (screen.area.1.width / frame::TOWN_DOTS).max(1);
+    let least = screen.scale.max(short / 1080.0).round() as u32;
+    let least = least.clamp(1, most);
+    (least..=most.min(least + 2)).collect()
 }
 
 /// 메뉴 밖에서 옵션을 바꾼다. 저장하고, 메뉴의 표시를 맞추고, 바로 반영한다.
@@ -121,12 +124,14 @@ fn change(app: &AppHandle, edit: impl FnOnce(&mut Options)) {
 type Spot = (PhysicalPosition<i32>, PhysicalSize<u32>);
 
 /// 도트 크기와, 모니터 작업 영역의 바닥이나 천장에 붙일 자리.
-fn place(screen: &Screen, sky: u32, top: bool) -> (u32, Spot) {
+fn place(screen: &Screen, options: &Options) -> (u32, Spot) {
     let (at, size) = screen.area;
-    let dot = dot_size(screen.scale, screen.size, -1);
+    let dots = dots(screen);
+    let dot = dots[options.zoom_step().min(dots.len() - 1)];
     let fit = f64::from(size.width) / f64::from(frame::TOWN_DOTS);
-    let height = (f64::from(STRIP_DOTS + sky) * f64::from(dot).min(fit)).ceil() as u32;
-    let below = if top {
+    let height =
+        (f64::from(STRIP_DOTS + options.sky_rows()) * f64::from(dot).min(fit)).ceil() as u32;
+    let below = if options.mode == "top" {
         0
     } else {
         size.height as i32 - height as i32
@@ -197,7 +202,7 @@ fn watch(app: &AppHandle, mut town: Town) {
                     kept = Some(now);
                 }
             } else if let Some(screen) = screen {
-                let (size, spot) = place(screen, options.sky_rows(), options.mode == "top");
+                let (size, spot) = place(screen, &options);
                 dot = size;
                 if Some(spot) != last {
                     // 배율이 다른 모니터로 옮기면 크기가 바뀔 수 있어 위치를 먼저 정한다.
@@ -366,16 +371,54 @@ fn main() {
 mod tests {
     use super::*;
 
+    fn screen(scale: f64, width: u32, height: u32) -> Screen {
+        let (at, size) = (
+            PhysicalPosition::new(0, 0),
+            PhysicalSize::new(width, height),
+        );
+        Screen {
+            key: String::new(),
+            name: None,
+            primary: true,
+            scale,
+            at,
+            size,
+            area: (at, size),
+        }
+    }
+
     #[test]
-    fn dot_follows_scale_and_screen() {
-        let dot = |scale, width, height| dot_size(scale, PhysicalSize::new(width, height), 0);
-        assert_eq!(dot(1.0, 1920, 1080), 2);
-        assert_eq!(dot(1.5, 1920, 1080), 3);
-        assert_eq!(dot(1.25, 4096, 2160), 4);
-        assert_eq!(dot(2.0, 2880, 1800), 4);
-        // 세운 화면은 짧은 변으로 잰다.
-        assert_eq!(dot(1.0, 1080, 1920), 2);
-        let stepped = |step| dot_size(1.0, PhysicalSize::new(1024, 768), step);
-        assert_eq!([-2, -1, 0, 1, 2].map(stepped), [1, 1, 2, 3, 4]);
+    fn dots_follow_scale_and_screen() {
+        let dots = |scale, width, height| dots(&screen(scale, width, height));
+        assert_eq!(dots(1.0, 1920, 1080), [1, 2]);
+        assert_eq!(dots(1.25, 1920, 1080), [1, 2]);
+        assert_eq!(dots(1.5, 1920, 1080), [2]);
+        for scale in [1.0, 1.5, 2.0] {
+            assert_eq!(dots(scale, 3840, 2160), [2, 3, 4]);
+        }
+        assert_eq!(dots(2.0, 3600, 2338), [2, 3]);
+        assert_eq!(dots(2.0, 5120, 2880), [3, 4, 5]);
+        // 세운 화면은 짧은 변으로 재고, 마을이 들어가는 데까지만 키운다.
+        assert_eq!(dots(1.0, 1080, 1920), [1]);
+        assert_eq!(dots(2.0, 800, 600), [1]);
+    }
+
+    #[test]
+    fn the_strip_grows_with_the_town_and_the_sky() {
+        let mut options = Options::default();
+        let mut height = |zoom: &str, sky: &str, screen: &Screen| {
+            options.choose("zoom", zoom);
+            options.choose("size", sky);
+            let (dot, (at, size)) = place(screen, &options);
+            assert_eq!(at.y as u32 + size.height, screen.size.height);
+            (dot, size.height)
+        };
+        let (full, four) = (screen(1.0, 1920, 1080), screen(1.5, 3840, 2160));
+        assert_eq!(height("small", "small", &full), (1, 84));
+        assert_eq!(height("small", "small", &four), (2, 168));
+        assert_eq!(height("medium", "large", &four), (3, 516));
+        // 없는 크기를 골라 두었으면 그 모니터에서 가장 큰 마을이 된다.
+        assert_eq!(height("large", "small", &four), (4, 336));
+        assert_eq!(height("large", "small", &full), (2, 168));
     }
 }

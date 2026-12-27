@@ -2,7 +2,7 @@
 //! 여기서 조작한다.
 
 use crate::{
-    Shared, frame,
+    Shared, dots, frame,
     monitors::{self, AUTO, Screen},
     options::Options,
     shortcut, startup,
@@ -32,6 +32,8 @@ struct Marks {
     automatic: CheckMenuItem<Wry>,
     /// 모니터를 꽂거나 뺄 때마다 항목을 새로 채운다.
     monitors: Submenu<Wry>,
+    /// 띠를 붙인 모니터에서 되는 크기만 채운다.
+    zoom: Submenu<Wry>,
     /// 테마를 바꿀 때마다 그 테마의 시대로 새로 채운다.
     eras: Submenu<Wry>,
 }
@@ -78,11 +80,11 @@ fn groups(options: &Options) -> Vec<(&'static str, &'static str, Choices)> {
         ),
         (
             SIZE,
-            t("크기", "Size"),
+            t("하늘 높이", "Sky height"),
             list(&[
-                ("small", t("작게", "Small")),
+                ("small", t("낮게", "Low")),
                 ("medium", t("중간", "Medium")),
-                ("large", t("크게", "Large")),
+                ("large", t("높게", "High")),
             ]),
         ),
         ("theme", t("테마", "Theme"), themes),
@@ -256,6 +258,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
     let mut marks: Vec<CheckMenuItem<Wry>> = Vec::new();
     let (mut size, mut eras) = (None, None);
     let screens = Submenu::new(app, t("모니터", "Display"), true)?;
+    let zoom = Submenu::new(app, t("마을 크기", "Town size"), true)?;
     for (group, title, choices) in groups(options) {
         let submenu = Submenu::new(app, title, true)?;
         for (value, name) in choices {
@@ -271,6 +274,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         if group == "mode" {
             menu.append(&behind)?;
             menu.append(&screens)?;
+            menu.append(&zoom)?;
         }
         match group {
             SIZE => size = Some(submenu),
@@ -300,6 +304,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         install,
         automatic: automatic.clone(),
         monitors: screens,
+        zoom,
         eras: eras.expect("시대 메뉴"),
     });
     mark(app.handle(), options);
@@ -448,7 +453,19 @@ pub fn monitors(app: &AppHandle, screens: &[Screen], options: &Options) {
             false,
         ));
     }
-    refill(app, &app.state::<Marks>().monitors, "monitor", choices);
+    let marks = app.state::<Marks>();
+    refill(app, &marks.monitors, "monitor", choices);
+    let sizes = [
+        ("small", t("작게", "Small")),
+        ("medium", t("중간", "Medium")),
+        ("large", t("크게", "Large")),
+    ];
+    let count = monitors::pick(screens, wanted).map_or(1, |screen| dots(screen).len());
+    let choices = sizes
+        .into_iter()
+        .take(count)
+        .map(|(value, name)| (value, name.to_string(), true));
+    refill(app, &marks.zoom, "zoom", choices);
     mark(app, options);
 }
 
@@ -486,9 +503,19 @@ pub fn mark(app: &AppHandle, options: &Options) {
             let _ = item.set_checked(options.chosen(group) == value);
         }
     }
+    let zooms = marks.zoom.items().unwrap_or_default();
+    let chosen = options.zoom_step().min(zooms.len().saturating_sub(1));
+    for (i, item) in zooms.iter().enumerate() {
+        if let MenuItemKind::Check(item) = item {
+            let _ = item.set_checked(i == chosen);
+        }
+    }
     let _ = marks.show.set_checked(options.show);
     // 창의 자리와 크기는 끌어서 바꾼다.
     let _ = marks.monitors.set_enabled(!options.windowed());
+    let _ = marks
+        .zoom
+        .set_enabled(!options.windowed() && zooms.len() > 1);
     let _ = marks.size.set_enabled(!options.windowed());
     let _ = marks.behind.set_enabled(options.windowed());
 }
