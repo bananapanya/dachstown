@@ -26,6 +26,8 @@ export type Pc = {
 };
 export type View = {
   visible: boolean;
+  /** 영어로 보여 준다. */
+  english: boolean;
   /** 1도트의 물리 픽셀 수. */
   dot: number;
   points: number;

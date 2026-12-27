@@ -1,6 +1,9 @@
 //! 점수 장부. 점수와 기록을 읽은 위치를 한 파일에 함께 저장해, 언제 꺼져도 둘이 어긋나지 않는다.
 
-use crate::agents::{Fact, Facts, Reading, Spot};
+use crate::{
+    agents::{Fact, Facts, Reading, Spot},
+    tongue::t,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -25,10 +28,10 @@ pub enum Path {
 impl Path {
     pub fn name(self) -> &'static str {
         match self {
-            Self::Read => "학문의 길",
-            Self::Edit => "장인의 길",
-            Self::Run => "공업의 길",
-            Self::Web => "무역의 길",
+            Self::Read => t("학문의 길", "Path of learning"),
+            Self::Edit => t("장인의 길", "Path of craft"),
+            Self::Run => t("공업의 길", "Path of industry"),
+            Self::Web => t("무역의 길", "Path of trade"),
         }
     }
 }

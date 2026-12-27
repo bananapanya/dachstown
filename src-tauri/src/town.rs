@@ -10,6 +10,7 @@ use crate::{
     ledger::{Ledger, Path as Way, Store},
     options::Options,
     pc::{Levels, Pc},
+    tongue::{self, t},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -40,10 +41,17 @@ const DOOM: i64 = 58_000;
 #[derive(Deserialize)]
 pub struct Era {
     pub id: String,
-    pub name: String,
+    name: String,
+    en: String,
     pub at: u32,
     /// 저장 장부의 갈림길 번호. 시대 순서가 바뀌어도 그대로 둔다.
     key: usize,
+}
+
+impl Era {
+    pub fn name(&self) -> &str {
+        t(&self.name, &self.en)
+    }
 }
 
 /// 화면 쪽과 함께 쓰는 시대 목록.
@@ -76,6 +84,7 @@ pub struct Dog {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct View {
     pub visible: bool,
+    pub english: bool,
     /// 1도트의 물리 픽셀 수.
     pub dot: u32,
     pub points: u32,
@@ -242,6 +251,7 @@ impl Town {
     pub fn view(&self, options: &Options, visible: bool, dot: u32) -> View {
         View {
             visible,
+            english: tongue::english(),
             dot,
             points: self.ledger.points - self.ledger.base,
             built: self.ledger.built - self.ledger.base,
@@ -262,27 +272,61 @@ impl Town {
         self.dogs.iter().filter(waits).count()
     }
 
-    /// 트레이 아이콘 설명. Windows는 127자까지만 보여 준다.
-    pub fn summary(&self, options: &Options) -> String {
+    /// 지금 앱을 다시 시작해도 방해가 되지 않는지.
+    pub fn quiet(&self) -> bool {
+        self.ledger.doom.is_none()
+            && self.disaster.event.is_none()
+            && self.dogs.iter().all(|dog| dog.doing == Doing::Idle)
+    }
+
+    /// 트레이 아이콘 설명. Windows는 127자까지만 보여 준다. `news`는 새 버전의 표시다.
+    pub fn summary(&self, options: &Options, news: Option<&str>) -> String {
         let points = self.ledger.points - self.ledger.base;
         let era = era_at(points);
-        let mut text = format!("DachsTown · {} {points}점", ERAS[era].name);
+        let mut text = format!(
+            "DachsTown · {} {points}{}",
+            ERAS[era].name(),
+            t("점", " pts")
+        );
         text += &match ERAS.get(era + 1) {
-            Some(next) => format!(" (다음 {} {}점)", next.name, next.at),
-            None => format!(" (종말 {END}점)"),
+            Some(next) => format!(
+                " ({} {} {}{})",
+                t("다음", "next"),
+                next.name(),
+                next.at,
+                t("점", "")
+            ),
+            None => format!(" ({} {END}{})", t("종말", "the end"), t("점", "")),
         };
         // 뒤가 잘려도 보이게 앞쪽에 적는다.
         if self.waiting() > 0 {
-            text += &format!("\n승인 대기 {}", self.waiting());
+            text += &format!(
+                "\n{} {}",
+                t("승인 대기", "Waiting for you:"),
+                self.waiting()
+            );
+        }
+        if let Some(news) = news {
+            text += &format!("\n{news}");
         }
         if era > 0 {
             text += &format!("\n{}", self.ledger.path.name());
         }
         if self.ledger.past > 0 {
-            text += &format!("\n{}번째 문명", self.ledger.past + 1);
+            let nth = self.ledger.past + 1;
+            text += &if tongue::english() {
+                format!("\nCivilization {nth}")
+            } else {
+                format!("\n{nth}번째 문명")
+            };
         }
         if self.ledger.damage > 0 {
-            text += &format!("\n복구 중: 턴 {}번 남음", self.ledger.damage);
+            let left = self.ledger.damage;
+            text += &if tongue::english() {
+                format!("\nRebuilding, turns left: {left}")
+            } else {
+                format!("\n복구 중: 턴 {left}번 남음")
+            };
         }
         if options.pc || options.board {
             text += &format!("\n{}", self.pc.summary());
@@ -389,7 +433,9 @@ mod tests {
         town.ledger.points += END - 1;
         town.ledger.past = 98;
         town.ledger.damage = 6;
-        assert!(!town.summary(&Options::default()).contains("승인 대기"));
+        let waits = t("승인 대기", "Waiting for you:");
+        assert!(!town.summary(&Options::default(), None).contains(waits));
+        assert!(town.quiet());
         let waiting = Live {
             program: Program::Claude,
             id: "a".into(),
@@ -400,11 +446,11 @@ mod tests {
         };
         town.dogs = vec![dog(&waiting, &town.ledger, 0); 12];
         assert_eq!(town.waiting(), 12);
-        assert!(
-            town.summary(&Options::default())
-                .contains("\n승인 대기 12\n")
-        );
-        assert!(town.summary(&Options::default()).chars().count() <= 127);
+        assert!(!town.quiet());
+        let text = town.summary(&Options::default(), Some("새 버전 0.2.0"));
+        assert!(text.contains(&format!("\n{waits} 12\n새 버전 0.2.0\n")));
+        let text = town.summary(&Options::default(), None);
+        assert!(text.chars().count() <= 127, "{text}");
         let _ = fs::remove_dir_all(root);
     }
 

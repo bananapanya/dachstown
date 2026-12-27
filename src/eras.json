@@ -1,9 +1,9 @@
 [
-  { "id": "camp", "name": "구석기", "at": 0, "key": 0 },
-  { "id": "village", "name": "작은 마을", "at": 30, "key": 1 },
-  { "id": "medieval", "name": "중세", "at": 180, "key": 2 },
-  { "id": "capital", "name": "왕도", "at": 330, "key": 3 },
-  { "id": "industrial", "name": "산업시대", "at": 840, "key": 6 },
-  { "id": "modern", "name": "현대", "at": 1200, "key": 4 },
-  { "id": "future", "name": "가까운 미래", "at": 1600, "key": 5 }
+  { "id": "camp", "name": "구석기", "en": "Stone Age", "at": 0, "key": 0 },
+  { "id": "village", "name": "작은 마을", "en": "Village", "at": 30, "key": 1 },
+  { "id": "medieval", "name": "중세", "en": "Middle Ages", "at": 180, "key": 2 },
+  { "id": "capital", "name": "왕도", "en": "Royal Capital", "at": 330, "key": 3 },
+  { "id": "industrial", "name": "산업시대", "en": "Industrial Age", "at": 840, "key": 6 },
+  { "id": "modern", "name": "현대", "en": "Modern Age", "at": 1200, "key": 4 },
+  { "id": "future", "name": "가까운 미래", "en": "Near Future", "at": 1600, "key": 5 }
 ]

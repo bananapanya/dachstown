@@ -1,6 +1,6 @@
 //! CPU, 메모리, GPU, 네트워크가 얼마나 바쁜지. 풍경이 쓰는 네 단계와, 전광판과 트레이에 쓸 숫자를 낸다.
 
-use crate::gpu::Gpu;
+use crate::{gpu::Gpu, tongue::t};
 use serde::Serialize;
 use std::time::{Duration, Instant};
 use sysinfo::{Networks, System};
@@ -109,7 +109,8 @@ impl Pc {
             .gpu_value
             .map_or(String::new(), |gpu| format!(" · GPU {gpu:.0}%"));
         format!(
-            "CPU {cpu:.0}% · 메모리 {memory:.0}%{gpu} · ↓{:.1} ↑{:.1} MB/s",
+            "CPU {cpu:.0}% · {} {memory:.0}%{gpu} · ↓{:.1} ↑{:.1} MB/s",
+            t("메모리", "RAM"),
             down / 1e6,
             up / 1e6
         )

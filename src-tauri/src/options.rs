@@ -26,6 +26,8 @@ pub struct Options {
     /// 항구 전광판에 PC 지표를 숫자로 적는다.
     pub board: bool,
     pub show: bool,
+    /// 새 버전을 저절로 확인하고 설치한다.
+    pub auto_update: bool,
 }
 
 impl Default for Options {
@@ -44,6 +46,7 @@ impl Default for Options {
             pc: true,
             board: true,
             show: true,
+            auto_update: true,
         }
     }
 }
@@ -153,5 +156,6 @@ mod tests {
         let old: Options = serde_json::from_str(r#"{"board":false,"war":"off"}"#).unwrap();
         assert!(!old.tour && !old.board);
         assert_eq!(old.disaster, Often::Off);
+        assert!(old.auto_update);
     }
 }

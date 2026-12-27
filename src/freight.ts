@@ -40,6 +40,18 @@ export function exchange(t: number) {
 export const depart = 24.5,
   stationArrival = 32,
   stationDeparture = 34;
+/** 배가 한 번 들고 나는 시간(초). 열차도 여기에 맞춘다. */
+export const voyageTime = 36;
+/**
+ * 항구 시계를 `dt`초 돌린다. 마을이 쉬면 짐을 다 옮기고 배와 열차가 부두에 서 있을 때 멈춘다.
+ * 열차가 없으면 배가 밧줄을 풀기 직전까지 짐을 옮긴다.
+ */
+export function harborClock(elapsed: number, dt: number, resting: boolean, train: boolean) {
+  const next = elapsed + dt;
+  if (!resting) return next;
+  const stop = train ? depart : 26;
+  return Math.min(next, stop + voyageTime * Math.ceil((elapsed - stop) / voyageTime));
+}
 const smooth = (p: number) => p * p * (3 - 2 * p);
 export function trainX(t: number, shore: number, station: number) {
   const port = shore - 54,
@@ -66,6 +78,7 @@ export function freight(
   t: number,
   dark: number,
   closed: boolean,
+  resting: boolean,
 ) {
   const steam = era === "industrial",
     future = era === "future",
@@ -139,7 +152,8 @@ export function freight(
     r(x + 16, y - 12, 5, 5, "#ffbe58");
     r(x + 18, y - 12, 1, 5, ink);
     r(x + 1, y - 6, 22, 1, accent);
-    for (let j = 0; j < 5; j++) {
+    // 시계가 멈춘 동안에는 연기가 공중에 굳어 버리므로 불을 줄여 둔다.
+    for (let j = 0; j < (resting ? 0 : 5); j++) {
       const p = (t * 1.5 + j * 0.2) % 1;
       ctx.globalAlpha = (1 - p) * 0.8;
       r(x + 3 + (t < 10 ? -1 : 1) * p * 15, y - 19 - p * 11, 4 + Math.round(p * 6), 4, "#e5dfdc");

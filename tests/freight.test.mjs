@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { trainX, wagons, exchange, pickup, release, depart } from "../src/freight.ts";
+import { trainX, wagons, exchange, pickup, release, depart, harborClock, voyageTime } from "../src/freight.ts";
 
 for (const shore of [687, 727, 1147]) {
   test("항구 접안과 두 차례 선적, 역 정차 및 터널 복귀 · 해안 " + shore, () => {
@@ -34,6 +34,26 @@ test("수출품과 수입품을 한 번씩 맞바꾼다", () => {
     if (held.length) {
       assert.equal(held[0].slot, slot);
       assert.equal(held[0].imported, from !== "wagon");
+    }
+  }
+});
+
+test("쉬는 마을에서는 짐을 다 옮긴 뒤 멈추고, 일이 시작되면 이어서 떠난다", () => {
+  for (const train of [true, false]) {
+    for (let start = 0; start < voyageTime * 2; start += 0.7) {
+      let clock = start;
+      for (let i = 0; i < 400; i++) clock = harborClock(clock, 0.125, true, train);
+      assert.ok(clock >= start && clock - start <= voyageTime);
+      assert.equal(harborClock(clock, 600, true, train), clock);
+      const t = clock % voyageTime;
+      // 배는 접안해 있고 옮기던 짐이 없다.
+      assert.equal(voyageTime * Math.floor(clock / voyageTime) + (train ? depart : 26), clock);
+      assert.ok(t >= 6 && t <= 27);
+      if (train) {
+        assert.ok(exchange(t).loads.every((item) => item.at !== "hook"));
+        assert.equal(trainX(t, 727, 112), trainX(depart - 1, 727, 112));
+      }
+      assert.equal(harborClock(clock, 0.125, false, train), clock + 0.125);
     }
   }
 });

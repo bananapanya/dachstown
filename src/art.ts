@@ -79,7 +79,7 @@ for (const era of Object.values(ART.eras))
     piece.y += down;
     for (const spot of [piece.rotor, ...(piece.glows ?? []), ...(piece.smoke ?? [])]) if (spot) spot[1] += down;
   }
-export const ERAS: { id: string; name: string; at: number }[] = eraList;
+export const ERAS: { id: string; name: string; en: string; at: number }[] = eraList;
 
 export type Rgb = [number, number, number];
 export const rgb = (hex: string): Rgb => [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb;

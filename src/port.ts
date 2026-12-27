@@ -35,6 +35,7 @@ export function drawPort(
   ship: Point,
   link: number,
   dispatch: boolean,
+  resting: boolean,
 ) {
   const age = ERAS.findIndex((e) => e.id === era);
   const tier = age > 0 && points < upgrades[age] ? age - 1 : age;
@@ -66,7 +67,7 @@ export function drawPort(
   };
   const person = (id: number, x: number, y: number, walk: boolean, flip = false) => {
     r(x - 2, y, 6, 1, "#25253c77");
-    sheet.draw(ctx, "man/" + era + "/" + id, walk ? Math.floor(now / 140) : 0, x - 2, y - GY, flip);
+    sheet.draw(ctx, "man/" + era + "/" + id, walk && !resting ? Math.floor(now / 140) : 0, x - 2, y - GY, flip);
     if (industrial) {
       r(x - 2, y - 10, 5, 2, gold);
       r(x - 3, y - 9, 7, 1, glow);
@@ -197,7 +198,7 @@ export function drawPort(
   }
   const wagons =
     points >= railStart && land.standing.some((s) => s.piece.name === "tunnel" && s.up === 1 && !s.ruined)
-      ? freight(ctx, sheet, RAIL, GY, land.shore, era, points, t, dark, closed || !dispatch)
+      ? freight(ctx, sheet, RAIL, GY, land.shore, era, points, t, dark, closed || !dispatch, resting)
       : null;
   if (closed) {
     ctx.restore();

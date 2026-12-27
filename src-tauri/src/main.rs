@@ -9,8 +9,10 @@ mod ledger;
 mod options;
 mod pc;
 mod startup;
+mod tongue;
 mod town;
 mod tray;
+mod updates;
 
 use agents::files::Folders;
 use options::Options;
@@ -25,6 +27,7 @@ use tauri::{
     WindowEvent,
 };
 use town::{Town, View};
+use updates::Updates;
 
 /// 띠 높이(도트). 화면 쪽 `art.ts`의 `H`와 같아야 한다.
 const STRIP_DOTS: u32 = 84;
@@ -78,7 +81,8 @@ fn watch(app: &AppHandle, mut town: Town) {
     let mut kept = frame::load(&shared.data);
     let mut behind = false;
     let mut dot = 2;
-    let mut called = false;
+    let mut called = (false, false);
+    let mut offered = None;
     loop {
         let options = shared.options.lock().unwrap().clone();
         let windowed = options.windowed();
@@ -156,11 +160,20 @@ fn watch(app: &AppHandle, mut town: Town) {
         }
         drop(sent);
 
-        if (town.waiting() > 0) != called {
-            called = !called;
-            tray::call(app, called);
+        if options.auto_update {
+            updates::tick(app, || town.quiet());
         }
-        let text = town.summary(&options);
+        let menu = app.state::<Updates>().menu();
+        let call = (town.waiting() > 0, menu.badge.is_some());
+        if call != called {
+            called = call;
+            tray::call(app, call.0, call.1);
+        }
+        let text = town.summary(&options, menu.badge.as_deref());
+        if offered.as_ref() != Some(&menu) {
+            tray::update(app, &menu);
+            offered = Some(menu);
+        }
         if text != tooltip
             && let Some(tray) = app.tray_by_id("tray")
         {
@@ -175,6 +188,7 @@ fn watch(app: &AppHandle, mut town: Town) {
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![ready])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -194,6 +208,7 @@ fn main() {
             app.manage(lock);
 
             let options = Options::load(&data);
+            app.manage(Updates::new(app.handle()));
             tray::build(app, &options)?;
             let town = Town::new(&data, Folders::from_env());
             app.manage(Shared {

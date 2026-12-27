@@ -14,6 +14,7 @@ import { Folk } from "./folk";
 import { LANDMARK, Land, SEA, eraOf, nextEra, type Plan } from "./land";
 import { daylight, lightAt, type Light, type Weather } from "./sky";
 import type { View } from "./state";
+import { speak, t } from "./tongue";
 
 const BUSY_MS = 125;
 /** 아무도 일하지 않고 눈만 내릴 때. 비는 빨라서 `BUSY_MS`로 그려야 빗줄기로 보인다. */
@@ -195,6 +196,7 @@ function receive(next: View) {
     setSeason();
   }
   sourceView = next;
+  speak(next.english);
   if (next.options.tour) advanceTour(now);
   else applyView(next);
   schedule(0);
@@ -258,7 +260,7 @@ function statusBoard() {
   if (tour) {
     ctx.save();
     ctx.font = 'bold 10px "Malgun Gothic", sans-serif';
-    const label = "시연 · " + tour.label;
+    const label = t("시연 · ", "Demo · ") + tour.label;
     const w = Math.ceil(ctx.measureText(label).width) + 9;
     ctx.fillStyle = "#17203bce";
     // 창에서는 왼쪽 위에 신호등 버튼이 있다.
@@ -332,7 +334,7 @@ function frame() {
   folk.drawCarts(ctx, sheet, land, path, tick);
   folk.draw(ctx, sheet, tick, false);
   ctx.drawImage(land.canopy, 0, 0);
-  if (shown.points >= 4) folk.drawFerry(ctx, hero, land, scene.right, now, light.dark, shown.points, seaClosed);
+  if (shown.points >= 4) folk.drawFerry(ctx, hero, land, scene.right, now, light.dark, shown.points, seaClosed, resting());
   fires(now, pc?.cpu ?? 1);
   hazards.draw(ctx, land, now, hero, shown.era);
   effects.draw(ctx, now, light.dark > 0.6);
@@ -577,11 +579,16 @@ function fireflies() {
   }
 }
 
+/** 일하는 세션이 하나도 없는지. 그동안 배와 열차는 부두에서 쉰다. */
+function resting() {
+  return !tour && view!.dogs.every((dog) => dog.doing === "idle");
+}
+
 function schedule(wait?: number) {
   clearTimeout(timer);
   if (!view?.visible) return;
   const lively =
-    (shown.points >= railOpen && !hazards.storm) ||
+    (shown.points >= railOpen && !hazards.storm && !folk.moored) ||
     tour ||
     view.options.time === "lunarDay" ||
     dogs.busy ||

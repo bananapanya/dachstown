@@ -1,7 +1,7 @@
 /**
  * 브라우저에서 마을만 볼 때 쓰는 가짜 상태. `npm run dev`로 열고 주소에 적는다.
  * 예: `/?points=200&time=night&dogs=work:read,wait,idle&disaster=4&damage=3`
- * `doom=20`은 세상이 끝나기 시작해 20초가 지난 모습, `path=run`은 갈림길이다.
+ * `lang=en`은 영어, `doom=20`은 세상이 끝나기 시작해 20초가 지난 모습, `path=run`은 갈림길이다.
  * 콘솔에서 `demo({ points: 201 })`로 바꿀 수 있다. 배포본에는 들어가지 않는다.
  */
 import type { Notice, Path, Place, Session, View } from "./state";
@@ -15,6 +15,7 @@ export function start(receive: (view: View) => void) {
   const kind = query.get("scene") === "hurricane" ? "hurricane" : "fire";
   let view: View = {
     visible: true,
+    english: !(query.get("lang") ?? navigator.language).startsWith("ko"),
     dot: number("dot", Math.round(2 * devicePixelRatio)),
     points,
     built: points,

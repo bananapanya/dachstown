@@ -212,6 +212,10 @@ export class Folk {
 
   /** 화면 안쪽 항로를 왕복하는 대표 선박. 네트워크 화물선과 다른 앞쪽 수로를 쓴다. */
   private shipping = new Shipping();
+  /** 배와 열차가 부두에 서서 쉬는 중인지. */
+  get moored() {
+    return this.shipping.resting;
+  }
   drawFerry(
     ctx: CanvasRenderingContext2D,
     sheet: Sheet,
@@ -221,8 +225,9 @@ export class Folk {
     dark: number,
     points: number,
     closed: boolean,
+    idle: boolean,
   ) {
-    this.shipping.draw(ctx, sheet, land, this.era, right, now, dark, points, closed);
+    this.shipping.draw(ctx, sheet, land, this.era, right, now, dark, points, closed, idle);
   }
   drawSea(ctx: CanvasRenderingContext2D, sheet: Sheet, land: Land, tick: number, dark: number, now: number) {
     for (const b of [...this.boats].sort((a, b) => a.y - b.y))

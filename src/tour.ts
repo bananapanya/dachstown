@@ -1,6 +1,7 @@
 import { ERAS } from "./art";
 import type { Festival } from "./festival";
 import type { Notice, Session, View } from "./state";
+import { t as say } from "./tongue";
 
 const YEAR = 36;
 const END = YEAR * ERAS.length;
@@ -78,6 +79,6 @@ export function tourFrame(source: View, elapsed: number) {
     hour: dawn ? 7 : ending ? 18 : (6 + local * 0.57) % 24,
     festival: ending || dawn ? null : holidays[era][Math.min(2, Math.floor(local / 12))],
     sky: ERAS[era].id === "future" ? "aurora" : "meteors",
-    label: ending ? "메테오" : dawn ? "새 문명" : ERAS[era].name,
+    label: ending ? say("메테오", "Meteor") : dawn ? say("새 문명", "New civilization") : say(ERAS[era].name, ERAS[era].en),
   };
 }

@@ -1,26 +1,39 @@
 import { GY, clamp, noise } from "./art";
 import type { Land } from "./land";
 import type { Effects } from "./effects";
+import { t } from "./tongue";
 
-const greetings = {
-  christmas: "메리 크리스마스!",
-  newyear: "새해 복 많이 받아!",
-  seollal: "떡국 먹자!",
-  chuseok: "송편 먹자!",
-  fireworks: "불꽃이다!",
-  spring: "꽃이 폈어!",
-  summer: "풍선 날리자!",
-  halloween: "사탕 줘!",
-  valentine: "하트 받아!",
+/** 행사마다 먼저 건네는 말과 다른 닥스들의 대답. */
+const korean = {
+  christmas: ["메리 크리스마스!", "선물 열어 볼까?", "트리 예쁘다!"],
+  newyear: ["새해 복 많이 받아!", "올해도 잘 부탁해", "소원 빌자!"],
+  seollal: ["떡국 먹자!", "세배하러 가자", "복 많이 받아!"],
+  chuseok: ["송편 먹자!", "보름달 봐!", "한가위다!"],
+  fireworks: ["불꽃이다!", "하늘 좀 봐!", "팡팡 터진다!"],
+  spring: ["꽃이 폈어!", "꽃길 산책할래?", "봄 냄새다!"],
+  summer: ["풍선 날리자!", "내 건 파란색!", "높이 올라간다!"],
+  halloween: ["사탕 줘!", "호박이 웃어!", "유령이다!"],
+  valentine: ["하트 받아!", "고마워!", "초콜릿 나눠 먹자"],
 };
-export type Festival = keyof typeof greetings;
+export type Festival = keyof typeof korean;
+const english: Record<Festival, string[]> = {
+  christmas: ["Merry Christmas!", "Presents now?", "Pretty tree!"],
+  newyear: ["Happy New Year!", "Here's to us!", "Make a wish!"],
+  seollal: ["Rice cake soup!", "Bow to elders!", "Happy Seollal!"],
+  chuseok: ["Songpyeon time!", "See that moon!", "Happy Chuseok!"],
+  fireworks: ["Fireworks!", "Look up!", "Boom, boom!"],
+  spring: ["It's in bloom!", "Flower walk?", "Smells of spring!"],
+  summer: ["Fly the balloons!", "Mine's blue!", "Up it goes!"],
+  halloween: ["Trick or treat!", "Pumpkin grins!", "A ghost!"],
+  valentine: ["Have a heart!", "Thank you!", "Share the choc!"],
+};
 const lunar = new Intl.DateTimeFormat("en-u-ca-dangi", { month: "numeric", day: "numeric" });
 const preview = import.meta.env.DEV ? new URLSearchParams(location.search).get("festival") : null;
 let dayKey = "",
   daily: Festival | null = null;
 export function festivalAt(date: Date): Festival | null {
   if (preview === "none") return null;
-  if (preview && Object.hasOwn(greetings, preview)) return preview as Festival;
+  if (preview && Object.hasOwn(korean, preview)) return preview as Festival;
   const key = date.toDateString();
   if (key !== dayKey) {
     dayKey = key;
@@ -153,19 +166,8 @@ export function celebrate(ctx: CanvasRenderingContext2D, land: Land, now: number
   }
 }
 
-const replies: Record<Festival, string[]> = {
-  christmas: ["선물 열어 볼까?", "트리 예쁘다!"],
-  newyear: ["올해도 잘 부탁해", "소원 빌자!"],
-  seollal: ["세배하러 가자", "복 많이 받아!"],
-  chuseok: ["보름달 봐!", "한가위다!"],
-  fireworks: ["하늘 좀 봐!", "팡팡 터진다!"],
-  spring: ["꽃길 산책할래?", "봄 냄새다!"],
-  summer: ["내 건 파란색!", "높이 올라간다!"],
-  halloween: ["호박이 웃어!", "유령이다!"],
-  valentine: ["고마워!", "초콜릿 나눠 먹자"],
-};
 export function greeting(event: Festival | null, now: number) {
-  return event && now % 60000 < 4500 ? [greetings[event], ...replies[event]] : null;
+  return event && now % 60000 < 4500 ? t(korean, english)[event] : null;
 }
 
 // 세션의 위치에서 시작되는 짧은 축하 연출.

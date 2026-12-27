@@ -1,5 +1,5 @@
 import { GY, noise, pen, surface } from "./art";
-import { railOpen, pickup } from "./freight";
+import { railOpen, pickup, harborClock, voyageTime } from "./freight";
 import { drawPort, voyage } from "./port";
 import type { Sheet } from "./art";
 import type { Land } from "./land";
@@ -393,8 +393,12 @@ export class Shipping {
   private cache = new Map<number, HTMLCanvasElement>();
   private key = "";
   private era = "";
-  private began = 0;
+  /** 항구 시계(초)와 마지막으로 맞춘 때. */
+  private elapsed = 0;
+  private last = 0;
   private firstFreight = Infinity;
+  /** 배와 열차가 부두에 서서 쉬는 중인지. */
+  resting = false;
   draw(
     ctx: CanvasRenderingContext2D,
     sheet: Sheet,
@@ -405,21 +409,30 @@ export class Shipping {
     dark: number,
     points: number,
     closed: boolean,
+    idle: boolean,
   ) {
-    if (this.era !== era || closed || points < 9) {
+    const restart = this.era !== era || closed || points < 9;
+    if (restart) {
       this.era = era;
-      this.began = now;
+      this.elapsed = era === "industrial" || land.era.path === "road" ? 0 : 3;
+      this.resting = false;
+    } else {
+      const next = harborClock(this.elapsed, (now - this.last) / 1000, idle, this.elapsed >= this.firstFreight);
+      this.resting = idle && next === this.elapsed;
+      this.elapsed = next;
     }
+    this.last = now;
     // 선로가 완공되기 전에 이미 내린 짐은 창고로 보낸다.
-    const elapsed = (now - this.began) / 1000 + (era === "industrial" || land.era.path === "road" ? 0 : 3);
-    const t = elapsed % 36;
-    if (points < railOpen || this.began === now) this.firstFreight = Infinity;
-    if (points >= railOpen && this.firstFreight === Infinity) this.firstFreight = t < 6 + pickup * 3 ? elapsed : elapsed + 36 - t;
+    const elapsed = this.elapsed;
+    const t = elapsed % voyageTime;
+    if (points < railOpen || restart) this.firstFreight = Infinity;
+    if (points >= railOpen && this.firstFreight === Infinity)
+      this.firstFreight = t < 6 + pickup * 3 ? elapsed : elapsed + voyageTime - t;
     const { x: offset, speed, link } = voyage(t, right, land.shore);
     const x = land.shore + offset;
     const y = GY + 18 + Math.round(Math.sin(now / 820) * (1 - 0.8 * link));
     const port = () =>
-      drawPort(ctx, sheet, land, era, points, now, t, dark, closed, { x: offset, y }, link, elapsed >= this.firstFreight);
+      drawPort(ctx, sheet, land, era, points, now, t, dark, closed, { x: offset, y }, link, elapsed >= this.firstFreight, this.resting);
     if (closed) {
       port();
       return;

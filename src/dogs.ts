@@ -3,9 +3,10 @@ import { GY, bellLane, noise, shadow, widthOf, type Era, type Sheet } from "./ar
 import type { Effects } from "./effects";
 import type { Land } from "./land";
 import { cheer } from "./festival";
+import { t } from "./tongue";
 import type { Session, Notice } from "./state";
 
-const lines = {
+const korean = {
   read: ["파일 읽는 중", "단서 찾는 중!", "여기 좀 볼게"],
   edit: ["수정 중이야", "한 줄 더!", "다듬고 있어"],
   run: ["명령 실행 중", "결과 기다려!", "돌려 볼게"],
@@ -19,6 +20,21 @@ const lines = {
   done: ["작업 끝!", "한 건 완료!", "다 했어!"],
   commit: ["커밋 완료!", "커밋 성공!", "변경 기록 완료!"],
   push: ["푸시 성공!", "푸시 완료!", "원격에 보냈어!"],
+};
+const english: typeof korean = {
+  read: ["Reading files", "On the scent!", "Let me look"],
+  edit: ["Editing", "One more line!", "Polishing"],
+  run: ["Running it", "Wait for it!", "Trying it out"],
+  web: ["Searching", "Looking it up", "Digging more"],
+  play: ["Calling pals!", "Team up!", "Splitting it"],
+  plaza: ["Working", "Leave it to me!", "On it"],
+  think: ["Thinking…", "Hmm, one sec", "Making a plan"],
+  idle: ["Quick break", "Walkies?", "What's next?", "Snack time!"],
+  wait: ["Approve me!", "Need your OK!"],
+  error: ["Got an error", "Oops, failed!"],
+  done: ["All done!", "One more done!", "Finished!"],
+  commit: ["Committed!", "Commit done!", "It's in git!"],
+  push: ["Pushed!", "Push done!", "It's upstream!"],
 };
 const HATS = ["blue", "red", "yellow", "green", "purple", "white"];
 /** 도구가 빠르게 바뀌어도 이보다 자주 옮겨 다니지 않는다. */
@@ -93,7 +109,11 @@ export class Dogs {
       if (old.doing !== session.doing || old.spot !== session.spot || old.error !== session.error || old.pups !== session.pups) {
         dog.changed = now;
         dog.remark =
-          session.pups > old.pups ? "지원군 왔다!" : old.doing === "wait" && session.doing === "work" ? "다시 출발!" : undefined;
+          session.pups > old.pups
+            ? t("지원군 왔다!", "Backup's here!")
+            : old.doing === "wait" && session.doing === "work"
+              ? t("다시 출발!", "Off we go!")
+              : undefined;
       }
       dog.session = session;
     }
@@ -281,6 +301,7 @@ export class Dogs {
       }
       const pick = (choices: string[]) => choices[(dog.seed + Math.floor(spoken(dog) / cycle(dog))) % choices.length];
       const key = doing === "wait" ? "wait" : error ? "error" : (dog.party?.kind ?? (doing === "work" ? (spot ?? "plaza") : doing));
+      const lines = t(korean, english);
       const text =
         urgent || dog.party ? pick(lines[key]) : (age < 3200 && dog.remark) || (greeting && greeting[reply++]) || pick(lines[key]);
       const w = Math.ceil(ctx.measureText(text).width) + 8;
