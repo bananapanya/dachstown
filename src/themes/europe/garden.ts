@@ -1,5 +1,5 @@
 /** 산 아래 같은 땅에 들풀, 경작지, 정원, 공원이 차례로 들어선다. */
-import { GY, H, noise, pen, surface, type Sheet } from "../../art";
+import { GY, H, clamp, noise, pen, surface, type Sheet } from "../../art";
 import { season } from "../../season";
 import type { Light } from "../../sky";
 import type { EuropeLand } from "./land";
@@ -7,7 +7,7 @@ import type { EuropeLand } from "./land";
 const petals = ["#fff4da", "#f35c67", "#ffb239", "#ed8ae0", "#9275e9"];
 type Paint = (x: number, y: number, color: string, w?: number, h?: number) => void;
 
-function gardenFrame(land: EuropeLand, era: string, phase: number, snow: boolean, stage: number) {
+function gardenFrame(land: EuropeLand, era: string, phase: number, snow: boolean, stage: number, planting: number) {
   const end = land.x(land.era.city[0]) - 16;
   const field = surface(Math.max(210, end + 4), H);
   const ctx = pen(field);
@@ -15,9 +15,30 @@ function gardenFrame(land: EuropeLand, era: string, phase: number, snow: boolean
     ctx.fillStyle = c;
     ctx.fillRect(Math.floor(x), GY + Math.floor(y), w, h);
   };
-  const wild = era === "camp" || (era === "village" && stage === 0),
-    farm = era === "village" || era === "medieval" || (era === "capital" && stage === 0);
-  const park = !wild && !farm;
+  const wild = era === "camp" || (era === "village" && stage === 0);
+  const farm = era === "village" || era === "medieval" || (era === "capital" && stage === 0);
+  const start = 92;
+  const width = Math.max(1, end - start);
+  const seedWidth = Math.min(10, width);
+  // The first strip is sown together. Each point plants a little farther toward the village.
+  const plantedEnd = Math.min(end, start + seedWidth + Math.floor((width - seedWidth) * planting / 19));
+  const ageAt = (x: number) => planting - Math.max(0, Math.ceil(19 * (x - start - seedWidth + 1) / Math.max(1, width - seedWidth)));
+  const growing = era === "village" && !wild;
+  if (wild || growing) {
+    for (let x = 94; x < end - 2; x += 2) {
+      if (!wild && x < plantedEnd) continue;
+      const [road, radius] = land.road(x);
+      const back = Math.max(10, Math.ceil(road + radius + 4));
+      const near = 22 + Math.round(2 * Math.sin(x / 23));
+      const y = back + Math.floor(noise(x, 0, 891) * (near - back + 1));
+      if (back > near || noise(x >> 4, 0, 892) < 0.4 || noise(x, 1, 892) < 0.55) continue;
+      const lean = Math.round(Math.sin(phase * Math.PI / 2 + x / 9));
+      dot(x, y - 1, snow ? "#96aaa3" : "#628546", 1, 2);
+      dot(x + lean, y - 2, snow ? "#e5efed" : "#93ad63");
+      dot(x + 1, y, snow ? "#bdcec6" : "#78964e");
+    }
+    if (wild) return field;
+  }
   const flowers = (x: number, y: number, i: number) => {
     const h = 2 + Math.floor(noise(i, 1, 895) * 4);
     dot(x, y - h, "#285639", 1, h + 1);
@@ -28,42 +49,62 @@ function gardenFrame(land: EuropeLand, era: string, phase: number, snow: boolean
     dot(x, y - h, "#ffed85");
   };
   // 산기슭부터 마을 어귀까지 이어지는 밭고랑
-  for (let x = 92; x < end; x++) {
+  const fieldEnd = growing ? plantedEnd : end;
+  const youngCrop = (x: number, y: number, age: number) => {
+    if ((x + y) % 3 !== 0) return;
+    const h = 2 + Math.floor(age / 3);
+    const lean = Math.round(Math.sin(phase * Math.PI / 2 + x / 9));
+    dot(x, y - h + 1, snow ? "#98ada8" : "#638044", 1, h);
+    const tip = ["#81a95b", "#94b75e", "#b1bd60", "#d0bd60"];
+    dot(x + lean, y - h, snow ? "#e5efed" : tip[Math.min(3, Math.floor(age / 2))]);
+  };
+  for (let x = start; x < fieldEnd; x++) {
+    const age = growing ? ageAt(x) : 10;
     const edge = x < 142 ? 6 + Math.floor((x - 92) * 0.24) : Math.round(land.road(x)[0] + land.road(x)[1] + 1);
     const back = Math.max(10, edge);
     const near = 22 + Math.round(2 * Math.sin(x / 23));
     const path = (x + 7) % 66 < 5;
-    for (let y = back; y <= near; y++) {
-      if (path && !wild) dot(x, y, "#c39c64");
+    const soilBack = Math.max(back, near - 2 - age * 2);
+    for (let y = soilBack; y <= near; y++) {
+      if (path) dot(x, y, "#c39c64");
+      else if (age < 8) dot(x, y, snow ? "#bfced4" : (near - y) % 3 === 0 ? "#7d8053" : "#939457");
       else if (farm) dot(x, y, snow ? "#bfced4" : (y + x) % 5 === 0 ? "#a66328" : "#bd822e");
-      else if (park) dot(x, y, y === near ? "#304d38" : y === back ? "#a2c757" : "#4b823f");
+      else dot(x, y, y === near ? "#304d38" : y === back ? "#a2c757" : "#4b823f");
     }
-    if (path && !wild) continue;
-    if (farm || wild) {
-      for (let y = back + 1; y <= near; y += 3) {
-        if (wild && noise(x, y, 892) < 0.62) continue;
+    if (path) continue;
+    if (farm) {
+      for (let y = soilBack + 1; y <= near; y += 3) {
+        if (age < 8 + Math.floor(noise(x, y, 995) * 3)) {
+          youngCrop(x, y, age);
+          continue;
+        }
         const h = 3 + Math.floor(noise(x, y, 891) * 4);
         const lean = Math.round(Math.sin((phase * Math.PI) / 2 + x / 9 + y * 0.35));
-        dot(x, y - h, farm ? "#9f5d20" : "#528341", 1, h);
-        const head = snow ? "#f7ffff" : farm ? (noise(x, y, 893) < 0.38 ? "#ffa72a" : "#ffdd59") : "#bec861";
+        dot(x, y - h, "#9f5d20", 1, h);
+        const head = snow ? "#f7ffff" : noise(x, y, 893) < 0.38 ? "#ffa72a" : "#ffdd59";
         dot(x + lean, y - h - 1, head, 1, 3);
         dot(x + lean, y - h - 1, snow ? "#ffffff" : "#fff3a3");
       }
-      if (!snow && x % 11 === 0) flowers(x, near, x);
+      if (!snow && age >= 10 && x % 11 === 0) flowers(x, near, x);
     } else if (x % 2 === 0 && (x > 145 || x < 101)) flowers(x, near - 1, x);
   }
   // 뒷쪽 밀밭. 화면이 넓으면 늘어난 땅에도 골을 낸다.
-  if (farm || wild) {
-    for (let x = 277; x < end; x++) {
+  if (farm) {
+    for (let x = 277; x < fieldEnd; x++) {
       for (let j = 0; j < 3; j++) {
         const y = j * 3 + 1,
           h = 3 + Math.floor(noise(x, j, 994) * 4);
-        dot(x, y - h, wild ? "#7b9d46" : "#c28826", 1, h);
-        dot(x + Math.round(Math.sin(phase * 1.57 + x / 11)), y - h - 1, snow ? "#edefff" : wild ? "#bed173" : "#ffe364", 1, 3);
+        if (growing && ageAt(x) < 8 + Math.floor(noise(x, j, 995) * 3)) {
+          youngCrop(x, y, ageAt(x));
+          continue;
+        }
+        dot(x, y - h, "#c28826", 1, h);
+        dot(x + Math.round(Math.sin(phase * 1.57 + x / 11)), y - h - 1, snow ? "#edefff" : "#ffe364", 1, 3);
       }
     }
-    if (farm && !wild && stage >= 2) {
+    if (stage >= 2) {
       for (const x of [116, 219]) {
+        if (growing && (x >= plantedEnd || ageAt(x) < 5)) continue;
         dot(x, 6, "#694231", 2, 15);
         dot(x - 6, 10, "#704130", 14, 2);
         dot(x - 3, 10, "#a84632", 7, 6);
@@ -143,14 +184,15 @@ export class Garden {
           : era === "modern" && points < 1250
             ? 2
             : 3;
-    const key = [land.width, era, snow, stage, season].join("/");
+    const planting = era === "village" ? clamp(Math.floor(points) - 33, 0, 29) : 0;
+    const key = [land.width, era, snow, stage, planting, season].join("/");
     if (key !== this.key) {
       this.key = key;
       this.frames = [];
     }
     const park = land.era.path === "road" || era === "capital" || era === "industrial";
     const phase = park ? 0 : Math.floor(now / 370) % 4;
-    const frame = (this.frames[phase] ??= gardenFrame(land, era, phase, snow, stage));
+    const frame = (this.frames[phase] ??= gardenFrame(land, era, phase, snow, stage, planting));
     ctx.save();
     ctx.globalAlpha = 1 - light.dark * 0.56;
     ctx.drawImage(frame, 0, 0);
