@@ -4,6 +4,7 @@ import { drawMoon, upperSky, skyMotion, driftingLeaves } from "./atmosphere";
 import { Hazards } from "./disaster";
 import { celebrate, festivalAt, greeting } from "./festival";
 import { drawBoard, BOARD_SPACE } from "./board";
+import { addButtons } from "./buttons";
 import { Dogs } from "./dogs";
 import { Doom } from "./doom";
 import { Effects } from "./effects";
@@ -680,4 +681,5 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
   });
   const now = await invoke<View | null>("ready");
   if (now && !latest) receive(now);
+  await addButtons();
 }

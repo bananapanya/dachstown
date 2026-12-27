@@ -15,7 +15,7 @@ pub const WELCOME: &str = "welcome";
 pub const TOWN_DOTS: u32 = 920;
 /// 처음 여는 창의 하늘 높이(도트).
 const SKY_DOTS: u32 = 88;
-/// macOS의 신호등 버튼이 마을을 가리지 않게 가장 낮은 창에도 남기는 하늘.
+/// 창 버튼(macOS의 신호등, Windows는 `buttons.ts`)이 마을을 가리지 않게 가장 낮은 창에도 남기는 하늘.
 const BUTTONS: u32 = 40;
 const FILE: &str = "window.json";
 
@@ -74,6 +74,9 @@ fn open_window(app: &AppHandle, data: &Path) -> tauri::Result<WebviewWindow> {
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true);
+    // Windows에는 버튼만 남기는 방법이 없어 제목 표시줄을 통째로 떼고 버튼은 화면이 그린다(`buttons.ts`).
+    #[cfg(windows)]
+    let builder = builder.decorations(false);
     let window = builder.build()?;
     // 배율이 가장 낮은 모니터로 옮겨도 마을이 잘리지 않게 논리 픽셀로 정한다.
     window.set_min_size(Some(LogicalSize::new(TOWN_DOTS, STRIP_DOTS + BUTTONS)))?;
@@ -151,7 +154,7 @@ fn first((x, y, w, h): Frame) -> Frame {
     )
 }
 
-/// 제목 표시줄을 잡을 수 있는 자리인가. 떼어 낸 모니터에 두었던 창은 다시 가운데에 연다.
+/// 창 위쪽을 잡을 수 있는 자리인가. 떼어 낸 모니터에 두었던 창은 다시 가운데에 연다.
 fn reachable((x, y, width, _): Frame, screens: &[Frame]) -> bool {
     let (x, y) = (x + width as i32 / 2, y + 10);
     screens.iter().any(|&(left, top, w, h)| {
