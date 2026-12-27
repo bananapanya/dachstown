@@ -39,7 +39,7 @@ export function start(receive: (view: View) => void) {
         pups: i === 0 ? number("pups", 2) : 0,
         project: ["dachstown", "bananapanya.com", "dachsrun"][i % 3],
         name: [t("알림 및 단축키 기능", "Alerts and shortcuts"), t("소개 페이지 문구 다듬기", "Polish the landing page"), null][i % 3],
-        opens: doing === "wait" && i % 2 === 0,
+        opens: i % 2 === 0,
       };
     }),
     event: level ? { kind, id: 1, level, phase: "active" } : null,

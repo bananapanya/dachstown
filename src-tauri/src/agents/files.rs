@@ -202,7 +202,7 @@ impl Folders {
                     pups: 0,
                     name: self.names.1.get(&id).cloned(),
                     project: self.projects.get(&id).cloned(),
-                    // Codex는 승인을 기다리는지 알 수 없어 열 일이 없다.
+                    // Codex 세션을 여는 주소는 아직 다루지 않는다.
                     link: None,
                     asked: None,
                     id,

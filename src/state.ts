@@ -18,7 +18,7 @@ export type Session = {
   /** 프로그램에 보이는 세션 이름과 프로젝트 이름. 모르면 없다. */
   name?: string | null;
   project?: string | null;
-  /** 승인을 기다리고 있고, 누르면 그 세션을 열 수 있다. */
+  /** 누르면 그 세션을 열 수 있다. */
   opens?: boolean;
 };
 export type Disaster = { kind: "fire" | "hurricane"; id: number; level: number; phase: "active" | "resolved" | "expired" };

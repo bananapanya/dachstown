@@ -75,7 +75,7 @@ pub struct Dog {
     pub notices: Vec<Notice>,
     pub name: Option<String>,
     pub project: Option<String>,
-    /// 승인을 기다리는 세션을 여는 주소. 화면에는 열 수 있는지만 알린다.
+    /// 세션을 여는 주소. 여는 방법이 없으면 비어 있다. 화면에는 열 수 있는지만 알린다.
     #[serde(rename = "opens", serialize_with = "whether")]
     pub link: Option<String>,
     /// 턴을 마지막으로 제대로 끝낸 시각.
@@ -630,7 +630,7 @@ fn dog(live: &Live, ledger: &Ledger, since: i64) -> Dog {
             .collect(),
         name: live.name.clone(),
         project: live.project.clone(),
-        link: live.link.clone().filter(|_| live.status == Status::Waiting),
+        link: live.link.clone(),
         ended: reading.ended,
         stalled: live.status == Status::Unknown && !busy && reading.open,
         asked: live.asked.filter(|_| live.status == Status::Waiting),
@@ -703,12 +703,16 @@ mod tests {
             (&"알림".into(), &true.into())
         );
         assert!(!shown.to_string().contains("claude://"));
-        // 승인을 기다리지 않는 세션은 눌러도 열지 않는다.
-        let resting = Live {
-            status: Status::Idle,
-            ..waiting.clone()
-        };
-        assert_eq!(seen(&resting)["opens"], false);
+        // 무엇을 하고 있든 여는 방법이 있으면 연다.
+        for status in [Status::Busy, Status::Idle, Status::Unknown] {
+            let mut live = Live {
+                status,
+                ..waiting.clone()
+            };
+            assert_eq!(seen(&live)["opens"], true);
+            live.link = None;
+            assert_eq!(seen(&live)["opens"], false);
+        }
         town.dogs = vec![dog(&waiting, &town.ledger, 0); 12];
         assert_eq!(town.waiting(), 12);
         assert!(!town.quiet());

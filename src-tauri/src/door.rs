@@ -1,4 +1,4 @@
-//! 승인을 기다리는 닥스를 누르면 그 세션이 도는 프로그램을 연다. 승인은 거기서 사람이 한다.
+//! 닥스를 누르면 그 세션이 도는 프로그램을 연다. 승인은 거기서 사람이 한다.
 
 use crate::{Shared, frame};
 use std::{io, process::Command};
@@ -12,7 +12,7 @@ pub fn aim(app: AppHandle, shared: State<Shared>, id: Option<String>) {
 
 #[tauri::command(async)]
 pub fn visit(shared: State<Shared>, id: String) -> Result<(), String> {
-    // 누르는 사이에 승인됐으면 열지 않는다.
+    // 누르는 사이에 세션이 닫혔으면 열지 않는다.
     let Some(link) = link(&shared, &id) else {
         return Ok(());
     };
