@@ -2,6 +2,7 @@
 
 use crate::{
     Shared,
+    monitors::{self, AUTO, Screen},
     options::Options,
     startup,
     tongue::t,
@@ -11,7 +12,7 @@ use crate::{
 use tauri::{
     App, AppHandle, Manager, Wry,
     image::Image,
-    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
+    menu::{CheckMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu},
     tray::{TrayIcon, TrayIconBuilder},
 };
 
@@ -27,6 +28,8 @@ struct Marks {
     check: MenuItem<Wry>,
     install: MenuItem<Wry>,
     automatic: CheckMenuItem<Wry>,
+    /// 모니터를 꽂거나 뺄 때마다 항목을 새로 채운다.
+    monitors: Submenu<Wry>,
 }
 
 const SIZE: &str = "size";
@@ -185,6 +188,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
     let menu = Menu::with_items(app, &[&show, &tour, &PredefinedMenuItem::separator(app)?])?;
     let mut marks: Vec<CheckMenuItem<Wry>> = Vec::new();
     let mut size = None;
+    let screens = Submenu::new(app, t("모니터", "Display"), true)?;
     for (group, title, choices) in groups() {
         let submenu = Submenu::new(app, title, true)?;
         for (value, name) in choices {
@@ -197,6 +201,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         menu.append(&submenu)?;
         if group == "mode" {
             menu.append(&behind)?;
+            menu.append(&screens)?;
         }
         if group == SIZE {
             size = Some(submenu);
@@ -219,6 +224,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         check,
         install,
         automatic: automatic.clone(),
+        monitors: screens,
     });
     mark(app.handle(), options);
     TrayIconBuilder::with_id("tray")
@@ -318,6 +324,39 @@ fn dotted(icon: &Image, waiting: bool, news: bool) -> Image<'static> {
     Image::new_owned(rgba, width, height)
 }
 
+/// 켜진 모니터로 메뉴를 새로 채운다. 고른 모니터가 빠져 있으면 그것도 알려 준다.
+pub fn monitors(app: &AppHandle, screens: &[Screen], options: &Options) {
+    let mut named = screens.to_vec();
+    monitors::name(app, &mut named);
+    let mut choices = vec![(
+        AUTO,
+        t("주 모니터 따라가기", "Follow the main display").to_string(),
+        true,
+    )];
+    for (i, screen) in named.iter().enumerate() {
+        choices.push((&screen.key, monitors::label(&named, i), true));
+    }
+    let wanted = options.monitor.as_str();
+    if choices.iter().all(|(key, ..)| *key != wanted) {
+        choices.push((
+            wanted,
+            t("고른 모니터 (연결 안 됨)", "Chosen display (not connected)").to_string(),
+            false,
+        ));
+    }
+    let menu = &app.state::<Marks>().monitors;
+    for item in menu.items().unwrap_or_default() {
+        let _ = menu.remove(&item);
+    }
+    for (key, label, on) in choices {
+        let id = format!("monitor:{key}");
+        if let Ok(item) = CheckMenuItem::with_id(app, id, label, on, false, None::<&str>) {
+            let _ = menu.append(&item);
+        }
+    }
+    mark(app, options);
+}
+
 /// 메뉴의 표시를 지금 옵션에 맞춘다.
 pub fn mark(app: &AppHandle, options: &Options) {
     let marks = app.state::<Marks>();
@@ -326,7 +365,15 @@ pub fn mark(app: &AppHandle, options: &Options) {
             let _ = item.set_checked(options.chosen(group) == value);
         }
     }
-    // 창의 크기는 끌어서 바꾼다.
+    for item in marks.monitors.items().unwrap_or_default() {
+        if let MenuItemKind::Check(item) = item
+            && let Some((group, value)) = item.id().as_ref().split_once(':')
+        {
+            let _ = item.set_checked(options.chosen(group) == value);
+        }
+    }
+    // 창의 자리와 크기는 끌어서 바꾼다.
+    let _ = marks.monitors.set_enabled(!options.windowed());
     let _ = marks.size.set_enabled(!options.windowed());
     let _ = marks.behind.set_enabled(options.windowed());
 }

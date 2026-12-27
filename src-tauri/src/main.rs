@@ -6,6 +6,7 @@ mod frame;
 mod fullscreen;
 mod gpu;
 mod ledger;
+mod monitors;
 mod options;
 mod pc;
 mod startup;
@@ -15,6 +16,7 @@ mod tray;
 mod updates;
 
 use agents::files::Folders;
+use monitors::Screen;
 use options::Options;
 use std::{
     fs,
@@ -22,10 +24,7 @@ use std::{
     sync::{Condvar, Mutex},
     time::Duration,
 };
-use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewWindow,
-    WindowEvent,
-};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, WindowEvent};
 use town::{Town, View};
 use updates::Updates;
 
@@ -56,23 +55,22 @@ fn dot_size(scale: f64, screen: PhysicalSize<u32>, step: i32) -> u32 {
 
 type Spot = (PhysicalPosition<i32>, PhysicalSize<u32>);
 
-/// 도트 크기와, 주 모니터 작업 영역의 바닥이나 천장에 붙일 자리.
-fn place(window: &WebviewWindow, sky: u32, top: bool) -> Option<(u32, Spot)> {
-    let monitor = window.primary_monitor().ok()??;
-    let area = monitor.work_area();
-    let dot = dot_size(monitor.scale_factor(), *monitor.size(), -1);
-    let fit = f64::from(area.size.width) / f64::from(frame::TOWN_DOTS);
+/// 도트 크기와, 모니터 작업 영역의 바닥이나 천장에 붙일 자리.
+fn place(screen: &Screen, sky: u32, top: bool) -> (u32, Spot) {
+    let (at, size) = screen.area;
+    let dot = dot_size(screen.scale, screen.size, -1);
+    let fit = f64::from(size.width) / f64::from(frame::TOWN_DOTS);
     let height = (f64::from(STRIP_DOTS + sky) * f64::from(dot).min(fit)).ceil() as u32;
     let below = if top {
         0
     } else {
-        area.size.height as i32 - height as i32
+        size.height as i32 - height as i32
     };
     let spot = (
-        PhysicalPosition::new(area.position.x, area.position.y + below),
-        PhysicalSize::new(area.size.width, height),
+        PhysicalPosition::new(at.x, at.y + below),
+        PhysicalSize::new(size.width, height),
     );
-    Some((dot, spot))
+    (dot, spot)
 }
 
 fn watch(app: &AppHandle, mut town: Town) {
@@ -83,10 +81,20 @@ fn watch(app: &AppHandle, mut town: Town) {
     let mut dot = 2;
     let mut called = (false, false);
     let mut offered = None;
+    let (mut screens, mut wanted) = (Vec::new(), String::new());
     loop {
         let options = shared.options.lock().unwrap().clone();
         let windowed = options.windowed();
-        let show = options.show && (windowed || !fullscreen::active());
+        // 모니터를 고르거나, 꽂거나 빼거나, 다시 늘어놓았으면 메뉴를 고치고 띠를 새로 놓는다.
+        let found = monitors::list(app);
+        if !found.is_empty() && (found != screens || options.monitor != wanted) {
+            tray::monitors(app, &found, &options);
+            (screens, last) = (found, None);
+            wanted.clone_from(&options.monitor);
+        }
+        let screen = monitors::pick(&screens, &options.monitor);
+        let covered = || screen.is_some_and(fullscreen::active);
+        let show = options.show && (windowed || !covered());
         let (label, other) = if windowed {
             (frame::WINDOW, frame::STRIP)
         } else {
@@ -123,16 +131,16 @@ fn watch(app: &AppHandle, mut town: Town) {
                     frame::save(&shared.data, now);
                     kept = Some(now);
                 }
-            } else if let Some((size, spot)) =
-                place(window, options.sky_rows(), options.mode == "top")
-            {
+            } else if let Some(screen) = screen {
+                let (size, spot) = place(screen, options.sky_rows(), options.mode == "top");
                 dot = size;
                 if Some(spot) != last {
                     // 배율이 다른 모니터로 옮기면 크기가 바뀔 수 있어 위치를 먼저 정한다.
-                    let _ = window.set_position(spot.0);
-                    let _ = window.set_size(spot.1);
+                    let (at, size) = screen.place(spot.0, spot.1);
+                    let _ = window.set_position(at);
+                    let _ = window.set_size(size);
                     // macOS는 아래쪽을 기준으로 크기를 바꿔 위쪽이 밀리므로 다시 정한다.
-                    let _ = window.set_position(spot.0);
+                    let _ = window.set_position(at);
                     last = Some(spot);
                 }
             }

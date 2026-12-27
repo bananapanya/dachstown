@@ -1,7 +1,9 @@
-//! 주 모니터를 가득 채운 앱(게임, 발표, 영상)이 앞에 있는지 본다.
+//! 띠가 있는 모니터를 가득 채운 앱(게임, 발표, 영상)이 앞에 있는지 본다.
+
+use crate::monitors::Screen;
 
 #[cfg(windows)]
-pub fn active() -> bool {
+pub fn active(screen: &Screen) -> bool {
     use windows_sys::Win32::{
         Foundation::RECT,
         Graphics::Gdi::{
@@ -12,7 +14,6 @@ pub fn active() -> bool {
             WS_CAPTION,
         },
     };
-    const PRIMARY: u32 = 1;
     unsafe {
         let window = GetForegroundWindow();
         if window.is_null() {
@@ -40,7 +41,7 @@ pub fn active() -> bool {
             return false;
         }
         let m = info.rcMonitor;
-        info.dwFlags & PRIMARY != 0
+        (m.left, m.top) == (screen.at.x, screen.at.y)
             && rect.left <= m.left
             && rect.top <= m.top
             && rect.right >= m.right
@@ -50,7 +51,7 @@ pub fn active() -> bool {
 
 /// macOS의 전체 화면은 별도 공간이고, 띠는 `stay_out`으로 그 공간에 들어가지 않아 숨길 일이 없다.
 #[cfg(not(windows))]
-pub fn active() -> bool {
+pub fn active(_: &Screen) -> bool {
     false
 }
 

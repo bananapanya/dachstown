@@ -1,6 +1,6 @@
 //! 트레이에서 고르는 보기 옵션. 보이는 것만 바꾸고 점수에는 영향이 없다.
 
-use crate::{disaster::Often, ledger};
+use crate::{disaster::Often, ledger, monitors};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 
@@ -9,6 +9,8 @@ use std::{fs, path::Path};
 pub struct Options {
     /// `bottom`, `top`, `window`.
     pub mode: String,
+    /// 띠를 붙일 모니터의 이름표. `auto`면 주 모니터를 따라간다.
+    pub monitor: String,
     /// 창을 닫으면 돌아갈 띠. `bottom`이나 `top`.
     pub strip: String,
     /// 창을 다른 창들 뒤에 깔아 둔다.
@@ -35,6 +37,7 @@ impl Default for Options {
         let auto = || String::from("auto");
         Self {
             mode: "bottom".into(),
+            monitor: monitors::AUTO.into(),
             strip: "bottom".into(),
             behind: false,
             size: "small".into(),
@@ -82,6 +85,7 @@ impl Options {
                     self.strip = value.into();
                 }
             }
+            "monitor" => self.monitor = value.into(),
             "size" => self.size = value.into(),
             "era" => self.era = value.into(),
             "time" => self.time = value.into(),
@@ -117,6 +121,7 @@ impl Options {
     pub fn chosen(&self, group: &str) -> &str {
         match group {
             "mode" => &self.mode,
+            "monitor" => &self.monitor,
             "size" => &self.size,
             "era" => &self.era,
             "time" => &self.time,
@@ -155,6 +160,7 @@ mod tests {
         }
         let old: Options = serde_json::from_str(r#"{"board":false,"war":"off"}"#).unwrap();
         assert!(!old.tour && !old.board);
+        assert_eq!(old.chosen("monitor"), monitors::AUTO);
         assert_eq!(old.disaster, Often::Off);
         assert!(old.auto_update);
     }
