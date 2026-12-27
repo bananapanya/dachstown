@@ -24,6 +24,8 @@ const HATS = ["blue", "red", "yellow", "green", "purple", "white"];
 /** 도구가 빠르게 바뀌어도 이보다 자주 옮겨 다니지 않는다. */
 const SETTLE = 6000;
 const NAP = 25_000;
+/** 쉬는 닥스가 많아도 한 번에 이만큼만 말한다. */
+const CHATTER = 2;
 const enum Pose {
   Stand,
   Walk,
@@ -79,7 +81,9 @@ export class Dogs {
 
   private seen = new Map<string, number>();
 
-  sync(sessions: Session[], land: Land, now: number, first: boolean) {
+  sync(all: Session[], land: Land, now: number, first: boolean) {
+    // 집에 들어간 닥스는 세션이 끝난 것처럼 걸어 들어가고, 다시 일하면 집에서 나온다.
+    const sessions = all.filter((s) => !s.away);
     for (const dog of this.list) {
       const session = sessions.find((s) => s.id === dog.session.id);
       dog.gone = !session;
@@ -238,6 +242,13 @@ export class Dogs {
     // 사람이 많은 곳에서는 같은 닥스가 매번 가장 좋은 자리를 차지하지 않는다.
     const rotation = Math.floor(now / 4200) % Math.max(1, dogs.length);
     dogs.push(...dogs.splice(0, rotation));
+    const spoken = (dog: Dog) => now - dog.changed + dog.seed * 239;
+    const cycle = (dog: Dog) => 10500 + (dog.seed % 3500);
+    // 먼저 말하기 시작한 닥스가 끝까지 말한다. 순서를 돌리면 말풍선이 중간에 바뀐다.
+    const chatting = dogs
+      .filter((d) => d.session.doing === "idle" && spoken(d) % cycle(d) <= 3800)
+      .sort((a, b) => (spoken(b) % cycle(b)) - (spoken(a) % cycle(a)))
+      .slice(0, CHATTER);
     const urgency = (dog: Dog) => (dog.session.doing === "wait" || dog.session.error ? 2 : dog.party || dog.queue.length ? 1 : 0);
     dogs.sort((a, b) => urgency(b) - urgency(a));
     for (const dog of dogs) {
@@ -264,10 +275,11 @@ export class Dogs {
         ctx.fillRect(tip + 1, head + 1, 2, 2);
       }
       const age = now - dog.changed;
-      const cycle = 10500 + (dog.seed % 3500);
-      const phase = (age + dog.seed * 239) % cycle;
-      if (!urgent && !dog.party && !greeting && age > 4300 && phase > 3800) continue;
-      const pick = (choices: string[]) => choices[(dog.seed + Math.floor((age + dog.seed * 239) / cycle)) % choices.length];
+      const greets = greeting !== null && reply < greeting.length;
+      if (!urgent && !dog.party && !greets) {
+        if (doing === "idle" ? !chatting.includes(dog) : age > 4300 && spoken(dog) % cycle(dog) > 3800) continue;
+      }
+      const pick = (choices: string[]) => choices[(dog.seed + Math.floor(spoken(dog) / cycle(dog))) % choices.length];
       const key = doing === "wait" ? "wait" : error ? "error" : (dog.party?.kind ?? (doing === "work" ? (spot ?? "plaza") : doing));
       const text =
         urgent || dog.party ? pick(lines[key]) : (age < 3200 && dog.remark) || (greeting && greeting[reply++]) || pick(lines[key]);

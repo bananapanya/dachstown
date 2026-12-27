@@ -31,6 +31,8 @@ pub struct Live {
     pub id: String,
     pub status: Status,
     pub record: Option<PathBuf>,
+    /// 기록이나 상태가 마지막으로 바뀐 시각.
+    pub touched: Option<SystemTime>,
     /// 방금까지 기록이 늘어난 서브에이전트 수.
     pub pups: u32,
 }
@@ -95,6 +97,8 @@ impl Folders {
                 continue;
             }
             let record = self.claude_record(&session.session_id);
+            // 아직 아무것도 묻지 않은 세션은 기록이 없어 세션 파일로 본다.
+            let touched = changed(record.as_deref().unwrap_or(&path));
             live.push(Live {
                 program: Program::Claude,
                 status: match session.status.as_deref() {
@@ -105,6 +109,7 @@ impl Folders {
                 },
                 pups: record.as_deref().map_or(0, pups),
                 record,
+                touched,
                 id: session.session_id,
             });
         }
@@ -120,7 +125,7 @@ impl Folders {
         let path = entries(&self.claude.join("projects"))
             .into_iter()
             .map(|project| project.join(&name))
-            .filter_map(|path| Some((fs::metadata(&path).ok()?.modified().ok()?, path)))
+            .filter_map(|path| Some((changed(&path)?, path)))
             .max()?
             .1;
         self.found.insert(id.to_owned(), path.clone());
@@ -146,10 +151,12 @@ impl Folders {
         }
         held.into_iter()
             .filter_map(|id| {
+                let record = self.found.get(&id)?.clone();
                 Some(Live {
                     program: Program::Codex,
                     status: Status::Unknown,
-                    record: Some(self.found.get(&id)?.clone()),
+                    touched: changed(&record),
+                    record: Some(record),
                     pups: 0,
                     id,
                 })
@@ -198,9 +205,13 @@ fn entries(folder: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+fn changed(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).ok()?.modified().ok()
+}
+
 fn modified(path: &Path) -> Option<i64> {
-    let at = fs::metadata(path).ok()?.modified().ok()?;
-    Some(at.duration_since(UNIX_EPOCH).ok()?.as_millis() as i64)
+    let at = changed(path)?.duration_since(UNIX_EPOCH).ok()?;
+    Some(at.as_millis() as i64)
 }
 
 fn pups(record: &Path) -> u32 {

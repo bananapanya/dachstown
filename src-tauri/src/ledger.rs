@@ -33,12 +33,12 @@ impl Path {
     }
 }
 
-/// 명령은 읽기나 편집보다 훨씬 자주 쓰므로, 흔한 만큼 덜 쳐서 견준다.
+/// 도구를 100번 쓸 때 흔히 나오는 횟수. 견줄 지난 일이 없는 첫 시대에 평소를 대신한다.
 const PATHS: [(Path, Spot, u32); 4] = [
-    (Path::Read, Spot::Read, 5),
-    (Path::Edit, Spot::Edit, 8),
-    (Path::Run, Spot::Run, 1),
-    (Path::Web, Spot::Web, 16),
+    (Path::Read, Spot::Read, 42),
+    (Path::Edit, Spot::Edit, 6),
+    (Path::Run, Spot::Run, 48),
+    (Path::Web, Spot::Web, 4),
 ];
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -78,20 +78,22 @@ impl Ledger {
         }
     }
 
-    /// 시대가 바뀌었으면 지난 시대에 한 일로 갈림길을 정한다.
+    /// 시대가 바뀌었으면 지난 시대에 평소보다 많이 한 일로 갈림길을 정한다. 횟수만 견주면
+    /// 늘 많이 쓰는 도구가 이겨 문명마다 같은 길을 걷는다.
     pub fn choose_path(&mut self, era: usize) {
         if era == self.era {
             return;
         }
-        let used = |spot: &Spot| {
-            let count = |tools: &BTreeMap<Spot, u32>| tools.get(spot).copied().unwrap_or(0);
-            count(&self.tools).saturating_sub(count(&self.marks))
+        let count = |tools: &BTreeMap<Spot, u32>, spot| tools.get(&spot).copied().unwrap_or(0);
+        let score = |&(_, spot, usual): &(Path, Spot, u32)| {
+            let before = count(&self.marks, spot);
+            let used = count(&self.tools, spot).saturating_sub(before);
+            f64::from(used) / (f64::from(before) + f64::from(usual))
         };
-        let score = |&(_, spot, weight): &(Path, Spot, u32)| used(&spot).saturating_mul(weight);
         if let Some(best) = PATHS
             .iter()
-            .max_by_key(|p| score(p))
-            .filter(|p| score(p) > 0)
+            .max_by(|a, b| score(a).total_cmp(&score(b)))
+            .filter(|p| score(p) > 0.0)
         {
             self.path = best.0;
         }
@@ -295,6 +297,11 @@ mod tests {
         assert_eq!(ledger.path, Path::Run);
         ledger.choose_path(3);
         assert_eq!(ledger.path, Path::Run);
+        // 명령이 여전히 가장 많아도 평소보다 늘어난 것은 읽기다.
+        ledger.tools.insert(Spot::Run, 400);
+        ledger.tools.insert(Spot::Read, 90);
+        ledger.choose_path(4);
+        assert_eq!(ledger.path, Path::Read);
     }
 
     #[test]

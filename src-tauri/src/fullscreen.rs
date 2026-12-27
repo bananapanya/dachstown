@@ -54,6 +54,33 @@ pub fn active() -> bool {
     false
 }
 
+/// 창이 정말 눈에 보이는지. 다른 창에 다 가렸거나, 전체 화면 앱의 공간에 있거나, 화면이 꺼졌으면
+/// 아니다. macOS에서는 `active`가 이것을 알려 주지 않는다.
+#[cfg(target_os = "macos")]
+pub fn seen(window: &tauri::WebviewWindow) -> bool {
+    use objc2_app_kit::{NSWindow, NSWindowOcclusionState};
+    use std::{sync::mpsc, time::Duration};
+    let (sender, receiver) = mpsc::channel();
+    let target = window.clone();
+    let asked = window.run_on_main_thread(move || {
+        let seen = target.ns_window().is_ok_and(|window| {
+            // SAFETY: Tauri가 만든 살아 있는 NSWindow이고, 빌린 동안 `target`이 붙들고 있다.
+            let window = unsafe { &*window.cast::<NSWindow>() };
+            window
+                .occlusionState()
+                .contains(NSWindowOcclusionState::Visible)
+        });
+        let _ = sender.send(seen);
+    });
+    asked.is_ok() && receiver.recv_timeout(Duration::from_secs(1)) == Ok(true)
+}
+
+/// 다른 플랫폼에서는 띠를 숨겼는지만으로 안다.
+#[cfg(not(target_os = "macos"))]
+pub fn seen(_: &tauri::WebviewWindow) -> bool {
+    true
+}
+
 /// 모든 데스크탑에 나오는 창은 전체 화면 앱도 덮으므로 그 공간에서만 뺀다. 메인 스레드에서 불러야 한다.
 #[cfg(target_os = "macos")]
 pub fn stay_out(window: &tauri::WebviewWindow) -> tauri::Result<()> {

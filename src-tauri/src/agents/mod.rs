@@ -7,9 +7,11 @@ pub mod codex;
 pub mod files;
 mod milestones;
 pub mod process;
+mod shell;
 
 pub use milestones::{Milestone, Notice};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// 도구 종류에 따른 일터.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -43,7 +45,13 @@ pub struct Reading {
     #[serde(skip)]
     pub notices: Vec<Notice>,
     #[serde(skip)]
-    pending: std::collections::BTreeMap<u64, Milestone>,
+    pending: BTreeMap<u64, Vec<Milestone>>,
+    /// 아직 결과가 오지 않은 도구와 그것을 부른 응답.
+    #[serde(skip)]
+    calls: BTreeMap<u64, u64>,
+    /// 마지막으로 실패한 도구를 부른 응답.
+    #[serde(skip)]
+    stumbled: Option<u64>,
     /// 이번 턴에 도구를 썼다.
     pub tool: bool,
     /// 턴이 끝나지 않았다.
@@ -62,23 +70,33 @@ impl Reading {
         Fact::Tool(spot)
     }
 
-    fn result(&mut self, failed: bool) -> Fact {
+    /// 도구를 부른 응답을 기억한다. 한 응답에서 함께 부른 도구를 묶는 데 쓴다.
+    fn call(&mut self, tool: Option<&str>, message: Option<&str>) {
+        if let (Some(tool), Some(message)) = (tool, message) {
+            self.calls.insert(hash(tool), hash(message));
+        }
+    }
+
+    /// 한 응답에서 함께 부른 도구는 여럿이 실패해도 한 번 틀린 것이다.
+    fn result(&mut self, tool: Option<&str>, failed: bool) -> Fact {
+        let message = tool.and_then(|id| self.calls.remove(&hash(id)));
         if failed {
-            self.streak += 1;
+            if message.is_none() || message != self.stumbled {
+                self.streak += 1;
+            }
+            self.stumbled = message;
             Fact::Error(self.streak)
         } else {
             self.streak = 0;
+            self.stumbled = None;
             Fact::Ok
         }
     }
 
     /// 턴을 닫는다. 도구를 쓴 턴만 사실로 남긴다.
     fn finish(&mut self, id: &str, at: i64) -> Option<Fact> {
-        self.open = false;
-        self.spot = None;
-        self.streak = 0;
-        let used = std::mem::take(&mut self.tool);
-        self.pending.clear();
+        let used = self.tool;
+        self.drop_turn();
         if used && !self.side {
             self.notice(at, Milestone::Done, id);
             Some(Fact::Turn(hash(id)))
@@ -89,6 +107,8 @@ impl Reading {
 
     fn drop_turn(&mut self) {
         self.pending.clear();
+        self.calls.clear();
+        self.stumbled = None;
         self.open = false;
         self.tool = false;
         self.spot = None;

@@ -100,7 +100,7 @@ fn watch(app: &AppHandle, mut town: Town) {
         }
 
         let mut visible = show;
-        if let Some(window) = window {
+        if let Some(window) = &window {
             if windowed {
                 visible &= !window.is_minimized().unwrap_or(false);
                 if options.behind != behind {
@@ -111,14 +111,14 @@ fn watch(app: &AppHandle, mut town: Town) {
                     }
                 }
                 if shown
-                    && let Some(now) = frame::current(&window)
+                    && let Some(now) = frame::current(window)
                     && kept != Some(now)
                 {
                     frame::save(&shared.data, now);
                     kept = Some(now);
                 }
             } else if let Some((size, spot)) =
-                place(&window, options.sky_rows(), options.mode == "top")
+                place(window, options.sky_rows(), options.mode == "top")
             {
                 dot = size;
                 if Some(spot) != last {
@@ -142,7 +142,9 @@ fn watch(app: &AppHandle, mut town: Town) {
                 }
             }
         }
-        town.update(&options, visible);
+        town.update(&options, visible, || {
+            window.as_ref().is_some_and(fullscreen::seen)
+        });
 
         let view = town.view(&options, visible, dot);
         let mut sent = shared.view.lock().unwrap();

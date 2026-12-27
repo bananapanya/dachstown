@@ -1,6 +1,5 @@
-use super::{Reading, hash};
+use super::{Reading, hash, shell::Command};
 use serde::Serialize;
-use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -18,36 +17,45 @@ pub struct Notice {
 }
 
 // 기록을 읽을 때만 명령을 분류한다. 명령, 인자, 출력은 상태에 남기지 않는다.
-fn git(command: &str) -> Option<Milestone> {
-    if command.contains(['\n', '\r', ';', '&', '|', '\x60']) {
-        return None;
+fn git(command: &Command) -> Option<Milestone> {
+    let (action, args) = command.git()?;
+    let kind = match action {
+        "commit" => Milestone::Commit,
+        "push" => Milestone::Push,
+        _ => return None,
+    };
+    let only_shows = args.iter().any(|arg| {
+        matches!(arg.as_str(), "--dry-run" | "--help" | "-h")
+            || (kind == Milestone::Push && arg == "-n")
+    });
+    (!only_shows).then_some(kind)
+}
+
+/// `[main 1a2b3c4] 메시지`처럼 git이 커밋을 알리는 줄.
+fn announces_commit(line: &str) -> bool {
+    line.strip_prefix('[')
+        .and_then(|rest| rest.split_once("] "))
+        .and_then(|(inside, _)| inside.rsplit_once(' '))
+        .is_some_and(|(_, id)| id.len() >= 7 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// 여러 명령을 이으면 종료 코드가 git의 것이 아닐 수 있어 출력도 본다.
+fn succeeded(kind: Milestone, ok: bool, output: &str) -> bool {
+    if kind == Milestone::Commit && output.lines().any(announces_commit) {
+        return true;
     }
-    let mut args = command.split_whitespace();
-    if !matches!(args.next()?, "git" | "git.exe") {
-        return None;
-    }
-    loop {
-        match args.next()? {
-            "-C" | "-c" | "--git-dir" | "--work-tree" => {
-                args.next()?;
-            }
-            "--no-pager" => continue,
-            action @ ("commit" | "push") => {
-                if args.any(|arg| {
-                    matches!(arg, "--dry-run" | "--help" | "-h")
-                        || (action == "push" && arg == "-n")
-                }) {
-                    return None;
-                }
-                return Some(if action == "commit" {
-                    Milestone::Commit
-                } else {
-                    Milestone::Push
-                });
-            }
-            _ => return None,
-        }
-    }
+    let undone: &[&str] = match kind {
+        Milestone::Commit => &[
+            "nothing to commit",
+            "nothing added to commit",
+            "no changes added to commit",
+        ],
+        _ => &["[rejected]", "[remote rejected]", "Everything up-to-date"],
+    };
+    ok && !undone.iter().any(|text| output.contains(text))
+        && !output
+            .lines()
+            .any(|line| line.starts_with("fatal: ") || line.starts_with("error: "))
 }
 
 impl Reading {
@@ -65,44 +73,27 @@ impl Reading {
         self.notices.push(Notice { kind, at, key });
     }
 
-    pub(super) fn watch(&mut self, id: Option<&str>, input: Option<&Value>) {
-        let (Some(id), Some(input)) = (id, input) else {
-            return;
-        };
-        let parsed;
-        let obj = if let Some(text) = input.as_str() {
-            let Ok(value) = serde_json::from_str::<Value>(text) else {
-                return;
-            };
-            parsed = value;
-            &parsed
-        } else {
-            input
-        };
-        let Some(cmd) = obj.get("cmd").or_else(|| obj.get("command")) else {
-            return;
-        };
-        let joined;
-        let command = if let Some(parts) = cmd.as_array() {
-            let Some(words) = parts.iter().map(Value::as_str).collect::<Option<Vec<_>>>() else {
-                return;
-            };
-            joined = words.join(" ");
-            joined.as_str()
-        } else {
-            cmd.as_str().unwrap_or_default()
-        };
-        if let Some(kind) = git(command) {
-            self.pending.insert(hash(id), kind);
+    pub(super) fn watch(&mut self, id: Option<&str>, commands: &[Command]) {
+        let mut kinds: Vec<Milestone> = commands.iter().filter_map(git).collect();
+        kinds.dedup();
+        if let Some(id) = id
+            && !kinds.is_empty()
+        {
+            self.pending.insert(hash(id), kinds);
         }
     }
 
-    pub(super) fn resolve(&mut self, id: Option<&str>, success: bool, at: i64) {
+    /// 이 도구의 결과에서 커밋이나 푸시를 확인해야 하는지.
+    pub(super) fn awaits(&self, id: Option<&str>) -> bool {
+        id.is_some_and(|id| self.pending.contains_key(&hash(id)))
+    }
+
+    pub(super) fn resolve(&mut self, id: Option<&str>, ok: bool, output: &str, at: i64) {
         let Some(id) = id else { return };
-        if let Some(kind) = self.pending.remove(&hash(id))
-            && success
-        {
-            self.notice(at, kind, id);
+        for kind in self.pending.remove(&hash(id)).unwrap_or_default() {
+            if succeeded(kind, ok, output) {
+                self.notice(at, kind, id);
+            }
         }
     }
 }
@@ -110,23 +101,60 @@ impl Reading {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::shell::split;
+    use serde_json::Value;
+
+    fn found(text: &str) -> Vec<Milestone> {
+        split(text).iter().filter_map(git).collect()
+    }
+
     #[test]
-    fn direct_git_only() {
-        assert_eq!(
-            git("git -C repo commit -m 'patch'"),
-            Some(Milestone::Commit)
-        );
-        assert_eq!(git("git push origin main"), Some(Milestone::Push));
-        for text in [
-            "echo git push",
-            "git push --dry-run",
-            "git push -n",
-            "git commit --help",
-            "git push || true",
-            "git status",
+    fn finds_git_in_joined_commands() {
+        use Milestone::{Commit, Push};
+        for (text, expected) in [
+            ("git -C repo commit -m 'patch'", vec![Commit]),
+            ("git push origin main", vec![Push]),
+            (
+                "cd a && git add -A && git commit -qm x && git push 2>&1 | tail -3",
+                vec![Commit, Push],
+            ),
+            (
+                "git commit -m \"$(cat <<'EOF'\nFix; git push\nEOF\n)\"",
+                vec![Commit],
+            ),
+            ("git push || true", vec![Push]),
+            ("echo git push", vec![]),
+            ("echo 'a; git push'", vec![]),
+            ("git push --dry-run", vec![]),
+            ("git push -n", vec![]),
+            ("git commit --help", vec![]),
+            ("git status", vec![]),
         ] {
-            assert_eq!(git(text), None);
+            assert_eq!(found(text), expected, "{text}");
         }
+    }
+
+    #[test]
+    fn output_tells_what_the_exit_code_hides() {
+        use Milestone::{Commit, Push};
+        assert!(succeeded(Commit, true, ""));
+        assert!(!succeeded(Commit, false, ""));
+        assert!(!succeeded(
+            Commit,
+            true,
+            "nothing to commit, working tree clean"
+        ));
+        assert!(!succeeded(
+            Push,
+            true,
+            " ! [rejected] main -> main (fetch first)"
+        ));
+        assert!(!succeeded(Push, true, "Everything up-to-date"));
+        assert!(!succeeded(Push, true, "fatal: not a git repository"));
+        // 커밋은 됐는데 푸시가 막혔다.
+        let both = "[main 1a2b3c4] Fix\n ! [rejected] main -> main\nerror: failed to push";
+        assert!(succeeded(Commit, false, both) && !succeeded(Push, false, both));
+        assert!(!announces_commit("[1/4] step") && !announces_commit("[main] x"));
     }
 
     fn parse(

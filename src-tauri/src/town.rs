@@ -26,6 +26,9 @@ const HIDDEN: Duration = Duration::from_secs(30);
 const SCAN: Duration = Duration::from_secs(30);
 /// 상태를 알리지 않는 세션은 이만큼 조용하면 쉬는 것으로 본다.
 const STALE: Duration = Duration::from_secs(600);
+/// 이만큼 쉰 세션의 닥스는 집에 들어간다. 마을이 비지 않게 가장 최근에 쉰 몇은 남는다.
+const REST: Duration = Duration::from_secs(3600);
+const OUTSIDE: usize = 3;
 /// 이보다 오래된 오류는 꺼져 있던 동안의 일이라 재난을 만들지 않는다.
 const FRESH: i64 = 60_000;
 const DAY: i64 = 86_400_000;
@@ -65,6 +68,8 @@ pub struct Dog {
     pub spot: Option<Spot>,
     pub error: bool,
     pub pups: u32,
+    /// 오래 쉬어 집에 들어갔다. 상태판에서만 센다.
+    pub away: bool,
     pub notices: Vec<Notice>,
 }
 
@@ -128,8 +133,8 @@ impl Town {
         }
     }
 
-    /// 읽을 때가 됐으면 읽는다. 자주 불러도 된다.
-    pub fn update(&mut self, options: &Options, visible: bool) {
+    /// 읽을 때가 됐으면 읽는다. 자주 불러도 된다. `seen`은 마을이 정말 눈에 보이는지 묻는다.
+    pub fn update(&mut self, options: &Options, visible: bool, seen: impl FnOnce() -> bool) {
         if visible && (options.pc || options.board) {
             self.pc.refresh();
         }
@@ -147,17 +152,17 @@ impl Town {
         if self.disaster.tick(now()) {
             self.ledger.trophies += 1;
         }
-        self.turn_age(now(), visible && !options.tour);
+        self.turn_age(now(), || visible && !options.tour && seen());
     }
 
     /// 시대가 바뀌면 갈림길을 정하고, 마지막 시대까지 다 자라면 세상을 끝내고 다시 시작한다.
-    fn turn_age(&mut self, now: i64, visible: bool) {
+    fn turn_age(&mut self, now: i64, seen: impl FnOnce() -> bool) {
         let grown = self.ledger.built - self.ledger.base;
         match self.ledger.doom {
             Some(at) if now - at >= DOOM => self.ledger.restart(),
             Some(_) => {}
             // 띠가 숨었거나 재난 진행 중이면 기다린다. 한 번뿐인 장면이다.
-            None if grown >= END && visible && self.disaster.event.is_none() => {
+            None if grown >= END && self.disaster.event.is_none() && seen() => {
                 self.ledger.doom = Some(now);
             }
             None => self.ledger.choose_path(ERAS[era_at(grown)].key),
@@ -193,13 +198,14 @@ impl Town {
             while files::read(program, &path, &mut reading, &mut facts) {}
             self.ledger.files.insert(files::key(&path), reading);
             self.ledger.count(&facts);
-            self.handle_hazards(&facts, options, now);
+            self.handle_hazards(hash(&files::key(&path)), &facts, options, now);
         }
         let ledger = &self.ledger;
         self.dogs = live
             .iter()
             .map(|l| dog(l, ledger, self.started.max(now - 30_000)))
             .collect();
+        send_home(&mut self.dogs, &live);
         self.dogs.sort_by(|a, b| a.id.cmp(&b.id));
         let working = self.dogs.iter().any(|dog| dog.doing == Doing::Work);
         if working && now >= self.ledger.raid && self.ledger.doom.is_none() {
@@ -211,7 +217,7 @@ impl Town {
         }
     }
 
-    fn handle_hazards(&mut self, facts: &Facts, options: &Options, now: i64) {
+    fn handle_hazards(&mut self, session: u64, facts: &Facts, options: &Options, now: i64) {
         if self.ledger.doom.is_some() {
             return;
         }
@@ -220,11 +226,14 @@ impl Town {
                 continue;
             }
             match fact {
-                Fact::Error(streak) => {
-                    self.disaster
-                        .error(*streak, options.disaster, now, &mut self.ledger.damage)
-                }
-                Fact::Ok | Fact::Turn(_) => self.disaster.success(now),
+                Fact::Error(streak) => self.disaster.error(
+                    session,
+                    *streak,
+                    options.disaster,
+                    now,
+                    &mut self.ledger.damage,
+                ),
+                Fact::Ok | Fact::Turn(_) => self.disaster.success(session, now),
                 Fact::Tool(_) => {}
             }
         }
@@ -287,12 +296,8 @@ fn dog(live: &Live, ledger: &Ledger, since: i64) -> Dog {
     let busy = match live.status {
         Status::Busy => true,
         Status::Unknown => {
-            reading.open
-                && live.record.as_deref().is_some_and(|path| {
-                    std::fs::metadata(path)
-                        .and_then(|m| m.modified())
-                        .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < STALE))
-                })
+            let quiet = |at: SystemTime| at.elapsed().is_ok_and(|age| age >= STALE);
+            reading.open && live.touched.is_some_and(|at| !quiet(at))
         }
         _ => false,
     };
@@ -309,12 +314,31 @@ fn dog(live: &Live, ledger: &Ledger, since: i64) -> Dog {
         spot: reading.spot.filter(|_| busy),
         error: busy && reading.streak > 0,
         pups: live.pups,
+        away: false,
         notices: reading
             .notices
             .iter()
             .filter(|n| n.at >= since)
             .cloned()
             .collect(),
+    }
+}
+
+/// 오래 쉰 닥스를 집에 들인다. `dogs`와 `live`는 같은 순서다.
+fn send_home(dogs: &mut [Dog], live: &[Live]) {
+    let rested = |live: &Live| {
+        live.touched
+            .and_then(|at| at.elapsed().ok())
+            .unwrap_or_default()
+    };
+    let mut idle: Vec<_> = dogs
+        .iter_mut()
+        .zip(live.iter().map(rested))
+        .filter(|(dog, _)| dog.doing == Doing::Idle)
+        .collect();
+    idle.sort_by_key(|(_, rested)| *rested);
+    for (dog, rested) in idle.into_iter().skip(OUTSIDE) {
+        dog.away = rested >= REST;
     }
 }
 
@@ -341,13 +365,13 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let mut town = Town::new(&root, None);
         (town.ledger.points, town.ledger.built) = (END + 5, END + 5);
-        town.turn_age(1_000, false);
+        town.turn_age(1_000, || false);
         assert_eq!(town.ledger.doom, None);
-        town.turn_age(1_000, true);
+        town.turn_age(1_000, || true);
         assert_eq!(town.ledger.doom, Some(1_000));
-        town.turn_age(1_000 + DOOM - 1, true);
+        town.turn_age(1_000 + DOOM - 1, || true);
         assert_eq!(town.ledger.past, 0);
-        town.turn_age(1_000 + DOOM, true);
+        town.turn_age(1_000 + DOOM, || true);
         let view = town.view(&Options::default(), true, 2);
         assert_eq!((view.points, view.built, view.past), (0, 0, 1));
         assert_eq!((view.doom, town.ledger.points), (None, END + 5));
@@ -357,6 +381,33 @@ mod tests {
         town.ledger.damage = 6;
         assert!(town.summary(&Options::default()).chars().count() <= 127);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn long_rested_dogs_go_home_but_never_all_of_them() {
+        let live = |hours: u64, status| Live {
+            program: Program::Claude,
+            id: hours.to_string(),
+            status,
+            record: None,
+            touched: Some(SystemTime::now() - Duration::from_secs(hours * 3600 + 60)),
+            pups: 0,
+        };
+        let ledger = Ledger::default();
+        let away = |live: &[Live]| {
+            let mut dogs: Vec<Dog> = live.iter().map(|l| dog(l, &ledger, 0)).collect();
+            send_home(&mut dogs, live);
+            dogs.iter().map(|dog| dog.away).collect::<Vec<_>>()
+        };
+        let all: Vec<Live> = [30, 0, 5, 0, 0, 0, 9]
+            .map(|hours| live(hours, Status::Idle))
+            .into();
+        assert_eq!(away(&all), [true, false, true, false, false, false, true]);
+        let few: Vec<Live> = [30, 5, 9, 7].map(|h| live(h, Status::Idle)).into();
+        assert_eq!(away(&few), [true, false, false, false]);
+        // 승인을 기다리거나 일하는 닥스는 오래 걸려도 밖에 있다.
+        let busy: Vec<Live> = [30, 31, 32, 33].map(|h| live(h, Status::Waiting)).into();
+        assert_eq!(away(&busy), [false; 4]);
     }
 
     /// 세션 하나가 일하고, 틀리고, 끝내는 동안의 마을.
@@ -385,7 +436,7 @@ mod tests {
             text.push('\n');
             fs::write(claude.join("projects/p/s-1.jsonl"), &text).unwrap();
             town.read = None;
-            town.update(&options, true);
+            town.update(&options, true, || true);
             town.view(&options, true, 2)
         };
         let use_tool = r#"{"type":"assistant","timestamp":"NOW","message":{"id":"m","stop_reason":"tool_use","content":[{"type":"tool_use","name":"Bash"}]}}"#;
@@ -407,7 +458,7 @@ mod tests {
 
         // 다시 켜도 점수가 같고, 지난 오류로 재난이 벌어지지 않는다.
         let mut town = Town::new(&data, folders());
-        town.update(&options, true);
+        town.update(&options, true, || true);
         let view = town.view(&options, true, 2);
         assert_eq!(view.points, 1);
         assert!(view.event.is_none());

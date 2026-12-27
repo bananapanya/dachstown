@@ -23,8 +23,8 @@ pub struct Pc {
     /// 읽을 수 없는 PC에서는 없다. 그러면 풍경은 한가한 모습으로 남는다.
     source: Option<(System, Networks)>,
     read: Option<Instant>,
-    /// CPU %, 메모리 %, 초당 받은 바이트, 초당 보낸 바이트.
-    values: [f64; 4],
+    /// CPU %, 메모리 %, 초당 받은 바이트, 초당 보낸 바이트. 처음 재기 전에는 없다.
+    values: Option<[f64; 4]>,
     gpu: Option<Gpu>,
     gpu_value: Option<f64>,
 }
@@ -33,12 +33,17 @@ fn level(value: f64, steps: [f64; 3]) -> u8 {
     steps.iter().filter(|step| value >= **step).count() as u8
 }
 
+/// 앞 값과 평균을 내 튀는 것을 누른다. 앞 값이 없으면 잰 그대로다.
+fn smooth(before: Option<f64>, now: f64) -> f64 {
+    (before.unwrap_or(now) + now) / 2.0
+}
+
 impl Pc {
     pub fn new() -> Self {
         Self {
             source: System::new().ok().zip(Networks::new().ok()),
             read: None,
-            values: [0.0; 4],
+            values: None,
             gpu: Gpu::new(),
             gpu_value: None,
         }
@@ -73,15 +78,15 @@ impl Pc {
             busiest(sysinfo::NetworkData::received),
             busiest(sysinfo::NetworkData::transmitted),
         ];
-        for (value, now) in self.values.iter_mut().zip(now) {
-            *value = (*value + now) / 2.0;
-        }
-        self.gpu_value = gpu.map(|now| (self.gpu_value.unwrap_or(now) + now) / 2.0);
+        self.values = Some(std::array::from_fn(|i| {
+            smooth(self.values.map(|values| values[i]), now[i])
+        }));
+        self.gpu_value = gpu.map(|now| smooth(self.gpu_value, now));
     }
 
     pub fn levels(&self) -> Levels {
         const NETWORK: [f64; 3] = [50e3, 1e6, 10e6];
-        let [cpu, memory, down, up] = self.values;
+        let [cpu, memory, down, up] = self.values.unwrap_or_default();
         Levels {
             cpu: level(cpu, [15.0, 45.0, 80.0]),
             memory: level(memory, [50.0, 75.0, 90.0]),
@@ -99,7 +104,7 @@ impl Pc {
     }
 
     pub fn summary(&self) -> String {
-        let [cpu, memory, down, up] = self.values;
+        let [cpu, memory, down, up] = self.values.unwrap_or_default();
         let gpu = self
             .gpu_value
             .map_or(String::new(), |gpu| format!(" · GPU {gpu:.0}%"));
@@ -114,6 +119,12 @@ impl Pc {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_reading_is_shown_as_it_is() {
+        assert_eq!(smooth(None, 60.0), 60.0);
+        assert_eq!(smooth(Some(20.0), 60.0), 40.0);
+    }
 
     #[test]
     fn splits_into_four_levels() {

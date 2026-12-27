@@ -1,6 +1,7 @@
 //! 오류가 이어지면 재난이 발생한다. 언제 오고, 얼마나 부수고, 언제 물러나는지만 정한다.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// 상징 건물까지 모두 부서졌을 때 남는 복구량. 집 3채가 하나씩, 상징 건물이 셋이다.
 pub const MAX_DAMAGE: u32 = 6;
@@ -46,6 +47,9 @@ pub struct Disaster {
     before: u32,
     #[serde(skip)]
     news: i64,
+    /// 오류를 이어 간 세션들. 저마다 성공해야 수습된다. 때가 되어 온 재난에는 없다.
+    #[serde(skip)]
+    troubled: BTreeSet<u64>,
     #[serde(skip)]
     contained: bool,
     #[serde(skip)]
@@ -67,8 +71,8 @@ fn destroyed(level: u32) -> u32 {
 }
 
 impl Hazards {
-    /// 도구가 `streak`번 이어서 실패했다. 부서진 양은 `damage`에 반영한다.
-    pub fn error(&mut self, streak: u32, often: Often, now: i64, damage: &mut u32) {
+    /// `session`에서 도구가 `streak`번 이어서 실패했다. 부서진 양은 `damage`에 반영한다.
+    pub fn error(&mut self, session: u64, streak: u32, often: Often, now: i64, damage: &mut u32) {
         let level = match often {
             Often::Off => return,
             Often::Normal => streak,
@@ -76,6 +80,9 @@ impl Hazards {
         };
         if level >= 2 {
             self.start(level, now, damage);
+            if let Some(event) = &mut self.event {
+                event.troubled.insert(session);
+            }
         }
     }
 
@@ -93,6 +100,7 @@ impl Hazards {
                 phase: Phase::Active,
                 before: *damage,
                 news: now,
+                troubled: BTreeSet::new(),
                 contained: false,
                 ended: 0,
             }),
@@ -106,11 +114,14 @@ impl Hazards {
             .max(*damage);
     }
 
-    /// 도구가 성공하거나 턴이 끝났다.
-    pub fn success(&mut self, now: i64) {
-        if let Some(event) = &mut self.event {
+    /// `session`에서 도구가 성공하거나 턴이 끝났다. 재난과 상관없는 세션의 성공은 불을 끄지 못한다.
+    pub fn success(&mut self, session: u64, now: i64) {
+        let Some(event) = &mut self.event else {
+            return;
+        };
+        if event.troubled.remove(&session) || event.troubled.is_empty() {
             event.news = now;
-            event.contained = true;
+            event.contained = event.troubled.is_empty();
         }
     }
 
@@ -158,10 +169,10 @@ mod tests {
     #[test]
     fn breaks_more_the_longer_errors_go_on() {
         let (mut disaster, mut damage) = (Hazards::default(), 0);
-        disaster.error(1, Often::Normal, 0, &mut damage);
+        disaster.error(1, 1, Often::Normal, 0, &mut damage);
         assert!(disaster.event.is_none());
         for (streak, expected) in [(2, 0), (3, 1), (4, 3), (5, 6), (9, 6)] {
-            disaster.error(streak, Often::Normal, 0, &mut damage);
+            disaster.error(1, streak, Often::Normal, 0, &mut damage);
             assert_eq!(damage, expected);
         }
     }
@@ -169,8 +180,8 @@ mod tests {
     #[test]
     fn shows_a_resolved_event_for_a_while() {
         let (mut disaster, mut damage) = (Hazards::default(), 0);
-        disaster.error(4, Often::Normal, 1_000, &mut damage);
-        disaster.success(2_000);
+        disaster.error(1, 4, Often::Normal, 1_000, &mut damage);
+        disaster.success(1, 2_000);
         assert!(!disaster.tick(3_000));
         assert_eq!(disaster.event.as_ref().unwrap().phase, Phase::Active);
         assert!(disaster.tick(16_000));
@@ -181,9 +192,36 @@ mod tests {
     }
 
     #[test]
+    fn only_troubled_sessions_put_it_out() {
+        let (mut disaster, mut damage) = (Hazards::default(), 0);
+        let phase = |disaster: &Hazards| disaster.event.as_ref().unwrap().phase;
+        disaster.error(1, 3, Often::Normal, 0, &mut damage);
+        disaster.error(2, 2, Often::Normal, 1_000, &mut damage);
+        disaster.success(3, 2_000);
+        disaster.success(1, 3_000);
+        disaster.tick(MIN_DURATION);
+        assert_eq!(phase(&disaster), Phase::Active);
+        disaster.success(2, 20_000);
+        disaster.tick(20_000);
+        assert_eq!(phase(&disaster), Phase::Resolved);
+        // 상관없는 세션이 계속 일해도, 틀린 채 멈춘 세션의 재난은 때가 되면 잦아든다.
+        let mut disaster = Hazards::default();
+        disaster.error(1, 2, Often::Normal, 0, &mut damage);
+        disaster.success(3, TIMEOUT - 1);
+        disaster.tick(TIMEOUT);
+        assert_eq!(phase(&disaster), Phase::Expired);
+        // 때가 되어 온 재난은 누가 성공해도 수습된다.
+        let mut disaster = Hazards::default();
+        disaster.start(2, 0, &mut damage);
+        disaster.success(3, 1_000);
+        disaster.tick(MIN_DURATION);
+        assert_eq!(phase(&disaster), Phase::Resolved);
+    }
+
+    #[test]
     fn disaster_expires_without_updates() {
         let (mut disaster, mut damage) = (Hazards::default(), 0);
-        disaster.error(2, Often::Normal, 0, &mut damage);
+        disaster.error(1, 2, Often::Normal, 0, &mut damage);
         disaster.tick(TIMEOUT);
         assert_eq!(disaster.event.as_ref().unwrap().phase, Phase::Expired);
     }
@@ -191,9 +229,9 @@ mod tests {
     #[test]
     fn can_be_turned_off_or_up() {
         let (mut disaster, mut damage) = (Hazards::default(), 0);
-        disaster.error(9, Often::Off, 0, &mut damage);
+        disaster.error(1, 9, Often::Off, 0, &mut damage);
         assert!(disaster.event.is_none());
-        disaster.error(1, Often::More, 0, &mut damage);
+        disaster.error(1, 1, Often::More, 0, &mut damage);
         assert!(disaster.event.is_some());
     }
 }

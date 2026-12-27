@@ -11,6 +11,8 @@ export type Session = {
   spot: Place | null;
   error: boolean;
   pups: number;
+  /** 오래 쉬어 집에 들어갔다. 상태판에서만 센다. */
+  away?: boolean;
 };
 export type Disaster = { kind: "fire" | "hurricane"; id: number; level: number; phase: "active" | "resolved" | "expired" };
 /** 0~3단계. `now`는 CPU %, 메모리 %, GPU %, 초당 받은 양과 보낸 양(0.1MB)이다. */

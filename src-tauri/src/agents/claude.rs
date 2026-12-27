@@ -1,10 +1,11 @@
 //! Claude Code: `~/.claude/sessions/<pid>.json`과 `~/.claude/projects/*/<세션>.jsonl`.
 
-use super::{Facts, Reading, Spot, parse_time, valid_id};
+use super::{Facts, Reading, Spot, parse_time, shell, valid_id};
 use serde::{
     Deserialize, Deserializer,
     de::{IgnoredAny, SeqAccess, Visitor},
 };
+use serde_json::{Value, value::RawValue};
 use std::fmt;
 
 /// 실행 중인 프로세스마다 하나씩 있는 파일.
@@ -25,7 +26,7 @@ pub fn session(bytes: &[u8]) -> Option<Session> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Line {
+struct Line<'a> {
     #[serde(rename = "type")]
     kind: Option<String>,
     timestamp: Option<String>,
@@ -35,33 +36,38 @@ struct Line {
     is_meta: bool,
     #[serde(default)]
     is_compact_summary: bool,
-    message: Option<Message>,
+    #[serde(borrow)]
+    message: Option<Message<'a>>,
 }
 
 #[derive(Deserialize)]
-struct Message {
+struct Message<'a> {
     id: Option<String>,
     stop_reason: Option<String>,
-    #[serde(default)]
-    content: Content,
+    #[serde(borrow, default)]
+    content: Content<'a>,
 }
 
 /// 글은 사용자가 쓴 것인지만 남기고 버린다.
 #[derive(Default)]
-struct Content {
+struct Content<'a> {
     asked: bool,
-    blocks: Vec<Block>,
+    blocks: Vec<Block<'a>>,
 }
 
 #[derive(Deserialize)]
-struct Block {
+struct Block<'a> {
     #[serde(rename = "type")]
     kind: Option<String>,
     name: Option<String>,
     is_error: Option<bool>,
     id: Option<String>,
     tool_use_id: Option<String>,
-    input: Option<serde_json::Value>,
+    /// 입력과 결과는 클 수 있어 펼치지 않고 두었다가 필요한 것만 본다.
+    #[serde(borrow)]
+    input: Option<&'a RawValue>,
+    #[serde(borrow)]
+    content: Option<&'a RawValue>,
     text: Option<Asked>,
 }
 
@@ -89,24 +95,24 @@ impl<'de> Deserialize<'de> for Asked {
     }
 }
 
-impl<'de> Deserialize<'de> for Content {
+impl<'de: 'a, 'a> Deserialize<'de> for Content<'a> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         struct Seen;
         impl<'de> Visitor<'de> for Seen {
-            type Value = Content;
+            type Value = Content<'de>;
             fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
                 f.write_str("text or blocks")
             }
-            fn visit_str<E>(self, text: &str) -> Result<Content, E> {
+            fn visit_str<E>(self, text: &str) -> Result<Content<'de>, E> {
                 Ok(Content {
                     asked: asked(text),
                     blocks: Vec::new(),
                 })
             }
-            fn visit_unit<E>(self) -> Result<Content, E> {
+            fn visit_unit<E>(self) -> Result<Content<'de>, E> {
                 Ok(Content::default())
             }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Content, A::Error> {
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Content<'de>, A::Error> {
                 let mut blocks = Vec::new();
                 while let Some(block) = seq.next_element::<Block>()? {
                     blocks.push(block);
@@ -119,7 +125,7 @@ impl<'de> Deserialize<'de> for Content {
             fn visit_map<A: serde::de::MapAccess<'de>>(
                 self,
                 mut map: A,
-            ) -> Result<Content, A::Error> {
+            ) -> Result<Content<'de>, A::Error> {
                 while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
                 Ok(Content::default())
             }
@@ -150,6 +156,31 @@ fn spot(tool: &str) -> Spot {
     }
 }
 
+/// 도구 결과의 글. 글이거나 글 조각의 목록이다.
+fn output(content: Option<&RawValue>) -> String {
+    match content.map(|raw| serde_json::from_str(raw.get())) {
+        Some(Ok(Value::String(text))) => text,
+        Some(Ok(Value::Array(blocks))) => blocks
+            .iter()
+            .filter_map(|block| block.get("text")?.as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// 사용자나 권한 규칙이 도구를 막았다. 일하다 틀린 것이 아니다.
+fn refused(output: &str) -> bool {
+    [
+        "The user doesn't want to ",
+        "Permission to use ",
+        "Permission for this ",
+        "Claude requested permissions ",
+    ]
+    .iter()
+    .any(|start| output.starts_with(start))
+}
+
 /// 기록 한 줄을 읽는다. 모르는 줄과 깨진 줄은 건너뛴다.
 pub fn line(bytes: &[u8], reading: &mut Reading, facts: &mut Facts) {
     let Ok(line) = serde_json::from_slice::<Line>(bytes) else {
@@ -165,10 +196,26 @@ pub fn line(bytes: &[u8], reading: &mut Reading, facts: &mut Facts) {
             for block in &message.content.blocks {
                 if block.kind.as_deref() == Some("tool_use") {
                     let name = block.name.as_deref().unwrap_or_default();
+                    let mut spot = spot(name);
                     if matches!(name, "Bash" | "PowerShell") {
-                        reading.watch(block.id.as_deref(), block.input.as_ref());
+                        let input = block
+                            .input
+                            .and_then(|raw| serde_json::from_str::<Value>(raw.get()).ok());
+                        // 뒤에서 도는 명령은 결과가 아직 없다.
+                        let later = input
+                            .as_ref()
+                            .is_some_and(|input| input["run_in_background"] == true);
+                        let command = input.as_ref().and_then(shell::command);
+                        let commands = shell::split(&command.unwrap_or_default());
+                        if shell::reads(&commands) {
+                            spot = Spot::Read;
+                        }
+                        if !later {
+                            reading.watch(block.id.as_deref(), &commands);
+                        }
                     }
-                    facts.push((at, reading.use_tool(spot(name))));
+                    facts.push((at, reading.use_tool(spot)));
+                    reading.call(block.id.as_deref(), message.id.as_deref());
                 }
             }
             if message.stop_reason.as_deref() == Some("end_turn") {
@@ -182,9 +229,17 @@ pub fn line(bytes: &[u8], reading: &mut Reading, facts: &mut Facts) {
             for block in &message.content.blocks {
                 match block.kind.as_deref() {
                     Some("tool_result") => {
+                        let id = block.tool_use_id.as_deref();
                         let failed = block.is_error.unwrap_or(false);
-                        reading.resolve(block.tool_use_id.as_deref(), !failed, at);
-                        facts.push((at, reading.result(failed)));
+                        let output = if failed || reading.awaits(id) {
+                            output(block.content)
+                        } else {
+                            String::new()
+                        };
+                        reading.resolve(id, !failed, &output, at);
+                        if !(failed && refused(&output)) {
+                            facts.push((at, reading.result(id, failed)));
+                        }
                     }
                     Some("text") => prompt |= block.text.as_ref().is_some_and(|text| text.0),
                     _ => {}
@@ -251,6 +306,56 @@ mod tests {
             run(&mut reading, &[BAD, BAD, GOOD, BAD]),
             [Fact::Error(1), Fact::Error(2), Fact::Ok, Fact::Error(1)]
         );
+    }
+
+    #[test]
+    fn counts_tools_called_together_as_one_mistake() {
+        let call = |id: &str, message: &str| {
+            format!(
+                r#"{{"type":"assistant","message":{{"id":"{message}","content":[{{"type":"tool_use","id":"{id}","name":"Read"}}]}}}}"#
+            )
+        };
+        let result = |id: &str, failed: bool, text: &str| {
+            format!(
+                r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"{id}","is_error":{failed},"content":"{text}"}}]}}}}"#
+            )
+        };
+        let lines = [
+            call("a", "m1"),
+            call("b", "m1"),
+            call("c", "m1"),
+            result("a", true, "x"),
+            result("b", true, "x"),
+            result("c", true, "x"),
+            call("d", "m2"),
+            // 사용자가 막은 도구는 오류도 성공도 아니다.
+            result(
+                "d",
+                true,
+                "The user doesn't want to proceed with this tool use.",
+            ),
+            call("e", "m3"),
+            result("e", true, "x"),
+        ];
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let errors: Vec<Fact> = run(&mut Reading::default(), &lines)
+            .into_iter()
+            .filter(|fact| !matches!(fact, Fact::Tool(_)))
+            .collect();
+        let expected = [1, 1, 1, 2].map(Fact::Error);
+        assert_eq!(errors, expected);
+    }
+
+    #[test]
+    fn looking_through_the_shell_is_reading() {
+        let bash = |command: &str| {
+            let line = format!(
+                r#"{{"type":"assistant","message":{{"id":"m","content":[{{"type":"tool_use","name":"Bash","input":{{"command":"{command}"}}}}]}}}}"#
+            );
+            run(&mut Reading::default(), &[&line])
+        };
+        assert_eq!(bash("cd a && grep -n x b | head"), [Fact::Tool(Spot::Read)]);
+        assert_eq!(bash("cargo test"), [Fact::Tool(Spot::Run)]);
     }
 
     #[test]

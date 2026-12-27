@@ -1,7 +1,7 @@
 //! Codex: `~/.codex/sessions/Y/M/D/rollout-<시각>-<세션>.jsonl`.
 //! 승인 대기를 알리는 기록은 없다.
 
-use super::{Facts, Reading, Spot, parse_time, valid_id};
+use super::{Facts, Reading, Spot, parse_time, shell, valid_id};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -93,20 +93,27 @@ pub fn line(bytes: &[u8], reading: &mut Reading, facts: &mut Facts) {
                 facts.push((at, reading.use_tool(Spot::Edit)));
             }
             match item.status.as_deref() {
-                Some("failed") => facts.push((at, reading.result(true))),
-                Some("completed") => facts.push((at, reading.result(false))),
+                Some("failed") => facts.push((at, reading.result(None, true))),
+                Some("completed") => facts.push((at, reading.result(None, false))),
                 _ => {}
             }
         }
         ("response_item", "function_call" | "custom_tool_call") => {
             let name = payload.name.as_deref().unwrap_or_default();
+            let mut spot = spot(name);
             if matches!(name, "exec_command" | "shell" | "shell_command" | "exec") {
-                reading.watch(payload.call_id.as_deref(), payload.arguments.as_ref());
+                let command = payload.arguments.as_ref().and_then(shell::command);
+                let commands = shell::split(&command.unwrap_or_default());
+                if shell::reads(&commands) {
+                    spot = Spot::Read;
+                }
+                reading.watch(payload.call_id.as_deref(), &commands);
             }
-            facts.push((at, reading.use_tool(spot(name))));
+            facts.push((at, reading.use_tool(spot)));
         }
         ("event_msg", "exec_command_end") => {
-            reading.resolve(payload.call_id.as_deref(), payload.exit_code == Some(0), at);
+            let id = payload.call_id.as_deref();
+            reading.resolve(id, payload.exit_code == Some(0), "", at);
         }
         ("response_item", "function_call_output") if !reading.pending.is_empty() => {
             if let Some(output) = payload.output {
@@ -129,7 +136,7 @@ pub fn line(bytes: &[u8], reading: &mut Reading, facts: &mut Facts) {
                             })
                     });
                 if let Some(code) = code {
-                    reading.resolve(payload.call_id.as_deref(), code == 0, at);
+                    reading.resolve(payload.call_id.as_deref(), code == 0, text, at);
                 }
             }
         }
