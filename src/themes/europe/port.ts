@@ -17,10 +17,11 @@ const berth = 52;
 const upgrades = [4, 46, 214, 485, railOpen, 1300, 1740];
 
 export function voyage(t: number, right: number, shore: number) {
-  // 선미로 접안하고, 밧줄과 발판이 모두 걷힌 뒤에만 전진한다.
-  const travel = clamp(t < 5 ? (5 - t) / 5 : (t - 27) / 9);
+  // 부두를 향해 접안하고, 밧줄과 발판이 걷히면 바다 쪽으로 돌아선다.
+  const inbound = t < 27;
+  const travel = clamp(inbound ? (5 - t) / 5 : (t - 27) / 9);
   const x = berth + Math.round((right - shore + 12 - berth) * travel ** 2);
-  return { x, speed: travel, link: Math.min(ease(t - 5), ease(27 - t)) };
+  return { x, inbound, speed: travel, link: Math.min(ease(t - 5), ease(27 - t)) };
 }
 
 export function drawPort(
@@ -33,7 +34,7 @@ export function drawPort(
   t: number,
   dark: number,
   closed: boolean,
-  ship: Point,
+  ship: Point & { width: number; inbound: boolean },
   link: number,
   dispatch: boolean,
   resting: boolean,
@@ -217,10 +218,10 @@ export function drawPort(
 
   // 한 번에 두 묶음을 내리고 두 묶음을 싣는다. 운송 중엔 출발지와 도착지 양쪽에서 뺀다.
   const slots = [-5, 7, 20, 32];
-  const vessel = (i: number) => ({
-    x: ship.x + (era === "modern" ? 33 : era === "future" ? 9 : age === 0 ? 6 : 8) + i * (industrial ? 11 : 8),
-    y: deck,
-  });
+  const vessel = (i: number) => {
+    const slot = (era === "modern" ? 33 : era === "future" ? 9 : age === 0 ? 6 : 8) + i * (industrial ? 11 : 8);
+    return { x: ship.x + (ship.inbound ? ship.width - slot : slot), y: deck };
+  };
   const legs = [27, 29, 31, 33.5];
   let from: Point, to: Point, p: number, imported: boolean;
   let start = { x: lift ? 26 : 13, y: floor };

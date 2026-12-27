@@ -427,17 +427,18 @@ export class Shipping {
     if (points < railOpen || restart) this.firstFreight = Infinity;
     if (points >= railOpen && this.firstFreight === Infinity)
       this.firstFreight = t < 6 + pickup * 3 ? elapsed : elapsed + voyageTime - t;
-    const { x: offset, speed, link } = voyage(t, right, land.shore);
+    const { x: offset, inbound, speed, link } = voyage(t, right, land.shore);
     const x = land.shore + offset;
     const y = GY + 18 + Math.round(Math.sin(now / 820) * (1 - 0.8 * link));
+    const w = lengths[era];
+    const ship = { x: offset, y, width: w, inbound };
     const port = () =>
-      drawPort(ctx, sheet, land, era, points, now, t, dark, closed, { x: offset, y }, link, elapsed >= this.firstFreight, this.resting);
+      drawPort(ctx, sheet, land, era, points, now, t, dark, closed, ship, link, elapsed >= this.firstFreight, this.resting);
     if (closed) {
       port();
       return;
     }
-    const w = lengths[era],
-      night = Math.round(dark * 4) / 4;
+    const night = Math.round(dark * 4) / 4;
     if (this.key !== era + night) {
       this.cache.clear();
       this.key = era + night;
@@ -449,7 +450,8 @@ export class Shipping {
       this.cache.set(frame, sprite);
     }
     ctx.save();
-    ctx.translate(x, y);
+    ctx.translate(x + (inbound ? w : 0), y);
+    if (inbound) ctx.scale(-1, 1);
     ctx.imageSmoothingEnabled = false;
     // 수면에 반사되는 선체와 돛. 파도에 맞춰 가로줄마다 반사 위치가 달라진다.
     ctx.fillStyle = "#0b2a4d77";
@@ -474,10 +476,10 @@ export class Shipping {
     const foam = night > 0.5 ? "#a2d8f7" : "#e3ffff";
     for (let i = 0; i < Math.ceil(32 * speed); i++) {
       const p = (now / 1100 + noise(i, 1, 428)) % 1;
-      const u = t < 5 ? w - 10 + p * (8 + speed * 22) : 8 - p * (8 + speed * 22);
+      const u = 8 - p * (8 + speed * 22);
       ctx.fillStyle = i % 4 ? foam : "#54b0cc";
       ctx.fillRect(Math.round(u), Math.round(1 + p * ((i % 5) - 2)), 1 + (i % 4), 1);
-      if (i % 3 === 0) ctx.fillRect((t < 5 ? 4 : w - 12) + Math.round(p * 5), -Math.round(9 * p * (1 - p) * speed), 2, 1);
+      if (i % 3 === 0) ctx.fillRect(w - 12 + Math.round(p * 5), -Math.round(9 * p * (1 - p) * speed), 2, 1);
     }
     ctx.restore();
     port();
