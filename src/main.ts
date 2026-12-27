@@ -319,6 +319,7 @@ function frame() {
   doom.update(land, now, effects);
   const fleeing = hazards.active || doom.active;
   const scene: Frame = {
+    sessions: view!.dogs,
     right: Math.max(24, land.width - (options.board ? BOARD_SPACE : 0)),
     land,
     now,
@@ -385,7 +386,7 @@ function frame() {
   bell(now);
   if (!doom.busy(now) && !hazards.storm && event !== "spring" && weather !== "snow") driftingLeaves(ctx, land, now, light.dark);
   dogs.draw(ctx, hero, scene, effects);
-  if (!doom.busy(now) && !hazards.active) dogs.bubbles(ctx, scene, greeting(event, now), effects);
+  if (!doom.busy(now) && !hazards.active) dogs.bubbles(ctx, scene, greeting(event, now), effects, life);
   dogs.point(pointer);
   aim(dogs.door);
   if (!posing) dogs.card(ctx, scene);

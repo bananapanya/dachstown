@@ -13,5 +13,18 @@
       { "id": "modern", "name": "현대", "en": "Modern Age", "at": 1200, "key": 4 },
       { "id": "future", "name": "가까운 미래", "en": "Near Future", "at": 1600, "key": 5 }
     ]
+  },
+  {
+    "id": "fantasy",
+    "name": "판타지 · 잿빛 왕관",
+    "en": "Fantasy · Crown of Ash",
+    "end": 2100,
+    "eras": [
+      { "id": "refuge", "name": "산속 피난처", "en": "Refuge", "at": 0, "key": 0 },
+      { "id": "grove", "name": "별빛 숲", "en": "Starwood", "at": 60, "key": 1 },
+      { "id": "plains", "name": "왕의 들판", "en": "King's Vale", "at": 300, "key": 2 },
+      { "id": "river", "name": "검은 강", "en": "Black River", "at": 840, "key": 3 },
+      { "id": "siege", "name": "최후의 전쟁", "en": "Last Siege", "at": 1600, "key": 4 }
+    ]
   }
 ]

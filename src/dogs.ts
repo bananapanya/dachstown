@@ -5,6 +5,7 @@ import type { Land } from "./land";
 import { cheer } from "./festival";
 import { t } from "./tongue";
 import type { Session, Notice } from "./state";
+import { theme, type Life } from "./theme";
 
 const korean = {
   read: ["파일 읽는 중", "단서 찾는 중!", "여기 좀 볼게"],
@@ -358,7 +359,7 @@ export class Dogs {
   }
 
   /** 닥스마다 자기 소식을 순서대로 말한다. 같은 일터에서는 말풍선 자리를 나눈다. */
-  bubbles(ctx: CanvasRenderingContext2D, scene: Scene, greeting: string[] | null, effects: Effects) {
+  bubbles(ctx: CanvasRenderingContext2D, scene: Scene, greeting: string[] | null, effects: Effects, life: Life) {
     const { now, right } = scene;
     const dogs = this.list.filter((d) => !d.gone);
     let reply = 0;
@@ -390,6 +391,7 @@ export class Dogs {
         const note = dog.queue.shift();
         if (note) {
           dog.party = { kind: note.kind, start: now };
+          life.celebrate?.(note.kind, now);
           if (note.kind === "push") effects.fireworks(Math.max(10, tip - 145), Math.min(right, tip + 145), now, 8, scene.land.extra);
         }
       }
@@ -461,7 +463,9 @@ export class Dogs {
     lane: number,
     ringer: boolean,
   ) {
-    const { x, look, session, seed } = dog;
+    const { x, session, seed } = dog;
+    const hat = session.doing === "work" && session.spot && theme.workHats?.[session.spot];
+    const look = hat ? `dog/${session.codex ? "black" : "cream"}/${hat}` : dog.look;
     const moving = Math.abs(dog.target - x) > 0.5;
     shadow(ctx, x, widthOf(look), 0);
     dog.pups.forEach((at, i) =>

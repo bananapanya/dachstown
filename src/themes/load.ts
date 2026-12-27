@@ -4,6 +4,7 @@ import list from "../themes.json";
 
 const looks: Record<string, () => Promise<Look>> = {
   europe: async () => (await import("./europe")).look(),
+  fantasy: async () => (await import("./fantasy")).look(),
 };
 
 /** 모르는 이름이면 첫 번째 테마다. */

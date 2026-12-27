@@ -1,0 +1,422 @@
+import { GY, clamp, noise, shadow, widthOf } from "../../art";
+import type { Notice } from "../../state";
+import type { Frame, Life } from "../../theme";
+import { bosses, clash, orders } from "./campaign";
+import type { Basin } from "./land";
+import { along } from "./routes";
+
+type Ctx = CanvasRenderingContext2D;
+const enemies = [
+  ["bat", "goblin", "slime"],
+  ["wolf", "orc", "spider"],
+  ["giant", "orc", "wolf"],
+  ["bat", "skeleton", "spider"],
+  ["giant", "demon", "demon"],
+];
+const troopScale = [0.73, 1, 1.22];
+
+function dot(ctx: Ctx, x: number, y: number, color: string, w = 1, h = 1) {
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.round(x), Math.round(y), w, h);
+}
+
+export class Company implements Life {
+  private task = orders([]);
+  private victory: { kind: Notice["kind"]; start: number } | null = null;
+  private courier = 0;
+  private previous: number[] = [];
+  private gains = new Set<number>();
+  private raised = [-1e6, -1e6, -1e6];
+  private lastVolley = -1;
+  private repulse = -1e6;
+  private time = 0;
+
+  constructor(private land: Basin) {}
+
+  clear() {
+    this.previous = [];
+    this.gains.clear();
+    this.raised.fill(-1e6);
+    this.repulse = -1e6;
+  }
+
+  settle() {
+    // 섬광과 승전 깃발은 한 도트보다 작은 영토 증가도 알아볼 수 있게 한다.
+    if (this.previous.some((x, i) => x > this.land.fronts[i])) this.clear();
+    this.land.fronts.forEach((x, i) => {
+      if (x > this.previous[i]) this.gains.add(i);
+    });
+    this.previous = this.land.fronts;
+  }
+
+  pace() {
+    return "slow" as const;
+  }
+
+  celebrate(kind: Notice["kind"], now: number) {
+    if (kind === "push" || (kind === "done" && now - this.repulse > 900)) this.repulse = now;
+    if (kind === "done" || (this.victory?.start === now && this.victory.kind === "push")) return;
+    this.victory = { kind, start: now };
+  }
+
+  update(f: Frame) {
+    this.task = orders(f.sessions);
+    if (f.fleeing || f.ending) {
+      this.victory = null;
+      this.clear();
+      return;
+    }
+    const { now, effects } = f;
+    this.time += f.dt * (1 + this.task.pressure * 0.08);
+    if (this.gains.size && now - this.repulse > 4000) this.repulse = now;
+    for (const i of this.gains) {
+      const x = this.land.fronts[i];
+      if (now - this.raised[i] > 1000) {
+        this.raised[i] = now;
+        effects.add("spark", x, GY + this.land.footing(x, i), 1350, now);
+      }
+    }
+    this.gains.clear();
+    if (this.victory && now - this.victory.start >= 4200) this.victory = null;
+    if (this.task.supply || (!f.resting && (f.pc?.down || f.pc?.up))) {
+      this.courier =
+        (this.courier + f.dt * (this.task.supply ? 0.12 : 0.032 + 0.012 * Math.max(f.pc?.down ?? 0, f.pc?.up ?? 0))) % 1;
+    }
+    // 도구별 병과가 수비를 돕는다. 세션이 없어도 마왕군은 계속 진격한다.
+    const volley = Math.floor(this.time / 1.65);
+    if (this.lastVolley === volley) return;
+    this.lastVolley = volley;
+    const lane = volley % 3;
+    const counter = now - this.repulse < 3800;
+    const source = this.land.fronts[lane];
+    const goal = source + (counter ? 27 : -23);
+    const foot = GY + this.land.footing(goal, lane);
+    if (!counter && !f.resting) {
+      for (let k = 0; k < 3; k++) effects.add("arrow", source + 43 + k * 6, foot - 15, 920, now, k * 95, goal - k * 4, foot - 4);
+    }
+    if (counter || (this.task.pass && lane === 0)) {
+      const x = this.land.fronts[0];
+      effects.add("stone", x - 45, 34, 930, now, 0, x + 17, 42);
+      effects.add("smoke", x - 45, 34, 1200, now);
+      effects.add("blast", x + 17, 43, 700, now, 910);
+    }
+    if (counter || (this.task.grove && lane === 2)) {
+      const x = this.land.fronts[2];
+      for (let k = 0; k < 5; k++) effects.add("arrow", x - 47, 66, 800, now, k * 70, x + 12 + k * 4, 74);
+    }
+    if (counter || this.task.pressure) effects.add("dust", goal, foot, 470, now, 900);
+  }
+
+  floor(ctx: Ctx, f: Frame) {
+    if (f.over) return;
+    const { land } = this;
+    // 다리 위에는 물결을 그리지 않는다.
+    for (let i = 0; i < 30; i++) {
+      const y = 22 + ((f.tick * 2 + i * 11) % 23);
+      dot(ctx, land.crossing + 25 + (i % 11) - 5, y, f.light.dark > 0.6 ? "#85add5" : "#d9fffe", 1, 1 + (i % 4));
+      const p = (f.now / 1250 + i * 0.13) % 1;
+      dot(ctx, land.crossing + 25 + (i % 2 ? -1 : 1) * p * 12, 46 - 14 * p * (1 - p) + (i % 3), "#bbecff", 2);
+    }
+    for (let y = 46; y < 84; y++) {
+      const { middle, radius } = land.river(y);
+      const x = middle - radius + 1 + ((Math.floor(200 * noise(y, 7)) + Math.floor(f.tick / 2)) % (2 * radius - 5));
+      if (y > land.roadY(x) - 5 && y < land.roadY(x) + 10) continue;
+      dot(ctx, x, y, "#7bb6d4", 3);
+    }
+    if (f.ending) return;
+    // 높은 하늘에만 떠 있는 봉인석. 파편은 섬으로 다시 떠오른다.
+    if (land.extra >= 38 && !f.storm) {
+      for (const [at, h] of [
+        [163, 0.53],
+        [498, 0.36],
+        [816, 0.61],
+      ]) {
+        const x = land.x(at);
+        const y = Math.round(Math.max(42 - land.extra, 14 - land.extra * h) + 3 * Math.sin(f.now / 2100 + at));
+        f.sheet.draw(ctx, "island", 0, x, y - GY);
+        for (let i = 0; i < 8; i++) {
+          const t = (noise(i, at) + f.now / 3200) % 1;
+          dot(ctx, x + 5 + noise(i, 17) * 37, y + 7 - 30 * t, i % 3 ? "#a4fff9" : "#60bbfa", 1, (i % 2) + 1);
+        }
+      }
+    }
+    for (let i = 0; i < 18; i++) {
+      const t = (f.now / 2400 + noise(i, 2)) % 1;
+      dot(ctx, land.x(751) + Math.sin(i * 2 + t * 2) * 6 + t * 12, 13 - t * 24, t < 0.4 ? "#ffb739" : "#ff6339");
+    }
+    for (let j = 0; j < 26; j++) {
+      const x = land.x(751) + Math.round((j * 0.61 + 2 * Math.sin((j + 12) * 0.7)) * (j % 2 ? 1 : -1));
+      dot(ctx, x, j + 12, Math.sin(j - f.now / 230) > 0.2 ? "#ffd151" : "#ff5c28", 1, 2);
+    }
+    for (let i = 0; i < 3; i++) {
+      const x = this.land.fronts[i],
+        y = GY + this.land.footing(x, i);
+      const age = f.now - this.raised[i];
+      const r = Math.min(1, age / 900);
+      const h = age < 5500 ? 19 : 12;
+      for (let j = 0; j < h; j++) dot(ctx, x, y - j, "#46213b");
+      for (let j = 1; j <= 9; j++) {
+        dot(ctx, x - j, y - h + 2 + Math.sin(j * 0.52 + f.now / 180), j === 3 ? "#ffe798" : "#2078d4", 1, j > 6 ? 3 : 5);
+      }
+      dot(ctx, x - 1, y - h, "#ffe595", 3, 2);
+      if (age < 900)
+        for (let k = 0; k < 18; k++) dot(ctx, x + Math.cos(k * 0.35) * r * 19, y - 4 + Math.sin(k * 0.35) * r * 7, "#fff4ac", 2);
+    }
+    // 나무 도시가 깨어나면 정령이 떠오른다.
+    if (land.stage > 0) {
+      for (let i = 0; i < 10; i++) {
+        const t = (f.now / 5000 + noise(i, 12)) % 1;
+        const x = land.x(204) + 8 + 68 * noise(i, 3) + 4 * Math.sin(i + t * 6);
+        dot(ctx, x, 53 - t * 32, "#9cfff3", 1, Math.sin(t * 11) > 0 ? 2 : 1);
+      }
+    }
+  }
+
+  far(ctx: Ctx, f: Frame) {
+    if (f.ending || f.fleeing) return;
+    this.dragon(ctx, f);
+    const { land } = this;
+    if (this.task.supply || (!f.resting && (f.pc?.down || f.pc?.up))) {
+      const t = this.courier;
+      const back = t > 0.5;
+      const p = back ? 2 - 2 * t : t * 2;
+      const x = land.x(76) + (land.fronts[1] - land.x(76) - 45) * p;
+      const y = -31 - Math.sin(p * Math.PI) * (16 + land.extra * 0.48);
+      f.hero.draw(ctx, "griffin", f.tick, x, y, back);
+      const cargo = back ? f.pc?.up : f.pc?.down;
+      if (cargo || this.task.supply) {
+        f.hero.draw(ctx, "crate", 0, x + 11, y + 4);
+        dot(ctx, x + 12, GY + y, back ? "#ff9953" : "#6cf4ed", 3, 2);
+      }
+    }
+    this.advance(ctx, f, 0);
+    this.fight(ctx, f, 0);
+  }
+
+  private dragon(ctx: Ctx, f: Frame) {
+    const { land } = this;
+    const t = (f.now / 1000) % 28;
+    const raid = land.stage >= 3 && t < 9 && f.now - this.repulse > 3000;
+    const x = raid ? land.fronts[1] + 68 - t * 14 : land.x(711) + Math.sin(t * 0.225) * land.width * 0.096;
+    const y = raid ? 16 + Math.sin(t * 0.35) * 13 : 14 - land.extra * 0.34 + Math.sin(t * 1.6) * 4;
+    const size = raid ? 1 : 0.65;
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.translate(Math.round(x), Math.round(y));
+    ctx.scale(size, size);
+    f.hero.draw(ctx, "wyrm", Math.floor(f.now / 155), -30, 16 - GY, raid || Math.cos(t * 0.225) < 0);
+    ctx.restore();
+    if (!raid) return;
+    dot(ctx, x - 25, 64, "#25163555", 48, 2);
+    if (t < 3 || t > 6) return;
+    for (let j = 0; j < 30; j++) {
+      const r = Math.round(1 + j * 0.19);
+      for (let i = -r; i <= r; i++) {
+        const heat = Math.abs(i) / r + 0.5 * noise(i, j, f.tick);
+        if (heat < 1.15) dot(ctx, x - 29 - j * 0.9 + i, y - 3 + j, heat < 0.45 ? "#fff3a1" : heat < 0.8 ? "#ffaf29" : "#e84329");
+      }
+    }
+  }
+
+  behind(ctx: Ctx, f: Frame) {
+    if (f.fleeing || f.ending) return;
+    const at = this.land.fronts[1] + 72;
+    const x = Math.abs(at - this.land.crossing) < 50 ? this.land.crossing + 48 : at;
+    const dt = this.victory?.kind === "push" ? f.now - this.victory.start : 0;
+    // 총공격에 쓰러진 야전 울타리는 다음 무리와 함께 돌아온다.
+    const tall = 1 - clamp((dt - 550) / 550) + clamp((dt - 3500) / 700);
+    for (let i = 0; i < 10; i++) {
+      const h = Math.round(tall * (7 + (i % 3)));
+      dot(ctx, x + i * 3, 59 - h, "#452134", 3, h);
+      if (h) dot(ctx, x + i * 3 + 1, 58 - h, "#de975a", 1, h);
+    }
+    if (tall > 0.05) {
+      const y = Math.round(59 - tall * 18);
+      for (let j = 0; j < 12 * tall; j++) dot(ctx, x + 4 + j, y - j, "#75283d", 22 - j * 2, 1);
+      dot(ctx, x + 9, y, "#3a1935", 11, Math.round(12 * tall));
+      dot(ctx, x + 13, y + 1, "#ffac47", 3, Math.round(6 * tall));
+    }
+    if (dt > 0 && dt < 1100) {
+      for (let k = 0; k < 12; k++) dot(ctx, x + 2 * k, 58 - 17 * Math.sin((dt / 1100) * Math.PI) * noise(k, 3), "#f39e44", 2, 3);
+    }
+    if (this.land.stage < 4) this.advance(ctx, f, 3);
+    this.advance(ctx, f, 1);
+    this.charge(ctx, f);
+    this.road(ctx, f);
+  }
+
+  among(ctx: Ctx, f: Frame) {
+    if (f.fleeing || f.ending) return;
+    this.advance(ctx, f, 2);
+    this.fight(ctx, f, 2);
+  }
+
+  /** 반격 때 뒤쪽 성문에서 나와 방패병을 지나쳐 달리는 기병대. */
+  private charge(ctx: Ctx, f: Frame) {
+    const { land } = this;
+    const elapsed = (f.now - this.repulse) / 1000;
+    if (elapsed >= 5) return;
+    for (let k = 0; k < 4; k++) {
+      const t = (elapsed - k * 0.33) / 3.5;
+      if (t < 0 || t > 1) continue;
+      const x = land.fronts[1] - 117 + 158 * t;
+      const y = land.roadY(x) - (k % 2) * 3;
+      ctx.save();
+      ctx.globalAlpha = clamp(Math.min(t * 9, (1 - t) * 5));
+      shadow(ctx, x - 6, 13, y - GY);
+      f.hero.draw(ctx, land.stage >= 2 ? "knight" : "guard", f.tick, x - 6, y - GY - ((f.tick + k) % 2));
+      for (let j = 0; j < 4; j++) dot(ctx, x - j * 3 - 6, y - 1 - Math.sin(j + f.tick) * 2, "#ebc88b", 2);
+      ctx.restore();
+    }
+  }
+
+  private road(ctx: Ctx, f: Frame) {
+    if (f.fleeing || f.ending) return;
+    this.fight(ctx, f, 1);
+    const { land } = this;
+    const boss = bosses[land.stage];
+    const elapsed = this.victory && this.victory.kind !== "done" ? f.now - this.victory.start : 0;
+    const x = land.fronts[1] + 51 + 14 * Math.cos(this.time * 1.4);
+    if (elapsed < 900 || elapsed > 3700) {
+      const raise = elapsed > 3700 ? (elapsed - 3700) / 500 : 1 - clamp(elapsed / 900);
+      ctx.save();
+      ctx.translate(Math.round(x), land.roadY(x));
+      ctx.imageSmoothingEnabled = false;
+      ctx.scale(1, raise);
+      f.hero.draw(ctx, boss, Math.floor(f.now / 350), -Math.floor(widthOf(boss) / 2), -GY, true);
+      ctx.restore();
+    } else {
+      for (let i = 0; i < 5; i++) dot(ctx, x - 4 + i * 2, 63 - (i % 2) * 2, "#ffd354", 2, 2 + (i % 2) * 2);
+    }
+  }
+
+  near() {}
+
+  /** 능선, 협곡, 숲의 굽은 길을 따라 증원군이 내려온다. */
+  private advance(ctx: Ctx, f: Frame, i: number) {
+    const { land } = this;
+    const { ridge, gorge, woods, reserves } = land.tracks;
+    const track = [ridge, gorge, woods, reserves][i];
+    const since = (f.now - this.repulse) / 1000;
+    const { line, counter } = clash(this.time, i, this.task.pressure, since);
+    const ally = i === 2;
+    const speed = [7.6, 5.9, 4.6, Math.max(7, reserves.length / 28)][i];
+    const count = ally ? 4 : i === 0 ? 7 : i === 3 ? Math.min(14, Math.ceil(reserves.length / 21)) : 6;
+    const wave = (this.time / speed + i * 0.32) % 1;
+    const x = land.fronts[i % 3] + line;
+    const y = GY + land.footing(x, i % 3);
+    const lead = ally ? (land.stage ? "archer" : "guard") : i === 3 ? "raider" : enemies[land.stage][i];
+    const flank = ally ? (land.stage ? "mage" : "guard") : ["goblin", "orc", "orc", "skeleton", "demon"][land.stage];
+    for (let k = count - 1; k >= 0; k--) {
+      // 선발대와 후속 부대의 간격을 다르게 두고, 마지막 구간에서 교전에 합류한다.
+      const u = (wave - (k * 0.78) / count + 1) % 1;
+      const t = Math.min(1, u * 1.08);
+      if (t >= 1) continue;
+      const p = along(track, i === 3 ? t : clamp((t - 0.03) / 0.76));
+      const rally = i === 3 ? 0 : clamp((t - 0.79) / 0.21);
+      const spread = Math.sin(k * 2.4) * Math.min(1, t * 4) * (i === 1 ? 4 : 2);
+      const px = p.x + (x + (ally ? -10 : 10) - p.x) * rally + spread;
+      const py = p.y + (y - p.y) * rally + (k % 2) * 1.5;
+      const s = clamp(0.5 + py * 0.008, 0.61, 1.16);
+      const name = !ally && k % 5 === 1 ? "standard" : k % 3 ? flank : lead;
+      const flip = rally > 0 ? px > x : p.left;
+      const lift =
+        name === "bat"
+          ? 5 + Math.sin(this.time * 6 + k) * 2
+          : ally && t > 0.24 && t < 0.68
+            ? Math.sin(((t - 0.24) / 0.44) * Math.PI) * 9
+            : Math.abs(Math.sin(this.time * 6 + k));
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.globalAlpha = clamp(Math.min(t * 16, (1 - t) * 10)) * (ally ? 1 : 1 - counter * 0.92);
+      shadow(ctx, px - 3, 7, py - GY);
+      ctx.translate(Math.round(px), Math.round(py - lift));
+      ctx.scale(s, s);
+      f.hero.draw(
+        ctx,
+        name,
+        (f.tick + k) % (name === "standard" || name === "raider" ? 4 : 2),
+        -Math.floor(widthOf(name) / 2),
+        -GY,
+        flip,
+      );
+      if (!ally && k % 2 === 0 && name === flank) {
+        const hand = flip ? -4 : 4;
+        dot(ctx, hand, -13, "#58282a", 1, 9);
+        dot(ctx, hand - 1, -15, "#ff651d", 3, 4);
+        dot(ctx, hand, -14, "#ffec73", 1, 3);
+        dot(ctx, hand + 1, -16 - (f.tick % 3), "#ffa53c");
+      }
+      ctx.restore();
+      if (ally && t > 0.27 && t < 0.5) {
+        for (let j = 0; j < 3; j++) dot(ctx, px - 5 - j * 2, py - 4 - Math.sin(f.tick + j) * 4, "#a9e875", 2);
+      }
+    }
+  }
+
+  private fight(ctx: Ctx, f: Frame, i: number) {
+    const { land } = this;
+    const since = (f.now - this.repulse) / 1000;
+    const { line, phase, counter, siege } = clash(this.time, i, this.task.pressure, since);
+    const mid = land.fronts[i],
+      x = mid + line;
+    const surge = counter > 0.08;
+    const scale = troopScale[i];
+    const unit = (name: string, center: number, foe: boolean, rank = 0, lift = 0) => {
+      const s = scale * (1 - rank * 0.09);
+      const floor = GY + land.footing(center, i) - rank * 3 + Math.round(Math.sin(this.time * 2 + rank * 2) * 1.6);
+      const w = widthOf(name);
+      const walk = surge || phase < 0.58 || phase > 0.75;
+      shadow(ctx, center - w * s * 0.45, Math.round(w * s * 0.88), floor - GY);
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.translate(Math.round(center), Math.round(floor - lift));
+      ctx.scale(s, s);
+      f.hero.draw(ctx, name, walk ? f.tick + rank : 0, -Math.floor(w / 2), -GY, foe);
+      ctx.restore();
+    };
+    const y = GY + land.footing(x, i);
+    const factor = [this.task.pass, this.task.road, this.task.grove][i];
+    const lunge = Math.max(0, Math.sin(this.time * 6 + i));
+    const stride = surge ? 5 : factor ? 3 : 1.3;
+    const defender = i === 0 ? "axe" : i === 1 && land.stage >= 2 ? "knight" : i === 2 && land.stage ? "archer" : "guard";
+    const enemy = enemies[land.stage][i];
+    const rush = surge ? counter * 14 : 0;
+    // 지형에 맞춰 뒷줄부터 엇갈려 놓고, 패주할 때는 등을 돌린다.
+    for (let rank = i === 1 ? 2 : 1; rank >= 0; rank--) {
+      const offset = (7 + rank * 9 + Math.sin(this.time * 3 + rank * 2) * 2) * scale;
+      const jump = enemy === "bat" ? 9 + Math.sin(this.time * 4 + rank) * 3 : Math.max(0, Math.sin(this.time * 6 + rank * 2)) * 1.7;
+      const foe = rank === 2 && enemy === "giant" ? "orc" : enemy;
+      unit(foe, x + offset + rush + Math.sin(this.time * 4 + rank) * 2, !surge, rank, jump);
+      if (rank === 2 && !factor && !surge) continue;
+      const ally = rank === 0 ? defender : i === 2 && land.stage ? "mage" : i === 0 ? "axe" : "guard";
+      unit(ally, x - offset + lunge * stride, false, rank, i === 0 ? lunge * 3 : 0);
+    }
+    if (i === 0) {
+      const cx = mid - 64;
+      f.hero.draw(ctx, "cannon", (surge || factor) && phase < 0.18 ? 2 : 0, cx, land.footing(cx, 0));
+    }
+    if (i === 2 && land.stage && (factor || surge) && phase > 0.27 && phase < 0.42) {
+      for (let j = 0; j < 26; j++) dot(ctx, x + 8 + Math.sin(j * 0.65 + f.tick) * 3, y - 30 + j, "#affffc", 2, 1);
+    }
+    // 맞부딪치는 칼날과 적진에서 날아오는 화염탄.
+    if (lunge > 0.68 && !surge) {
+      for (let j = -4; j < 5; j++) dot(ctx, x + j, y - 7 - j, "#fff6ce", 2);
+      for (let k = 0; k < 7; k++) dot(ctx, x + Math.sin(k * 5 + f.tick) * 8, y - 7 + Math.cos(k * 3 + f.tick) * 6, "#ffb543", 2);
+    }
+    if (!surge && siege > 0.1) {
+      const t = (phase * 2) % 1;
+      for (let j = 0; j < 7; j++) {
+        const u = clamp(t - j * 0.025);
+        dot(
+          ctx,
+          mid + 50 + (line - 53) * u,
+          y - 8 - 69 * u * (1 - u),
+          j === 0 ? "#fff4a7" : j < 3 ? "#ff9734" : "#d73736",
+          j < 3 ? 3 : 2,
+          j < 3 ? 3 : 1,
+        );
+      }
+    }
+  }
+}

@@ -22,6 +22,7 @@ const {output} = await build({
 if(output.length!==1 || output[0].type!=="chunk") throw Error("Preview must be self-contained");
 const source=JSON.stringify(output[0].code).replaceAll("<","\\u003c");
 const {eras}=theme;
+const fantasy=theme.id==="fantasy";
 const loop=eras.length*36+58+12;
 const html=`<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DachsTown · 마을 미리보기</title>
@@ -33,7 +34,7 @@ button{align-self:end;cursor:pointer;color:#192332;background:#ffdc94;font-weigh
 iframe{width:100%;aspect-ratio:960/84;border:none;display:block}
 section{margin:0 0 20px;overflow-x:auto}b{color:#ffdc94}strong{color:#8edcff}span{color:#89efb8}
 </style>
-<main><h1>DachsTown</h1><p>도트 마을 미리보기 · 가상 세션과 예시 PC 수치를 사용해요.</p>
+<main><h1>DachsTown${fantasy?" · 잿빛 왕관":""}</h1><p>${fantasy?"마왕군이 세 길로 밀려옵니다. 일상에서 ‘한 턴 완료’를 눌러 연합의 반격을 보세요. 실제 점수에는 영향이 없습니다.":"도트 마을 미리보기 · 가상 세션과 예시 PC 수치를 사용해요."}</p>
 <nav>
 <label>시대<select id="age">${eras.map((e,i)=>'<option'+(i===Math.min(2,eras.length-1)?" selected":"")+'>'+e.name+'</option>').join("")}</select></label>
 <label>행사<select id="festival"><option value="none">평소</option><option value="seollal">설날</option><option value="fireworks">불꽃축제</option><option value="christmas">크리스마스</option><option value="newyear">새해</option><option value="chuseok">추석</option><option value="spring">봄꽃</option><option value="summer">여름 풍선 축제</option><option value="halloween">할로윈</option><option value="valentine">밸런타인데이</option><option value="">오늘</option></select></label>
@@ -45,7 +46,10 @@ section{margin:0 0 20px;overflow-x:auto}b{color:#ffdc94}strong{color:#8edcff}spa
 <label>장면<select id="scene"><option value="">일상</option><option value="tour">전체 순환 · 시연</option><option value="party">세션별 축하 릴레이</option><option value="done">작업 완료</option><option value="commit">커밋 성공</option><option value="push">푸시 성공</option><option value="growth">건설 과정</option><option value="fire">화재와 복구</option><option value="hurricane">허리케인과 복구</option><option value="doom">메테오와 문명 초기화</option><option value="drop">엔딩 · 운석 충돌 직전부터</option><option value="restart">엔딩 · 초기화 3초 전</option></select></label>
 <label>말<select id="lang"><option value="ko">한국어</option><option value="en">English</option></select></label>
 <label>크기<select id="size"><option value="small">작게</option><option value="medium">중간</option><option value="large">크게</option></select></label>
-<label>확대<select id="zoom"><option value="1">전체</option><option value="2">두 배</option><option value="port">항구 확대</option></select></label>
+<label>확대<select id="zoom"><option value="1">전체</option><option value="2">두 배</option><option value="port">${fantasy?"전선":"항구"} 확대</option></select></label>
+${fantasy?`<label>갈림길<select id="path"><option value="read">마법 첨탑</option><option value="edit">기사단 숙소</option><option value="run">제련소</option><option value="web">그리핀 둥지</option></select></label>
+<label>진행<select id="progress"><option value="0">첫날</option><option selected value="0.5">중반</option><option value="1">마지막 날</option></select></label>
+<button id="advance">한 턴 완료</button>`:""}
 <button id="tour" onclick="toggleTour()">전체 순환</button><button onclick="show()">다시 보기</button>
 </nav></main>
 <section><iframe title="마을 풍경"></iframe></section>
@@ -90,12 +94,31 @@ function show(){
  const era=document.getElementById("age").selectedIndex;
  const starts=${JSON.stringify(eras.map(e=>e.at))};
  const end=(starts[era+1]??${theme.end-9})-1;
- const points=value("scene")==="growth"?starts[era]:end;
+ const progress=document.getElementById("progress");
+ const points=value("scene")==="growth"?starts[era]:progress?Math.floor(starts[era]+(end-starts[era])*Number(progress.value)):end;
  const port=value("zoom")==="port";
- const width=port?Math.round(Math.min(6,innerWidth/222)*960):Math.max(960,Math.floor(innerWidth))*Number(value("zoom"));
+ const width=port?Math.round(Math.min(6,innerWidth/${fantasy?360:222})*960):Math.max(960,Math.floor(innerWidth))*Number(value("zoom"));
  panel.style.height=Math.ceil(width*(84+({small:0,medium:44,large:88})[value("size")])/960)+"px";
  panel.style.width=width+'px';
  const query=new URLSearchParams({theme:"${theme.id}",points,end,lang:value("lang"),phase:value("phase"),size:value("size"),festival:value("festival"),time:value("time"),dogs:value("dogs"),dot:width*devicePixelRatio/960,season:value("season"),sky:value("sky"),scene:value("scene")});
+ if(progress){
+   const advance=document.getElementById("advance");
+   advance.style.display=value("scene")?"none":"";
+   progress.disabled=touring||offset!==undefined||value("scene")==="growth";
+   document.getElementById("path").disabled=touring;
+   query.set("path",value("path"));
+   let at=points;
+   advance.disabled=false;
+   advance.textContent="한 턴 완료 · "+at+"점";
+   advance.onclick=()=>{
+     if(typeof panel.contentWindow.demo!=="function")return;
+     at++;
+     panel.contentWindow.demo({points:at,built:at});
+     age.selectedIndex=starts.filter(p=>p<=at).length-1;
+     advance.textContent="한 턴 완료 · "+at+"점";
+     advance.disabled=at>=${theme.end-1};
+   };
+ }
  if(offset!==undefined){query.set("points","${theme.end}");query.set("doom",offset)}
  if(["claude","codex"].includes(value("dogs"))){query.set("agent",value("dogs"));query.set("dogs","work:edit");query.set("pups","0")}
  if(["party","done","commit","push"].includes(value("scene")) && !query.get("dogs")){
@@ -108,7 +131,8 @@ function show(){
  if(sessions.length>1 || query.get("agent")==="codex")legend.push("<strong>CODEX</strong> 검정 닥스훈트");
  document.getElementById("agents").innerHTML=touring?"시연 중에는 가상 닥스들이 작업 완료, 커밋, 푸시 소식을 전해요.":sessions.length?legend.join("　 ")+"　 RUN 작업·생각 중　 WAIT 승인 대기　 IDLE 휴식　 + 새끼 수":"연결된 세션이 없어 PC 사용량만 표시해요.";
  panel.srcdoc='<!doctype html><style>body{margin:0;overflow:hidden}canvas{image-rendering:pixelated}</style><canvas id="strip"></canvas><script type="module">window.demoQuery="'+query+'";'+code+'<\\/script>';
- panel.parentElement.scrollLeft=port?Math.max(0,Math.round(width*.819-innerWidth/2)):0;
+ const focus=${fantasy?"[0.26,0.39,0.53,0.64,0.74][era]":".819"};
+ panel.parentElement.scrollLeft=port?Math.max(0,Math.round(width*focus-innerWidth/2)):0;
 }
 document.querySelector("nav").onchange=e=>{
  if(e.target.id==="sky" && e.target.value)document.getElementById("time").value="night";
@@ -120,6 +144,15 @@ let lastWidth=innerWidth; window.onresize=()=>{if(lastWidth!==innerWidth){lastWi
 mkdirSync("src-tauri/target",{recursive:true});
 const file=(name)=>"src-tauri/target/DachsTown-"+(theme===themes[0]?"":theme.id+"-")+name+".html";
 writeFileSync(file("preview"),html);
+if(fantasy){
+  const river=eras.find(e=>e.id==="river").name;
+  const battle=html.replace('<option selected>','<option>')
+    .replace('<option>'+river,'<option selected>'+river)
+    .replace('<option value="port">','<option selected value="port">')
+    .replace('<option value="dusk">','<option selected value="dusk">')
+    .replace('<select id="dogs">','<select id="dogs"><option selected value="work:run">명령 실행</option>');
+  writeFileSync(file("battle"),battle);
+}
 if(theme.id==="europe"){
   const industry=html.replace('<option selected>중세','<option>중세').replace('<option>산업시대','<option selected>산업시대');
   writeFileSync(file("industrial"),industry);

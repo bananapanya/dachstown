@@ -4,6 +4,10 @@
 
 A pixel town on a strip above your taskbar or Dock. It grows while you work with Claude Code and Codex: every open session is a dachshund, every finished turn is a point, and seven eras lead from the Stone Age to the near future. For Windows and macOS. The app is in Korean and English and follows the language of the system.
 
+트레이의 **테마**에서 기본 **유럽 문명**과 **판타지 · 잿빛 왕관**을 오갈 수 있습니다. 점수와 닥스는 그대로입니다. [잿빛 왕관](docs/themes/fantasy.md)에서는 마왕군이 산길과 다리, 숲으로 밀고 들어옵니다. 도구를 쓴 턴을 하나 마칠 때마다 연합군이 땅을 되찾고 갱도와 나무집, 성채를 키웁니다.
+
+Choose **Theme → Fantasy · Crown of Ash** in the tray for a five-stage campaign. Defend three fronts and reclaim ground with each completed tool-using turn. Both themes share your score and sessions.
+
 띠 전체가 길 하나로 이어진 한 동네입니다. 왼쪽 **산**에서 재료를 캐고(읽기, 명령), 가운데 **마을**에서 물건을 만들고(편집), 오른쪽 **항구**에서 바깥세상과 주고받습니다(웹). 뒷줄 집은 작고 흐리게, 앞줄 집은 크고 또렷하게 그려 깊이를 냅니다.
 
 - **닥스훈트 한 마리가 켜진 세션 하나**입니다. 크림색은 Claude Code, 검정·황갈색은 Codex이고, 서브에이전트는 따라다니는 강아지입니다. 읽기, 편집, 명령, 웹에 따라 일터가 다릅니다. `cat`이나 `git log`처럼 보기만 하는 명령은 읽기로 칩니다. 한 시간 넘게 쉰 세션은 집에 들어가 상태판에서만 세고, 가장 최근에 쉰 세 마리는 밖에 남습니다.
@@ -135,7 +139,9 @@ npx tauri build --bundles nsis
 
 `npm run dev`로 띄운 뒤 브라우저에서 `/?points=300&scene=hurricane&time=night`처럼 열면 세션 없이 마을만 볼 수 있습니다(`src/demo.ts`). `lang=ko|en`으로 말을, `path=read|edit|run|web`으로 갈림길을 고르고, 문명의 끝은 `/?points=2100&doom=0`으로 봅니다. 기록 창은 `/records.html`에서 예시 숫자로 볼 수 있고, `lang=en`과 `empty`를 붙일 수 있습니다. 첫 안내 창은 `/welcome.html`이고 `lang=en`, `os=windows`, `nokey`를 붙일 수 있습니다. `DACHSTOWN_DATA`로 저장 폴더를 바꾸면 실제 마을을 건드리지 않고 시험할 수 있습니다.
 
-마을의 모습은 테마로 나뉩니다. 지금은 **유럽 문명** 하나이고, 이름과 시대, 점수는 `src/themes.json`에, 그림과 움직임은 `src/themes/europe/`과 `public/themes/europe/`에 있습니다. 새 테마를 더하는 법은 [docs/themes/README.md](docs/themes/README.md)에 있습니다.
+테마 이름과 시대, 점수는 `src/themes.json`에, 그림과 움직임은 `src/themes/<테마>/`와 `public/themes/<테마>/`에 있습니다. 새 테마를 더하는 법은 [docs/themes/README.md](docs/themes/README.md)에 있습니다.
+
+판타지 테마는 `/?theme=fantasy&points=1200&time=dusk`로 확인합니다. `node docs/mockups/preview.mjs fantasy`로 오프라인 미리보기를 만들 수 있습니다. 그림을 다시 만들 때는 Pillow와 NumPy를 설치하고 `python docs/mockups/fantasy.py`를 실행합니다.
 
 유럽 문명의 그림과 `art.json`은 `docs/mockups/export.py`가 만듭니다. 건물의 입체 구조와 야간 조명은 `docs/mockups/architecture.py`에서 그립니다.
 

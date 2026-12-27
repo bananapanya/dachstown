@@ -8,13 +8,14 @@ import type { Effects } from "./effects";
 import type { Festival } from "./festival";
 import type { Land, Plan } from "./land";
 import type { Light, Weather } from "./sky";
-import type { Pc } from "./state";
+import type { Notice, Pc, Place, Session } from "./state";
 
 /** `themes.json`에 적힌 시대. Rust도 같은 목록으로 점수와 메뉴를 만든다. */
 export type Age = { id: string; name: string; en: string; at: number };
 
 /** 한 장면을 그릴 때 테마에 건네는 것. */
 export type Frame = Scene & {
+  sessions: readonly Session[];
   plan: Plan;
   light: Light;
   weather: Weather;
@@ -38,6 +39,8 @@ export type Frame = Scene & {
 
 /** 테마에 사는 것들. 뒤에서 앞으로 다섯 겹이며, 사이사이에 엔진이 건물과 닥스를 그린다. */
 export type Life = {
+  /** 닥스의 축하 장면이 실제로 시작될 때 한 번만 알린다. */
+  celebrate?(kind: Notice["kind"], now: number): void;
   /** 마을이 바뀌었다. 시대가 그대로여도 건물이 늘거나 무너지면 부른다. */
   settle(plan: Plan): void;
   /** 화면 폭이 바뀌었다. 자리를 새로 잡는다. */
@@ -92,6 +95,8 @@ export type Act = {
 
 /** 테마가 직접 만드는 것. 이름, 시대, 끝나는 점수는 `themes.json`에 있다. */
 export type Look = {
+  /** 일터에 맞는 복장이 있으면 평소 모자 대신 쓴다. */
+  workHats?: Partial<Record<Place, string>>;
   art: Art;
   works: Works;
   rescue: Record<string, Rescue>;
