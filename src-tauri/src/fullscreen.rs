@@ -10,8 +10,8 @@ pub fn active(screen: &Screen) -> bool {
             GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
         },
         UI::WindowsAndMessaging::{
-            GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
-            WS_CAPTION,
+            GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
+            GetWindowRect, WS_CAPTION, WS_EX_LAYERED, WS_EX_TRANSPARENT,
         },
     };
     unsafe {
@@ -27,6 +27,11 @@ pub fn active(screen: &Screen) -> bool {
         }
         // 제목 표시줄이 있으면 최대화한 보통 창이다.
         if GetWindowLongPtrW(window, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION {
+            return false;
+        }
+        // 클릭이 통과하는 투명한 창은 화면을 덮어도 앱이 아니다. Claude가 화면을 조작할 때 이런 창을 띄운다.
+        let through = WS_EX_LAYERED | WS_EX_TRANSPARENT;
+        if GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & through == through {
             return false;
         }
         let mut rect: RECT = std::mem::zeroed();
