@@ -1,1 +1,1 @@
-{ "identifier": "main", "windows": ["strip"], "permissions": ["core:event:default"] }
+{ "identifier": "main", "windows": ["strip", "window"], "permissions": ["core:event:default", "core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize"] }

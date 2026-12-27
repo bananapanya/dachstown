@@ -20,6 +20,8 @@ const BUSY_MS = 125;
 const SNOW_MS = 250;
 const IDLE_MS = 500;
 const HOUR = 3_600_000;
+/** 산에서 항구까지 다 보이는 가장 좁은 너비(도트). `frame.rs`의 `TOWN_DOTS`와 같아야 한다. */
+const TOWN = 920;
 
 const canvas = document.getElementById("strip") as HTMLCanvasElement;
 const ctx = pen(canvas);
@@ -50,11 +52,16 @@ let nextFall = 0,
 function layout() {
   if (!view) return;
   const scale = window.devicePixelRatio;
+  const [wide, high] = [window.innerWidth * scale, window.innerHeight * scale];
   // 확대해도 부두와 상태판 사이에 앞쪽 항로를 확보한다.
-  const dot = Math.min(view.dot, (window.innerWidth * scale) / 920);
-  const width = Math.max(1, Math.ceil((window.innerWidth * scale) / dot));
+  const fit = wide / TOWN;
+  land.solid = view.options.mode === "window";
+  // 창은 마을이 다 들어가는 가장 큰 도트로 그리고 남는 높이를 하늘로 채운다.
+  const dot = land.solid ? Math.max(1, Math.floor(Math.min(fit, high / H))) : Math.min(view.dot, fit);
+  const width = Math.max(1, Math.ceil(wide / dot));
   canvas.width = width;
-  land.extra = view.options.size === "large" ? 88 : view.options.size === "medium" ? 44 : 0;
+  if (land.solid) land.extra = Math.max(0, Math.ceil(high / dot) - H);
+  else land.extra = view.options.size === "large" ? 88 : view.options.size === "medium" ? 44 : 0;
   canvas.height = H + land.extra;
   ctx.setTransform(1, 0, 0, 1, 0, land.extra);
   composed = -1e9;
@@ -209,7 +216,7 @@ function applyView(next: View) {
   const first = view === null;
   const gained = view !== null && next.points > view.points;
   const wasVisible = view?.visible ?? false;
-  const resized = next.dot !== view?.dot || next.options.size !== view?.options.size;
+  const resized = next.dot !== view?.dot || next.options.size !== view?.options.size || next.options.mode !== view?.options.mode;
   view = next;
   doom.sync(next.doom, now);
   if (resized) layout();
@@ -254,9 +261,11 @@ function statusBoard() {
     const label = "시연 · " + tour.label;
     const w = Math.ceil(ctx.measureText(label).width) + 9;
     ctx.fillStyle = "#17203bce";
-    ctx.fillRect(3, 3 - land.extra, w, 14);
+    // 창에서는 왼쪽 위에 신호등 버튼이 있다.
+    const x = land.solid ? (land.width - w) >> 1 : 3;
+    ctx.fillRect(x, 3 - land.extra, w, 14);
     ctx.fillStyle = "#ffdf96";
-    ctx.fillText(label, 7, 14 - land.extra);
+    ctx.fillText(label, x + 4, 14 - land.extra);
     ctx.restore();
   }
 }

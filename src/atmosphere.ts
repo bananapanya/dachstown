@@ -95,7 +95,7 @@ export function upperSky(ctx: CanvasRenderingContext2D, land: Land, light: Light
   for (let j = 0; j < h; j++) {
     const p = j / h;
     ctx.fillStyle = css(color.map((v, i) => v * (0.62 + 0.38 * p) + (1 - p) * i * 6));
-    ctx.globalAlpha = 0.48 * Math.pow(p, 0.8);
+    ctx.globalAlpha = land.solid ? 1 : 0.48 * Math.pow(p, 0.8);
     ctx.fillRect(0, j - h, land.width, 1);
   }
   ctx.globalAlpha = 0.9;

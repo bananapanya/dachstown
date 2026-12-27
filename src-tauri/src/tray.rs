@@ -1,15 +1,24 @@
-//! 트레이 메뉴. 띠는 클릭이 통과하므로 조작은 모두 여기서 한다.
+//! 트레이 메뉴. 띠는 클릭이 통과하므로 창을 옮기고 닫는 것 말고는 모두 여기서 조작한다.
 
 use crate::{Shared, options::Options, town::ERAS};
 use tauri::{
-    App, Manager, Wry,
+    App, AppHandle, Manager, Wry,
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{TrayIcon, TrayIconBuilder},
 };
 
 type Choices = Vec<(String, String)>;
 
-fn groups() -> [(&'static str, &'static str, Choices); 5] {
+/// 고른 값에 따라 표시가 바뀌는 항목.
+struct Marks {
+    choices: Vec<CheckMenuItem<Wry>>,
+    size: Submenu<Wry>,
+    behind: CheckMenuItem<Wry>,
+}
+
+const SIZE: &str = "size";
+
+fn groups() -> [(&'static str, &'static str, Choices); 6] {
     let list = |items: &[(&str, &str)]| -> Choices {
         items
             .iter()
@@ -20,7 +29,12 @@ fn groups() -> [(&'static str, &'static str, Choices); 5] {
     eras.extend(ERAS.iter().map(|era| (era.id.clone(), era.name.clone())));
     [
         (
-            "size",
+            "mode",
+            "보기",
+            list(&[("bottom", "아래 띠"), ("top", "위 띠"), ("window", "창")]),
+        ),
+        (
+            SIZE,
             "크기",
             list(&[("small", "작게"), ("medium", "중간"), ("large", "크게")]),
         ),
@@ -58,7 +72,16 @@ fn groups() -> [(&'static str, &'static str, Choices); 5] {
 }
 
 pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
-    let show = CheckMenuItem::with_id(app, "show", "띠 보이기", true, options.show, None::<&str>)?;
+    let show =
+        CheckMenuItem::with_id(app, "show", "마을 보이기", true, options.show, None::<&str>)?;
+    let behind = CheckMenuItem::with_id(
+        app,
+        "behind",
+        "창을 항상 뒤에",
+        true,
+        options.behind,
+        None::<&str>,
+    )?;
     let pc = CheckMenuItem::with_id(
         app,
         "pc",
@@ -85,7 +108,8 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
     )?;
     let quit = MenuItem::with_id(app, "quit", "종료", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &tour, &PredefinedMenuItem::separator(app)?])?;
-    let mut items: Vec<CheckMenuItem<Wry>> = Vec::new();
+    let mut marks: Vec<CheckMenuItem<Wry>> = Vec::new();
+    let mut size = None;
     for (group, title, choices) in groups() {
         let submenu = Submenu::new(app, title, true)?;
         for (value, name) in choices {
@@ -93,11 +117,23 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
             let id = format!("{group}:{value}");
             let item = CheckMenuItem::with_id(app, id, name, true, on, None::<&str>)?;
             submenu.append(&item)?;
-            items.push(item);
+            marks.push(item);
         }
         menu.append(&submenu)?;
+        if group == "mode" {
+            menu.append(&behind)?;
+        }
+        if group == SIZE {
+            size = Some(submenu);
+        }
     }
     menu.append_items(&[&pc, &board, &PredefinedMenuItem::separator(app)?, &quit])?;
+    app.manage(Marks {
+        choices: marks,
+        size: size.expect("크기 메뉴"),
+        behind: behind.clone(),
+    });
+    mark(app.handle(), options);
     TrayIconBuilder::with_id("tray")
         .icon(app.default_window_icon().expect("앱 아이콘").clone())
         .tooltip("DachsTown")
@@ -113,15 +149,10 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
             match id.split_once(':') {
                 Some((group, value)) => {
                     options.choose(group, value);
-                    for item in &items {
-                        if let Some((g, v)) = item.id().as_ref().split_once(':')
-                            && g == group
-                        {
-                            let _ = item.set_checked(v == value);
-                        }
-                    }
+                    mark(app, &options);
                 }
                 None if id == "tour" => options.tour = tour.is_checked().unwrap_or(false),
+                None if id == "behind" => options.behind = behind.is_checked().unwrap_or(false),
                 None if id == "show" => options.show = show.is_checked().unwrap_or(true),
                 None if id == "board" => options.board = board.is_checked().unwrap_or(true),
                 None => options.pc = pc.is_checked().unwrap_or(true),
@@ -131,4 +162,17 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
             shared.wake.notify_one();
         })
         .build(app)
+}
+
+/// 메뉴의 표시를 지금 옵션에 맞춘다.
+pub fn mark(app: &AppHandle, options: &Options) {
+    let marks = app.state::<Marks>();
+    for item in &marks.choices {
+        if let Some((group, value)) = item.id().as_ref().split_once(':') {
+            let _ = item.set_checked(options.chosen(group) == value);
+        }
+    }
+    // 창의 크기는 끌어서 바꾼다.
+    let _ = marks.size.set_enabled(!options.windowed());
+    let _ = marks.behind.set_enabled(options.windowed());
 }

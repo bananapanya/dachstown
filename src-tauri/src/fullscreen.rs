@@ -65,3 +65,8 @@ pub fn stay_out(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     );
     Ok(())
 }
+
+#[cfg(not(target_os = "macos"))]
+pub fn stay_out(_: &tauri::WebviewWindow) -> tauri::Result<()> {
+    Ok(())
+}

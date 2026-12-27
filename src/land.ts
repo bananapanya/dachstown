@@ -68,6 +68,8 @@ export class Land {
   private shade = new Float32Array(0);
 
   extra=0;
+  /** 보통 창에서는 하늘 너머로 비칠 것이 없어 불투명하게 칠한다. */
+  solid = false;
   openSky(x: number, y: number) {
     return x >= 0 && x < this.width && y >= -this.extra && y < GY && (y<0 || this.depth[y * this.width + x] === Kind.Sky);
   }
@@ -932,7 +934,7 @@ export class Land {
         const discCenter = light.sun;
         const disc =
           d === Kind.Sky && discCenter && !rain && !snow && Math.abs(x - discCenter.x) < 10 && Math.hypot(x - discCenter.x, y - discCenter.y) < 9;
-        out[i4 + 3] = d > 1 || disc ? 255 : (this.extra ? 0.48+fade*0.52 : fade) * 255;
+        out[i4 + 3] = d > 1 || disc || this.solid ? 255 : (this.extra ? 0.48+fade*0.52 : fade) * 255;
       }
     }
     pen(this.canvas).putImageData(image, 0, 0);

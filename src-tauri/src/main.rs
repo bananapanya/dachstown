@@ -2,6 +2,7 @@
 
 mod agents;
 mod disaster;
+mod frame;
 mod fullscreen;
 mod gpu;
 mod ledger;
@@ -19,8 +20,8 @@ use std::{
     time::Duration,
 };
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewWindow,
+    WindowEvent,
 };
 use town::{Town, View};
 
@@ -51,16 +52,20 @@ fn dot_size(scale: f64, screen: PhysicalSize<u32>, step: i32) -> u32 {
 
 type Spot = (PhysicalPosition<i32>, PhysicalSize<u32>);
 
-/// 도트 크기와, 주 모니터 작업 영역의 바닥에 붙일 자리.
-fn place(window: &WebviewWindow, sky: u32) -> Option<(u32, Spot)> {
+/// 도트 크기와, 주 모니터 작업 영역의 바닥이나 천장에 붙일 자리.
+fn place(window: &WebviewWindow, sky: u32, top: bool) -> Option<(u32, Spot)> {
     let monitor = window.primary_monitor().ok()??;
     let area = monitor.work_area();
     let dot = dot_size(monitor.scale_factor(), *monitor.size(), -1);
-    let height = ((STRIP_DOTS + sky) as f64 * f64::from(dot).min(area.size.width as f64 / 920.0))
-        .ceil() as u32;
-    let y = area.position.y + area.size.height as i32 - height as i32;
+    let fit = f64::from(area.size.width) / f64::from(frame::TOWN_DOTS);
+    let height = (f64::from(STRIP_DOTS + sky) * f64::from(dot).min(fit)).ceil() as u32;
+    let below = if top {
+        0
+    } else {
+        area.size.height as i32 - height as i32
+    };
     let spot = (
-        PhysicalPosition::new(area.position.x, y),
+        PhysicalPosition::new(area.position.x, area.position.y + below),
         PhysicalSize::new(area.size.width, height),
     );
     Some((dot, spot))
@@ -69,34 +74,75 @@ fn place(window: &WebviewWindow, sky: u32) -> Option<(u32, Spot)> {
 fn watch(app: &AppHandle, mut town: Town) {
     let shared = app.state::<Shared>();
     let (mut last, mut shown, mut tooltip) = (None, false, String::new());
+    let mut kept = frame::load(&shared.data);
+    let mut behind = false;
     let mut dot = 2;
     loop {
         let options = shared.options.lock().unwrap().clone();
-        let visible = options.show && !fullscreen::active();
-        town.update(&options, visible);
+        let windowed = options.windowed();
+        let show = options.show && (windowed || !fullscreen::active());
+        let (label, other) = if windowed {
+            (frame::WINDOW, frame::STRIP)
+        } else {
+            (frame::STRIP, frame::WINDOW)
+        };
+        let window = app.get_webview_window(label).or_else(|| {
+            (last, shown, behind) = (None, false, false);
+            frame::open(app, &options, &shared.data)
+                .inspect_err(|error| eprintln!("창을 만들지 못했습니다: {error}"))
+                .ok()
+        });
+        // 창이 하나도 없으면 앱이 끝나므로 새 창을 만든 뒤에 지운다.
+        if window.is_some()
+            && let Some(old) = app.get_webview_window(other)
+        {
+            let _ = old.destroy();
+        }
 
-        if let Some(window) = app.get_webview_window("strip") {
-            let placed = place(&window, options.sky_rows());
-            dot = placed.map_or(dot, |(dot, _)| dot);
-            if let Some((_, spot)) = placed
-                && Some(spot) != last
+        let mut visible = show;
+        if let Some(window) = window {
+            if windowed {
+                visible &= !window.is_minimized().unwrap_or(false);
+                if options.behind != behind {
+                    behind = options.behind;
+                    let _ = window.set_always_on_bottom(behind);
+                    if !behind && shown {
+                        let _ = window.set_focus();
+                    }
+                }
+                if shown
+                    && let Some(now) = frame::current(&window)
+                    && kept != Some(now)
+                {
+                    frame::save(&shared.data, now);
+                    kept = Some(now);
+                }
+            } else if let Some((size, spot)) =
+                place(&window, options.sky_rows(), options.mode == "top")
             {
-                // 배율이 다른 모니터로 옮기면 크기가 바뀔 수 있어 위치를 먼저 정한다.
-                let _ = window.set_position(spot.0);
-                let _ = window.set_size(spot.1);
-                // macOS는 아래쪽을 기준으로 크기를 바꿔 위쪽이 밀리므로 다시 정한다.
-                let _ = window.set_position(spot.0);
-                last = Some(spot);
+                dot = size;
+                if Some(spot) != last {
+                    // 배율이 다른 모니터로 옮기면 크기가 바뀔 수 있어 위치를 먼저 정한다.
+                    let _ = window.set_position(spot.0);
+                    let _ = window.set_size(spot.1);
+                    // macOS는 아래쪽을 기준으로 크기를 바꿔 위쪽이 밀리므로 다시 정한다.
+                    let _ = window.set_position(spot.0);
+                    last = Some(spot);
+                }
             }
-            if visible != shown {
-                shown = visible;
-                let _ = if visible {
-                    window.show()
+            if show != shown {
+                shown = show;
+                if show {
+                    let _ = window.show();
+                    if windowed && !behind {
+                        let _ = window.set_focus();
+                    }
                 } else {
-                    window.hide()
-                };
+                    let _ = window.hide();
+                }
             }
         }
+        town.update(&options, visible);
 
         let view = town.view(&options, visible, dot);
         let mut sent = shared.view.lock().unwrap();
@@ -149,29 +195,39 @@ fn main() {
                 data,
             });
 
-            let strip = WebviewWindowBuilder::new(app, "strip", WebviewUrl::default())
-                .title("DachsTown")
-                .transparent(true)
-                .decorations(false)
-                .shadow(false)
-                .resizable(false)
-                .always_on_top(true)
-                .visible_on_all_workspaces(true)
-                .skip_taskbar(true)
-                .focusable(false)
-                .focused(false)
-                .visible(false)
-                .build()?;
-            strip.set_ignore_cursor_events(true)?;
-            #[cfg(target_os = "macos")]
-            fullscreen::stay_out(&strip)?;
+            let shared = app.state::<Shared>();
+            let options = shared.options.lock().unwrap().clone();
+            frame::open(app.handle(), &options, &shared.data)?;
 
             let app = app.handle().clone();
             std::thread::spawn(move || watch(&app, town));
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("DachsTown을 시작하지 못했습니다");
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == frame::WINDOW
+            {
+                api.prevent_close();
+                let shared = window.state::<Shared>();
+                let mut options = shared.options.lock().unwrap();
+                options.close_window();
+                options.save(&shared.data);
+                tray::mark(window.app_handle(), &options);
+                drop(options);
+                shared.wake.notify_one();
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("DachsTown을 시작하지 못했습니다")
+        .run(|_, event| {
+            // 모드를 빠르게 오가다 창이 잠깐 없어져도 끝내지 않는다. 종료 메뉴는 코드가 있다.
+            if let RunEvent::ExitRequested {
+                code: None, api, ..
+            } = event
+            {
+                api.prevent_exit();
+            }
+        });
 }
 
 #[cfg(test)]

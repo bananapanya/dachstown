@@ -39,5 +39,5 @@ export type View = {
   dogs: Session[];
   event: Disaster | null;
   pc: Pc | null;
-  options: { phase?: number; tour?: boolean; size: string; era: string; time: string; weather: string; pc: boolean; board: boolean };
+  options: { mode: string; phase?: number; tour?: boolean; size: string; era: string; time: string; weather: string; pc: boolean; board: boolean };
 };

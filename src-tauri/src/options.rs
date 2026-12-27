@@ -7,6 +7,12 @@ use std::{fs, path::Path};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
+    /// `bottom`, `top`, `window`.
+    pub mode: String,
+    /// 창을 닫으면 돌아갈 띠. `bottom`이나 `top`.
+    pub strip: String,
+    /// 창을 다른 창들 뒤에 깔아 둔다.
+    pub behind: bool,
     /// `small`, `medium`, `large`.
     pub size: String,
     pub tour: bool,
@@ -26,6 +32,9 @@ impl Default for Options {
     fn default() -> Self {
         let auto = || String::from("auto");
         Self {
+            mode: "bottom".into(),
+            strip: "bottom".into(),
+            behind: false,
             size: "small".into(),
             tour: false,
             era: auto(),
@@ -64,6 +73,12 @@ impl Options {
     /// 메뉴 항목 `<묶음>:<값>`을 반영한다.
     pub fn choose(&mut self, group: &str, value: &str) {
         match group {
+            "mode" => {
+                self.mode = value.into();
+                if !self.windowed() {
+                    self.strip = value.into();
+                }
+            }
             "size" => self.size = value.into(),
             "era" => self.era = value.into(),
             "time" => self.time = value.into(),
@@ -79,6 +94,15 @@ impl Options {
         }
     }
 
+    pub fn windowed(&self) -> bool {
+        self.mode == "window"
+    }
+
+    /// 창을 닫으면 앱을 끝내지 않고 전에 쓰던 띠로 돌아간다.
+    pub fn close_window(&mut self) {
+        self.mode = self.strip.clone();
+    }
+
     pub fn sky_rows(&self) -> u32 {
         match self.size.as_str() {
             "medium" => 44,
@@ -89,6 +113,7 @@ impl Options {
 
     pub fn chosen(&self, group: &str) -> &str {
         match group {
+            "mode" => &self.mode,
             "size" => &self.size,
             "era" => &self.era,
             "time" => &self.time,
@@ -105,6 +130,18 @@ impl Options {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn closing_the_window_returns_to_the_last_strip() {
+        let mut options = Options::default();
+        for strip in ["top", "bottom"] {
+            options.choose("mode", strip);
+            options.choose("mode", "window");
+            assert!(options.windowed());
+            options.close_window();
+            assert_eq!(options.chosen("mode"), strip);
+        }
+    }
+
     #[test]
     fn sky_height_changes_without_changing_agent_preferences() {
         let mut options = Options::default();
