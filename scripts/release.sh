@@ -1,12 +1,12 @@
 #!/bin/bash
 # GitHub 릴리스에 올릴 파일을 만든다. 공개는 하지 않고, 끝나면 공개하는 명령을 보여 준다.
-#   scripts/release.sh              CI가 이 커밋으로 만든 앱을 받아 서명하고 Apple 공증을 받는다.
-#   scripts/release.sh sign <노트>  업데이트 파일에 서명하고 latest.json을 만든다. 키의 암호를 묻는다.
-# 인증서와 공증 로그인은 키체인에, 업데이트 서명 키는 홈 폴더에 있다. 어느 것도 저장소에 두지 않는다.
+#   bash scripts/release.sh <릴리스 노트 파일>
+# CI가 이 커밋으로 만든 설치 파일을 받아, 앱과 DMG는 Apple 공증을 받고 업데이트 파일에는 업데이트 키로 서명한다.
+# 인증서, 공증 로그인, 업데이트 키는 모두 로그인 키체인에 있다. 어느 것도 저장소에 두지 않는다.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 profile="${NOTARY_PROFILE:-dachsniff}" # Apple 계정이 하나라 Dachsniff의 공증 로그인을 함께 쓴다.
-key="${UPDATE_KEY:-$HOME/.tauri/dachstown.key}"
+keychain=dachstown-update
 repo=bananapanya/dachstown
 
 fail() { echo "$1" >&2; exit 1; }
@@ -18,24 +18,18 @@ dmg="$files/DachsTown_${version}_universal.dmg"
 bundle="$files/DachsTown_${version}_universal.app.tar.gz"
 setup="$files/DachsTown_${version}_x64-setup.exe"
 
-if [ "${1:-}" = sign ]; then
-    notes="${2:-}"
-    [ -f "$notes" ] || fail "릴리스 노트 파일을 적어 주세요: scripts/release.sh sign <노트>"
-    [ -f "$bundle" ] && [ -f "$setup" ] || fail "먼저 scripts/release.sh로 파일을 만드세요."
-    # 앱 안의 공개 키와 짝이 아니면 설치된 앱이 업데이트를 모두 거절한다.
-    [ "$(cat "$key.pub")" = "$(conf plugins.updater.pubkey)" ] || fail "$key.pub이 tauri.conf.json의 pubkey와 다릅니다."
-    if [ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD+x}" ]; then
-        read -rsp "업데이트 키의 암호: " TAURI_SIGNING_PRIVATE_KEY_PASSWORD && echo
-        export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-    fi
-    for file in "$bundle" "$setup"; do
-        npx tauri signer sign --private-key-path "$key" --app-version "$version" "$file" > /dev/null
-    done
-    node scripts/latest.mjs "$files" "$notes"
-    ls -lh "$files"
-    echo "공개하려면: gh release create v$version -R $repo --target $(cat "$work/commit") --title \"DachsTown $version\" --notes-file \"$notes\" \"$dmg\" \"$setup\" \"$bundle\" \"$files/latest.json\""
-    exit
-fi
+notes="${1:-}"
+[ -f "$notes" ] || fail "릴리스 노트 파일을 적어 주세요: bash scripts/release.sh <노트>"
+secret() {
+    security find-generic-password -s "$keychain" -a "$1" -w 2> /dev/null \
+        || fail "키체인의 $keychain에 $1 항목이 없습니다. README의 릴리스를 보세요."
+}
+sign() {
+    TAURI_SIGNING_PRIVATE_KEY="$update_key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$update_password" \
+        npx tauri signer sign --app-version "$version" "$1" > /dev/null
+}
+update_key="$(secret key)"
+update_password="$(secret password)"
 
 commit="$(git rev-parse HEAD)"
 run="$(gh run list -R $repo --workflow build.yml --commit "$commit" --status success --limit 1 --json databaseId --jq '.[].databaseId')"
@@ -53,10 +47,10 @@ notarize() {
 
 [ ! -e "$work" ] || mv "$work" "$work-$(date +%Y%m%d%H%M%S)"
 mkdir -p "$files" "$work/disk"
-echo "$commit" > "$work/commit"
 gh run download "$run" -R $repo --name DachsTown-windows --dir "$files"
 gh run download "$run" -R $repo --name DachsTown-macos --dir "$work/ci"
 [ -f "$setup" ] || fail "CI가 만든 Windows 설치 파일의 버전이 $version이 아닙니다."
+sign "$setup"
 
 # CI가 만든 DMG를 고쳐 쓸 수 있게 바꿔, 창 모양은 두고 앱만 서명한 것으로 갈아 끼운다.
 hdiutil convert -quiet "$work/ci/${dmg##*/}" -format UDRW -o "$work/edit.dmg"
@@ -77,6 +71,7 @@ spctl --assess --type execute "$app"
 
 # 공증 결과를 붙인 앱으로 업데이트 파일과 DMG를 만든다.
 COPYFILE_DISABLE=1 tar --no-xattrs -czf "$bundle" -C "$work" DachsTown.app
+sign "$bundle"
 ditto "$app" "$work/disk/DachsTown.app"
 codesign --verify --deep --strict "$work/disk/DachsTown.app"
 hdiutil detach -quiet "$work/disk"
@@ -85,5 +80,6 @@ codesign --sign "$identity" --timestamp "$dmg"
 notarize "$dmg"
 xcrun stapler staple -q "$dmg"
 spctl --assess --type open --context context:primary-signature "$dmg"
+node scripts/latest.mjs "$files" "$notes"
 ls -lh "$files"
-echo "다음: scripts/release.sh sign <노트>"
+echo "공개하려면: gh release create v$version -R $repo --target $commit --title \"DachsTown $version\" --notes-file \"$notes\" \"$dmg\" \"$setup\" \"$bundle\" \"$files/latest.json\""

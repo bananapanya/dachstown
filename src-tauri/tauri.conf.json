@@ -16,7 +16,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENFMzlFNDc4QTdDQkM4M0YKUldRL3lNdW5lT1E1em1sSHBmN0FzY3VoT3hycGpIczc1Vy83bnpCb1pEYnB0VHBBOTB4bEkreU4K",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDEzNTE3MjM2N0IwOTNCRTQKUldUa093bDdObkpSRXkwL0EyV2NId1FHY0tIMXo2QSsyOGc5VGU4MUdJYmVZSHJtZXR3dmRBRkcK",
       "endpoints": ["https://github.com/bananapanya/dachstown/releases/latest/download/latest.json"],
       "requireSignedVersion": true,
       "windows": { "installMode": "passive" }
