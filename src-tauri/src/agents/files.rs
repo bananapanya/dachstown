@@ -214,18 +214,23 @@ fn modified(path: &Path) -> Option<i64> {
     Some(at.as_millis() as i64)
 }
 
+/// 직접 부른 서브에이전트는 `subagents/`에, 워크플로가 부른 것은 `subagents/workflows/<실행>/`에 있다.
 fn pups(record: &Path) -> u32 {
     let now = SystemTime::now();
-    fs::read_dir(record.with_extension("").join("subagents"))
-        .map(|entries| {
-            entries
-                .flatten()
-                .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
-                .filter_map(|e| e.metadata().ok()?.modified().ok())
-                .filter(|at| now.duration_since(*at).is_ok_and(|age| age < PUP_AGE))
-                .count() as u32
+    let folder = record.with_extension("").join("subagents");
+    let mut folders = entries(&folder.join("workflows"));
+    folders.push(folder);
+    folders
+        .iter()
+        .flat_map(|folder| entries(folder))
+        .filter(|path| {
+            // 워크플로 폴더에는 진행을 적는 `journal.jsonl`도 있다.
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            name.starts_with("agent-") && name.ends_with(".jsonl")
         })
-        .unwrap_or(0)
+        .filter_map(|path| changed(&path))
+        .filter(|at| now.duration_since(*at).is_ok_and(|age| age < PUP_AGE))
+        .count() as u32
 }
 
 /// Codex는 `File::try_lock`으로 잠근다. 같은 방법으로 공유 잠금을 청하면 잡혀 있을 때 실패한다.
@@ -358,6 +363,10 @@ mod tests {
         temp.put("claude/projects/p/live-1.jsonl", "{}\n");
         temp.put("claude/projects/p/live-1/subagents/agent-x.jsonl", "{}\n");
         temp.put("claude/projects/p/live-1/subagents/agent-x.meta.json", "{}");
+        let run = "claude/projects/p/live-1/subagents/workflows/wf_1";
+        temp.put(&format!("{run}/agent-y.jsonl"), "{}\n");
+        temp.put(&format!("{run}/agent-z.jsonl"), "{}\n");
+        temp.put(&format!("{run}/journal.jsonl"), "{}\n");
         let id = "01999999-aaaa-7bbb-8ccc-0123456789ab";
         let lock = temp.put(&format!("codex/thread-writer-locks/{id}.lock"), "");
         temp.put(
@@ -367,7 +376,7 @@ mod tests {
         let mut folders = Folders::new(temp.0.join("claude"), temp.0.join("codex"));
         let live = folders.live();
         assert_eq!(live.len(), 1);
-        assert_eq!((live[0].status, live[0].pups), (Status::Busy, 1));
+        assert_eq!((live[0].status, live[0].pups), (Status::Busy, 3));
         assert!(live[0].record.is_some());
 
         let writer = fs::File::open(&lock).unwrap();

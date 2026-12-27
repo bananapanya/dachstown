@@ -32,6 +32,42 @@ pub fn command(input: &Value) -> Option<String> {
     }
 }
 
+/// 자바스크립트에서 `key: "…"`로 적힌 글들. 변수나 계산한 값은 담지 않는다.
+pub fn literals(source: &str, key: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (at, _) in source.match_indices(key) {
+        let before = source[..at].chars().next_back();
+        if before.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '$' | '.')) {
+            continue;
+        }
+        let rest = source[at + key.len()..].trim_start_matches(['"', '\'']);
+        let Some(value) = rest.trim_start().strip_prefix(':') else {
+            continue;
+        };
+        let mut chars = value.trim_start().chars();
+        let Some(open @ ('"' | '\'' | '`')) = chars.next() else {
+            continue;
+        };
+        let mut text = String::new();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => match chars.next() {
+                    Some('n') => text.push('\n'),
+                    Some('t') => text.push('\t'),
+                    Some('\n') | None => {}
+                    Some(c) => text.push(c),
+                },
+                c if c == open => {
+                    found.push(text);
+                    break;
+                }
+                c => text.push(c),
+            }
+        }
+    }
+    found
+}
+
 /// 히어독이 끝나는 낱말들. `<<<`와 숫자 시프트는 히어독이 아니다.
 fn delimiters(line: &str) -> Vec<&str> {
     let mut found = Vec::new();
@@ -282,6 +318,16 @@ mod tests {
         ] {
             assert!(!reads(&split(text)), "{text}");
         }
+    }
+
+    #[test]
+    fn finds_text_written_in_a_script() {
+        let source = r#"f({cmd: "a \"b\"\n c", "cmd" : `git log
+${x}`}); g({cmd, xcmd: "no", o.cmd: "no", cmd: list[0]}); h({cmd:'it\'s'}); cmd: "끝이 없는"#;
+        assert_eq!(
+            literals(source, "cmd"),
+            ["a \"b\"\n c", "git log\n${x}", "it's"]
+        );
     }
 
     #[test]

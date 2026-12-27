@@ -3,7 +3,7 @@
 
 use super::{Facts, Reading, Spot, parse_time, shell, valid_id};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[derive(Deserialize)]
 struct Line {
@@ -22,6 +22,8 @@ struct Payload {
     root_turn_id: Option<String>,
     call_id: Option<String>,
     arguments: Option<Value>,
+    /// `exec`는 도구를 부르는 자바스크립트를 여기에 적는다.
+    input: Option<Value>,
     output: Option<Value>,
     exit_code: Option<i64>,
     item: Option<Item>,
@@ -34,6 +36,11 @@ struct Item {
     #[serde(rename = "type")]
     kind: Option<String>,
     status: Option<String>,
+    // 종류마다 모양이 다를 수 있어 펼치지 않고 둔다. 하나라도 어긋나면 줄 전체를 잃는다.
+    id: Option<Value>,
+    command: Option<Value>,
+    exit_code: Option<Value>,
+    aggregated_output: Option<Value>,
 }
 
 /// `rollout-<시각>-<UUID>.jsonl`에서 세션 ID.
@@ -52,6 +59,35 @@ fn spot(tool: &str) -> Spot {
         "spawn_agent" | "send_input" | "wait_agent" => Spot::Play,
         _ => Spot::Plaza,
     }
+}
+
+/// `exec`에 적힌 자바스크립트가 하는 일. `tools.<이름>(…)`으로 부르는 도구 가운데 읽기가 아닌 첫 일을 고른다.
+fn script(source: &str) -> Spot {
+    let commands = shell::literals(source, "cmd");
+    let called = source.split("tools.").skip(1).map(|rest| {
+        let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+        &rest[..end.unwrap_or(rest.len())]
+    });
+    // 변수에 담긴 명령은 무엇인지 알 수 없어 읽기로 치지 않는다.
+    let known = source.matches("tools.exec_command").count() == commands.len();
+    let looks = known
+        && commands
+            .iter()
+            .all(|text| shell::reads(&shell::split(text)));
+    let mut found = None;
+    for name in called {
+        let spot = match name {
+            "exec_command" if looks => Spot::Read,
+            // 고친 파일은 `FileChange`가 따로 센다.
+            "apply_patch" => continue,
+            _ => spot(name),
+        };
+        if spot != Spot::Read {
+            return spot;
+        }
+        found = Some(spot);
+    }
+    found.unwrap_or(Spot::Run)
 }
 
 pub fn line(bytes: &[u8], reading: &mut Reading, facts: &mut Facts) {
@@ -97,11 +133,27 @@ pub fn line(bytes: &[u8], reading: &mut Reading, facts: &mut Facts) {
                 Some("completed") => facts.push((at, reading.result(None, false))),
                 _ => {}
             }
+            // `function_call`로 부른 명령은 그 결과에서 확인한다. `exec` 속의 명령은 여기에만 남는다.
+            if item.kind.as_deref() == Some("CommandExecution") && reading.pending.is_empty() {
+                let command = json!({ "command": item.command });
+                let commands = shell::split(&shell::command(&command).unwrap_or_default());
+                let text = |value: &Option<Value>| {
+                    value.as_ref().and_then(Value::as_str).map(str::to_owned)
+                };
+                let id = text(&item.id);
+                reading.watch(id.as_deref(), &commands);
+                let ok = item.exit_code.and_then(|code| code.as_i64()) == Some(0);
+                let output = text(&item.aggregated_output).unwrap_or_default();
+                reading.resolve(id.as_deref(), ok, &output, at);
+            }
         }
         ("response_item", "function_call" | "custom_tool_call") => {
             let name = payload.name.as_deref().unwrap_or_default();
             let mut spot = spot(name);
-            if matches!(name, "exec_command" | "shell" | "shell_command" | "exec") {
+            let source = payload.input.as_ref().and_then(Value::as_str);
+            if let ("exec", Some(source)) = (name, source) {
+                spot = script(source);
+            } else if matches!(name, "exec_command" | "shell" | "shell_command" | "exec") {
                 let command = payload.arguments.as_ref().and_then(shell::command);
                 let commands = shell::split(&command.unwrap_or_default());
                 if shell::reads(&commands) {
@@ -148,7 +200,7 @@ pub fn line(bytes: &[u8], reading: &mut Reading, facts: &mut Facts) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Fact, hash};
+    use super::super::{Fact, Milestone, hash};
     use super::*;
 
     fn run(lines: &[&str]) -> (Reading, Vec<Fact>) {
@@ -188,6 +240,70 @@ mod tests {
         assert_eq!(run(&[called, START, CALL, DONE]).1, [Fact::Tool(Spot::Run)]);
         let own = r#"{"type":"session_meta","payload":{"source":"vscode"}}"#;
         assert!(!run(&[own]).0.side);
+    }
+
+    #[test]
+    fn tells_what_a_script_does() {
+        for (source, expected) in [
+            (
+                r#"const r = await tools.exec_command({cmd:"cat a.rs"}); text(r.output)"#,
+                Spot::Read,
+            ),
+            (
+                "await tools.exec_command({ cmd: `cd x && rg -n 'a' src | head`, workdir: d })",
+                Spot::Read,
+            ),
+            (
+                "tools.exec_command({cmd:'ls'}); tools.view_image({path:'a.png'})",
+                Spot::Read,
+            ),
+            (
+                "tools.exec_command({cmd:'ls'}); tools.exec_command({cmd:'cargo test'})",
+                Spot::Run,
+            ),
+            (
+                "for (const cmd of list) await tools.exec_command({cmd})",
+                Spot::Run,
+            ),
+            ("tools.view_image({path:'a.png'})", Spot::Read),
+            ("tools.write_stdin({session_id: 1, chars: ''})", Spot::Run),
+            ("tools.image_gen__imagegen({prompt:'x'})", Spot::Plaza),
+            ("tools.apply_patch(patch)", Spot::Run),
+            ("text(1)", Spot::Run),
+        ] {
+            let call = json!({"type":"response_item","payload":
+                {"type":"custom_tool_call","call_id":"c","name":"exec","input":source}});
+            assert_eq!(
+                run(&[&call.to_string()]).1,
+                [Fact::Tool(expected)],
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn celebrates_git_run_inside_a_script() {
+        let done = |id: &str, script: &str, code: i64, output: &str| {
+            json!({"type":"event_msg","timestamp":"2026-12-27T00:00:00.000Z","payload":
+                {"type":"item_completed","item":{"type":"CommandExecution","id":id,
+                 "command":["/bin/zsh","-lc",script],"exit_code":code,
+                 "status":if code == 0 {"completed"} else {"failed"},"aggregated_output":output}}})
+            .to_string()
+        };
+        let commit = done("exec-1", "git add -A && git commit -qm secret", 0, "");
+        let push = done("exec-2", "git push", 0, "");
+        let failed = done("exec-3", "git push", 1, "error: failed to push some refs");
+        let (reading, _) = run(&[
+            START,
+            &commit,
+            &commit,
+            &push,
+            &failed,
+            &done("exec-4", "ls", 0, ""),
+        ]);
+        let kinds: Vec<_> = reading.notices.iter().map(|n| n.kind).collect();
+        assert_eq!(kinds, [Milestone::Commit, Milestone::Push]);
+        assert!(reading.pending.is_empty());
     }
 
     #[test]

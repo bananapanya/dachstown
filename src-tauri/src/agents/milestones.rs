@@ -39,9 +39,49 @@ fn announces_commit(line: &str) -> bool {
         .is_some_and(|(_, id)| id.len() >= 7 && id.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+/// `   1a2b3c4..5d6e7f8  main -> main`이나 `* [new branch]  main -> main`처럼 바뀐 브랜치를 알리는 줄.
+fn moves_branch(line: &str) -> bool {
+    let line = line
+        .trim_start()
+        .trim_start_matches(['*', '+'])
+        .trim_start();
+    let id = |text: &str| text.len() >= 7 && text.bytes().all(|b| b.is_ascii_hexdigit());
+    line.contains(" -> ")
+        && (line.starts_with("[new ")
+            || line
+                .split_whitespace()
+                .next()
+                .and_then(|range| range.split_once(".."))
+                .is_some_and(|(from, to)| id(from) && id(to.trim_start_matches('.'))))
+}
+
+/// git이 푸시를 알리는 `To <원격>` 아래에 바뀐 브랜치가 있고 거절된 것은 없다.
+/// `git pull`도 같은 줄을 쓰지만 `From <원격>` 아래에 적는다.
+fn announces_push(output: &str) -> bool {
+    let mut moved = None;
+    for line in output.lines() {
+        if line.starts_with("To ") || line.starts_with("From ") {
+            if moved == Some(true) {
+                return true;
+            }
+            moved = line.starts_with("To ").then_some(false);
+        } else if line.contains("rejected]") {
+            moved = None;
+        } else if moved.is_some() && moves_branch(line) {
+            moved = Some(true);
+        }
+    }
+    moved == Some(true)
+}
+
 /// 여러 명령을 이으면 종료 코드가 git의 것이 아닐 수 있어 출력도 본다.
 fn succeeded(kind: Milestone, ok: bool, output: &str) -> bool {
-    if kind == Milestone::Commit && output.lines().any(announces_commit) {
+    // git이 성공을 알렸으면 이어진 다른 명령의 오류는 상관없다.
+    let announced = match kind {
+        Milestone::Commit => output.lines().any(announces_commit),
+        _ => announces_push(output),
+    };
+    if announced {
         return true;
     }
     let undone: &[&str] = match kind {
@@ -154,6 +194,36 @@ mod tests {
         // 커밋은 됐는데 푸시가 막혔다.
         let both = "[main 1a2b3c4] Fix\n ! [rejected] main -> main\nerror: failed to push";
         assert!(succeeded(Commit, false, both) && !succeeded(Push, false, both));
+        // 푸시한 뒤에 이은 명령이 틀렸다.
+        let pushed = "To github.com:a/b.git\n   1a2b3c4..5d6e7f8  main -> main\n";
+        for after in ["error: no such file", "fatal: bad revision", ""] {
+            assert!(succeeded(Push, false, &format!("{pushed}{after}")));
+        }
+        assert!(succeeded(
+            Push,
+            false,
+            "To x\n * [new branch]      a -> a\nerror: x"
+        ));
+        assert!(succeeded(
+            Push,
+            false,
+            "To x\n + 1a2b3c4...5d6e7f8 a -> a (forced update)"
+        ));
+        // 거절된 뒤 받아 와서 다시 밀었다.
+        let refused = "To x\n ! [rejected] main -> main (fetch first)\nerror: failed to push\n";
+        let fetched = "From x\n   1a2b3c4..5d6e7f8  main -> origin/main\n";
+        assert!(succeeded(
+            Push,
+            true,
+            &format!("{refused}{fetched}{pushed}")
+        ));
+        assert!(!succeeded(Push, false, &format!("{fetched}{refused}")));
+        assert!(!succeeded(Push, false, fetched));
+        assert!(!succeeded(
+            Push,
+            false,
+            "To x\n   1a2b3c4..5d6e7f8  a -> a\n ! [rejected] b -> b"
+        ));
         assert!(!announces_commit("[1/4] step") && !announces_commit("[main] x"));
     }
 
