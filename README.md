@@ -98,14 +98,16 @@ npx tauri build --bundles nsis
 
 ### 릴리스
 
-`package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`의 버전을 올려 `main`에 넣고 주석 태그를 올립니다. 태그 메시지가 릴리스 노트가 됩니다.
+`package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`의 버전을 올려 `main`에 푸시하고 CI가 통과하기를 기다린 뒤, 인증서가 있는 Mac에서 실행합니다.
 
 ```
-git tag -a v0.1.0
-git push origin v0.1.0
+scripts/release.sh
+scripts/release.sh sign notes.md
 ```
 
-`release.yml`이 서명하고 공증한 설치 파일과 `latest.json`을 초안 릴리스로 올립니다. 확인하고 공개하면 켜져 있는 앱들이 업데이트를 받기 시작합니다. 필요한 저장소 시크릿은 `release.yml` 머리말에 있습니다. 업데이트 서명 키를 잃으면 이미 설치된 앱은 새 버전을 받을 수 없습니다.
+첫 번째는 CI가 그 커밋으로 만든 설치 파일을 받아 앱과 DMG를 서명하고 Apple 공증을 받습니다. 두 번째는 릴리스 노트 파일을 받아 업데이트 파일에 서명하고 `latest.json`을 만듭니다. 마지막에 나오는 `gh release create` 명령을 실행하면 공개되고, 켜져 있는 앱들이 업데이트를 받기 시작합니다.
+
+Apple 인증서와 공증 로그인은 키체인에서, 업데이트 서명 키는 `~/.tauri/dachstown.key`에서 읽습니다. 업데이트 서명 키나 암호를 잃으면 이미 설치된 앱은 새 버전을 받을 수 없으니 따로 백업해 둡니다.
 
 ## 라이선스
 
