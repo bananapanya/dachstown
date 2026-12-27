@@ -231,7 +231,7 @@ mod tests {
     fn catch_up(ledger: &mut Ledger, path: &std::path::Path) {
         let mut facts = Vec::new();
         let reading = ledger.files.entry("f".into()).or_default();
-        while read(Program::Claude, path, reading, &mut facts) {}
+        read(Program::Claude, path, reading, &mut facts);
         ledger.count(&facts);
     }
 

@@ -116,7 +116,7 @@ export class EuropeLand extends Land<Art & Scenery> {
         const edge = height(x + 2) - height(x) > -0.1;
         for (let y = GY - h; y < GY; y++) {
           const down = Math.floor(((y - GY + h) / base) * 4 + BAYER[(y % 4) * 4 + (x % 4)] * 0.9);
-          this.put(x, y, ...(y < GY - h + 2 && edge ? light : shades[Math.min(4, down)]), 1);
+          this.put(x, y, y < GY - h + 2 && edge ? light : shades[Math.min(4, down)], 1);
         }
       }
     }
@@ -127,7 +127,7 @@ export class EuropeLand extends Land<Art & Scenery> {
     const [line, far, spark] = ["d3ebef", "8fcbdc", "b9e2ea"].map(rgb);
     for (let y = GY - SEA; y < GY; y++)
       for (let x = Math.floor(this.shore - 20); x < this.width; x++)
-        this.put(x, y, ...(y === GY - SEA ? line : noise(x >> 1, y, 415) < 0.12 ? spark : far), 1);
+        this.put(x, y, y === GY - SEA ? line : noise(x >> 1, y, 415) < 0.12 ? spark : far, 1);
   }
 
   /** 마을 뒤로 물러나는 들판. 작은 나무와 집이 흩어져 있다. */
@@ -142,7 +142,7 @@ export class EuropeLand extends Land<Art & Scenery> {
       for (let y = GY - h; y < GY; y++) {
         // 들판의 결은 완만하게 비스듬하다.
         const tone = Math.floor(((y - GY + h) / 10) * 3.2 + noise(Math.floor((x + y * 9) / 34), Math.floor((y - GY + h) / 3), 416) * 1.3);
-        this.put(x, y, ...green[Math.min(3, tone)], 1);
+        this.put(x, y, green[Math.min(3, tone)], 1);
       }
     }
     const homes = { camp: 0, village: 0.12, medieval: 0.25, capital: 0.4 }[id] ?? 0.4;
@@ -154,9 +154,9 @@ export class EuropeLand extends Land<Art & Scenery> {
       if (kind < homes) {
         const roof = roofs[Math.floor(noise(n, 4, 417) * 2.99)];
         for (let i = 0; i < 6; i++) {
-          for (let j = 1; j <= 3; j++) this.put(x + i, foot - j, ...(i < 4 ? wall : side), 1);
-          if (i > 0 && i < 5) this.put(x + i, foot - 5, ...roof, 1);
-          this.put(x + i, foot - 4, ...roof, 1);
+          for (let j = 1; j <= 3; j++) this.put(x + i, foot - j, i < 4 ? wall : side, 1);
+          if (i > 0 && i < 5) this.put(x + i, foot - 5, roof, 1);
+          this.put(x + i, foot - 4, roof, 1);
         }
         const at = (foot - 2) * this.width + x + 2;
         this.lit.set(window, at * 3);
@@ -164,7 +164,7 @@ export class EuropeLand extends Land<Art & Scenery> {
       } else if (kind < homes + 0.42) {
         const tall = 3 + Math.floor(noise(n, 4, 417) * 2.99);
         for (let j = 0; j < tall; j++)
-          for (let i = -1; i <= 1; i++) if (i === 0 || (j > 0 && j < tall - 1)) this.put(x + i, foot - 1 - j, ...(i > 0 || j < 2 ? shade : leaf), 1);
+          for (let i = -1; i <= 1; i++) if (i === 0 || (j > 0 && j < tall - 1)) this.put(x + i, foot - 1 - j, i > 0 || j < 2 ? shade : leaf, 1);
       }
     }
   }
@@ -180,7 +180,7 @@ export class EuropeLand extends Land<Art & Scenery> {
         for (let i = 0; i < 7; i++)
           for (let y = top; y <= GY + d; y++) {
             const tone = i === 6 || y === GY + d ? 0 : y === top ? 3 : i === 1 || i === 4 ? 1 : 2;
-            this.put(left + i, y, ...plank[tone]);
+            this.put(left + i, y, plank[tone]);
           }
       }
     };
@@ -202,7 +202,7 @@ export class EuropeLand extends Land<Art & Scenery> {
       const door = x + (p.w >> 1);
       const road = this.road(door)[0];
       for (let j = lane + 1; j < road; j++)
-        for (let i = -1; i <= 1 + Math.floor(j / 6); i++) this.put(door + i + Math.floor(j * 0.7), GY + j, ...plank[i === -1 ? 1 : 2], Kind.Floor);
+        for (let i = -1; i <= 1 + Math.floor(j / 6); i++) this.put(door + i + Math.floor(j * 0.7), GY + j, plank[i === -1 ? 1 : 2], Kind.Floor);
     }
   }
   /** 산 위 철도와 아래 차도를 분리한다. 열차가 지나가는 높이는 main과 공유한다. */
@@ -220,7 +220,7 @@ export class EuropeLand extends Land<Art & Scenery> {
       "77adbd",
     ].map(rgb);
     const rect = (x: number, top: number, w: number, h: number, c: Rgb) => {
-      for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) this.put(x + i, y + top + j, ...c);
+      for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) this.put(x + i, y + top + j, c);
     };
     // 층암과 터널의 석조 아치.
     for (let i = -18; i <= 17; i++) {
@@ -293,7 +293,7 @@ export class EuropeLand extends Land<Art & Scenery> {
           for (let i = -w; i <= w; i++) {
             if (Math.abs(i) === w && j > 4 && noise(x + i, j, 517) < 0.25) continue;
             const tone = layer * 2 + (i > 0 ? 1 : 0) + (j % 4 === 0 ? 1 : 0);
-            this.put(x + i, y - h + j, ...woods[tone], layer ? Kind.Thing : Kind.Far);
+            this.put(x + i, y - h + j, woods[tone], layer ? Kind.Thing : Kind.Far);
           }
         }
       }
@@ -305,7 +305,7 @@ export class EuropeLand extends Land<Art & Scenery> {
         for (let j = 0; j < h; j++) {
           const grain = noise(x >> 2, j >> 1, 518);
           const tone = Math.min(4, layer + Math.floor((j + grain * 3) / 4));
-          this.put(x, GY - h + j, ...meadows[tone], Kind.Grass);
+          this.put(x, GY - h + j, meadows[tone], Kind.Grass);
         }
       }
     }
@@ -325,7 +325,7 @@ export class EuropeLand extends Land<Art & Scenery> {
         let tone = d === 0 ? 4 : d === 1 ? 0 : d === rise + 1 ? 4 : seam ? 3 : d % 2 ? 2 : 1;
         if (stair) tone = d % 2 ? 2 : 0;
         if (!stone) tone = Math.min(4, Math.floor(d / 4 + noise((x + i) >> 2, d >> 1, 519) * 2) + (d < 2 ? 2 : 0));
-        this.put(x + i, GY - rise + d, ...colors[tone], stone ? Kind.Thing : Kind.Grass);
+        this.put(x + i, GY - rise + d, colors[tone], stone ? Kind.Thing : Kind.Grass);
       }
     }
   }
@@ -423,12 +423,12 @@ export class EuropeLand extends Land<Art & Scenery> {
             }
           }
         }
-        this.put(x, y, ...p, depth);
+        this.put(x, y, p, depth);
       }
       const paved = harbour && x > from && x < to;
       if (x > 150 && x < this.shore - 12 && !paved && noise(x, 0, 412) < 0.25) {
-        this.put(x, GY - 1, ...grass[x % 3 ? 0 : 1]);
-        if (noise(x, 1, 412) < 0.35) this.put(x, GY - 2, ...flowers[Math.floor(noise(x, 2, 412) * 3.99)]);
+        this.put(x, GY - 1, grass[x % 3 ? 0 : 1]);
+        if (noise(x, 1, 412) < 0.35) this.put(x, GY - 2, flowers[Math.floor(noise(x, 2, 412) * 3.99)]);
       }
     }
     this.alleys(dirt);
@@ -446,7 +446,7 @@ export class EuropeLand extends Land<Art & Scenery> {
       for (let d = lane; d < end; d++) {
         const middle = door + clamp((plaza - door) / 60, -1, 1) * (d - lane) * 0.7 + Math.sin(d * 0.8 + p.x) * 0.6;
         const half = 0.8 + (d + 4) * 0.13;
-        for (let i = Math.ceil(middle - half); i <= middle + half; i++) this.put(i, GY + d, ...dirt[noise(i >> 1, d, 422) < 0.2 ? 2 : 1], Kind.Floor);
+        for (let i = Math.ceil(middle - half); i <= middle + half; i++) this.put(i, GY + d, dirt[noise(i >> 1, d, 422) < 0.2 ? 2 : 1], Kind.Floor);
       }
     }
   }
@@ -459,7 +459,7 @@ export class EuropeLand extends Land<Art & Scenery> {
     const [cx, cy, rx, ry] = [58, 14, 30, 6];
     for (let d = 0; d < cy - ry + 1; d++)
       for (let i = -1; i < 5; i++)
-        this.put(65 + i - (d >> 2), GY + d, ...(i < 0 || i > 3 ? bank : (i + d) % 3 ? shallow : shine), i < 0 || i > 3 ? Kind.Grass : Kind.Water);
+        this.put(65 + i - (d >> 2), GY + d, i < 0 || i > 3 ? bank : (i + d) % 3 ? shallow : shine, i < 0 || i > 3 ? Kind.Grass : Kind.Water);
     for (let y = -ry - 1; y <= ry + 1; y++)
       for (let x = -rx - 4; x <= rx + 4; x++) {
         const far = (x / rx) ** 2 + (y / ry) ** 2 + (noise((x + 60) >> 2, y + 9, 426) - 0.5) * 0.18;
@@ -467,7 +467,7 @@ export class EuropeLand extends Land<Art & Scenery> {
         this.put(
           cx + x,
           GY + cy + y,
-          ...(far > 1 ? bank : noise((x + 60) >> 2, y + 9, 427) < 0.1 ? shine : far > 0.6 || y < -2 ? shallow : water),
+          far > 1 ? bank : noise((x + 60) >> 2, y + 9, 427) < 0.1 ? shine : far > 0.6 || y < -2 ? shallow : water,
           far > 1 ? Kind.Grass : Kind.Water,
         );
       }
@@ -482,13 +482,13 @@ export class EuropeLand extends Land<Art & Scenery> {
       const fruit = rgb(color);
       const left = from + 26 + n * 50;
       for (let d = 18; d < 25; d++)
-        for (let i = 0; i < 42; i++) this.put(left + i - (d >> 1), GY + d, ...((d - 18) % 4 === 3 ? furrow : soil), Kind.Grass);
+        for (let i = 0; i < 42; i++) this.put(left + i - (d >> 1), GY + d, (d - 18) % 4 === 3 ? furrow : soil, Kind.Grass);
       for (let row = 0; row < 2; row++)
         for (let i = 2 + (row % 2) * 2; i < 40; i += gap) {
           const [x, y] = [left + i - ((19 + row * 4) >> 1), GY + 20 + row * 4];
-          for (let j = 0; j < tall; j++) for (let k = -1; k <= 1; k++) if (k === 0 || j === 0) this.put(x + k, y - j, ...(k > 0 ? leaf : tip));
-          this.put(x, y - tall + (n ? 1 : 0), ...fruit);
-          if (n) this.put(x + 1, y - tall + 1, ...fruit);
+          for (let j = 0; j < tall; j++) for (let k = -1; k <= 1; k++) if (k === 0 || j === 0) this.put(x + k, y - j, k > 0 ? leaf : tip);
+          this.put(x, y - tall + (n ? 1 : 0), fruit);
+          if (n) this.put(x + 1, y - tall + 1, fruit);
         }
     });
     const [post, rail, dark] = ["b98a58", "d6ab74", "80593a"].map(rgb);
@@ -500,10 +500,10 @@ export class EuropeLand extends Land<Art & Scenery> {
         const n = (x - Math.floor(a)) % 9;
         // 눈이 위쪽을 덮어도 보이게 두 줄로 그린다.
         for (const d of [2, 5]) {
-          this.put(x, GY + top + d, ...rail);
-          this.put(x, GY + top + d + 1, ...dark);
+          this.put(x, GY + top + d, rail);
+          this.put(x, GY + top + d + 1, dark);
         }
-        if (n < 2) for (let d = 0; d < 8; d++) this.put(x, GY + top + d, ...(n ? dark : post));
+        if (n < 2) for (let d = 0; d < 8; d++) this.put(x, GY + top + d, n ? dark : post);
       }
     }
   }
@@ -533,7 +533,7 @@ export class EuropeLand extends Land<Art & Scenery> {
     for (const [x, d, h] of trees) {
       if (noise(x, 0, 531) < this.ruin) continue;
       const foot = GY + d;
-      const draw = (u: number, v: number, color: Rgb) => this.put(u, v, ...color, Kind.Canopy);
+      const draw = (u: number, v: number, color: Rgb) => this.put(u, v, color, Kind.Canopy);
       for (let j = 0; j < h * 0.68; j++) {
         for (let i = -1; i <= 2; i++) draw(x + i, foot - j, trunk[i < 0 ? 0 : i === 0 ? 1 : 2]);
         if (j > h * 0.25) {
@@ -585,7 +585,7 @@ export class EuropeLand extends Land<Art & Scenery> {
       for (let j = 0; j < h; j++) {
         const deep = h - 1 - j;
         const tone = (deep < 1 ? 0 : deep < 3 ? 1 : deep < 6 ? 2 : 3) + (noise(x >> 1, j >> 1, 424) < 0.25 ? 1 : 0);
-        this.put(x, H - 1 - j, ...leaves[Math.min(3, tone)]);
+        this.put(x, H - 1 - j, leaves[Math.min(3, tone)]);
       }
       if (!room) continue;
       if (h > 3 && noise(x, 2, 423) < 0.07) {
@@ -597,10 +597,10 @@ export class EuropeLand extends Land<Art & Scenery> {
           [0, 1],
           [1, 1],
         ])
-          this.put(x + i, y + j, ...petal);
+          this.put(x + i, y + j, petal);
       } else if (h <= 0 && noise(x, 5, 423) < 0.3) {
         const tall = 1 + Math.floor(noise(x, 6, 423) * 3.5);
-        for (let j = 0; j < tall; j++) this.put(x + (j > 1 ? 1 : 0), H - 1 - j, ...leaves[j === tall - 1 ? 0 : 1]);
+        for (let j = 0; j < tall; j++) this.put(x + (j > 1 ? 1 : 0), H - 1 - j, leaves[j === tall - 1 ? 0 : 1]);
       }
     }
   }

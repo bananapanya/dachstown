@@ -187,7 +187,7 @@ impl Town {
                 .get(&files::key(&path))
                 .cloned()
                 .unwrap_or_default();
-            while files::read(program, &path, &mut reading, &mut facts) {}
+            files::read(program, &path, &mut reading, &mut facts);
             self.ledger.files.insert(files::key(&path), reading);
             self.ledger.count(&facts);
             self.handle_hazards(hash(&files::key(&path)), &facts, options, now);

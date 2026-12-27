@@ -109,25 +109,36 @@ export function driftingLeaves(ctx: CanvasRenderingContext2D, land: Land, now: n
   ctx.restore();
 }
 
+const css = (c: number[]) => "rgb(" + c.map(Math.round).join(",") + ")";
+/** 높은 하늘의 줄마다 칠할 색. 빛이나 하늘 높이가 바뀔 때만 새로 만든다. */
+let rows: string[] = [];
+let painted: Light | null = null;
+
 export function upperSky(ctx: CanvasRenderingContext2D, land: Land, light: Light, weather: Weather, now: number) {
   const h = land.extra;
   if (!h) return;
   ctx.save();
   const wet = weather === "rain" || weather === "snow";
-  const color = wet || light.gloom > 0.5 ? light.cloud[1] : light.top;
-  const css = (c: number[]) => "rgb(" + c.map(Math.round).join(",") + ")";
+  if (painted !== light || rows.length !== h) {
+    const color = wet || light.gloom > 0.5 ? light.cloud[1] : light.top;
+    rows = Array.from({ length: h }, (_, j) => {
+      const p = j / h;
+      return css(color.map((v, i) => v * (0.62 + 0.38 * p) + (1 - p) * i * 6));
+    });
+    painted = light;
+  }
   for (let j = 0; j < h; j++) {
     const p = j / h;
-    ctx.fillStyle = css(color.map((v, i) => v * (0.62 + 0.38 * p) + (1 - p) * i * 6));
+    ctx.fillStyle = rows[j];
     ctx.globalAlpha = land.solid ? 1 : 0.48 * Math.pow(p, 0.8);
     ctx.fillRect(0, j - h, land.width, 1);
   }
   ctx.globalAlpha = 0.9;
+  let last: number[] = [];
   paintOrb(light, wet, (x, y, c) => {
-    if (y < 0) {
-      ctx.fillStyle = css(c);
-      ctx.fillRect(x, y, 1, 1);
-    }
+    if (y >= 0) return;
+    if (c !== last) ctx.fillStyle = css((last = c));
+    ctx.fillRect(x, y, 1, 1);
   });
   for (let i = 0; i < land.width / 100; i++) {
     const x = Math.floor((noise(i, 1, 967) * land.width + now / (230 + 50 * (i % 4))) % (land.width + 140)) - 70;

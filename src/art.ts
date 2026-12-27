@@ -57,7 +57,7 @@ export type Art = Drawn & {
   /** 건물 그림의 픽셀. 시간과 부서진 정도에 따라 색을 직접 계산한다. */
   town: ImageData;
   /** 움직이는 것들의 그림. */
-  things: HTMLImageElement;
+  things: HTMLCanvasElement;
 };
 
 /** 종이 땅에서 앞으로 나온 도트. 승인을 기다리는 신호라 늘 보이는 앞쪽에 둔다. 찻길이 있으면 이쪽 인도다. */
@@ -76,11 +76,13 @@ export function noise(x: number, y: number, k = 0) {
 }
 export const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => v / 16);
 
+/** `Image`는 풀어 놓은 픽셀을 계속 쥐고 있어, 옮겨 그린 뒤 바로 버릴 수 있는 `ImageBitmap`으로 읽는다. */
 async function load(src: string) {
-  const image = new Image();
-  image.src = src;
-  await image.decode();
-  return image;
+  const image = await createImageBitmap(await (await fetch(src)).blob());
+  const canvas = surface(image.width, image.height);
+  pen(canvas).drawImage(image, 0, 0);
+  image.close();
+  return canvas;
 }
 
 export function surface(width: number, height: number) {
@@ -109,27 +111,33 @@ export async function readArt<T extends Drawn>(
       piece.y += down;
       for (const spot of [piece.rotor, ...(piece.glows ?? []), ...(piece.smoke ?? [])]) if (spot) spot[1] += down;
     }
-  const [townImage, thingsImage] = await Promise.all([load(town), load(things)]);
-  const canvas = surface(townImage.width, townImage.height);
-  const ctx = pen(canvas);
-  ctx.drawImage(townImage, 0, 0);
-  return { ...drawn, town: ctx.getImageData(0, 0, canvas.width, canvas.height), things: thingsImage };
+  const [canvas, moving] = await Promise.all([load(town), load(things)]);
+  const pixels = pen(canvas).getImageData(0, 0, canvas.width, canvas.height);
+  // 다 읽은 캔버스는 언제 치워질지 몰라 크기를 없애 바로 비운다.
+  canvas.width = canvas.height = 0;
+  return { ...drawn, town: pixels, things: moving };
 }
 
-/** 움직이는 것들의 그림 한 벌. 밤에는 `tint`로 어두운 벌을 만든다. */
+const PLAIN = "rgb(255,255,255)";
+
+/** 움직이는 것들의 그림 한 벌. 밤에는 `tint`로 어두운 벌을 만들고, 밝을 때는 원본을 함께 쓴다. */
 export class Sheet {
   private canvas: HTMLCanvasElement;
-  private key = "";
+  private key = PLAIN;
 
   constructor(private art: Art) {
-    this.canvas = surface(art.things.width, art.things.height);
-    this.tint([1, 1, 1]);
+    this.canvas = art.things;
   }
 
   tint(color: Rgb) {
     const fill = `rgb(${color.map((v) => Math.round(clamp(v) * 255)).join()})`;
     if (fill === this.key) return;
     this.key = fill;
+    if (fill === PLAIN) {
+      this.canvas = this.art.things;
+      return;
+    }
+    if (this.canvas === this.art.things) this.canvas = surface(this.canvas.width, this.canvas.height);
     const ctx = pen(this.canvas);
     const { width, height } = this.canvas;
     ctx.globalCompositeOperation = "copy";

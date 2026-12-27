@@ -4,7 +4,7 @@ use super::{Facts, Reading, claude, codex, hash, process, valid_id};
 use std::{
     collections::HashMap,
     fs,
-    io::{Read, Seek, SeekFrom},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -39,8 +39,8 @@ pub struct Live {
 
 /// 서브에이전트에는 살아 있다는 표시가 없어 최근에 기록이 늘었는지로 본다.
 const PUP_AGE: Duration = Duration::from_secs(60);
-/// 한 번에 읽는 양. 이보다 긴 줄은 버린다.
-const CHUNK: u64 = 8 << 20;
+/// 이보다 긴 줄은 버린다.
+const LONGEST: u64 = 8 << 20;
 
 pub struct Folders {
     pub claude: PathBuf,
@@ -240,40 +240,38 @@ fn held(path: &Path) -> bool {
         .is_ok_and(|file| matches!(file.try_lock_shared(), Err(fs::TryLockError::WouldBlock)))
 }
 
-/// 늘어난 부분을 줄 단위로 읽는다. 쓰다 만 줄은 다음에 처음부터 다시 읽으므로, 어디서 멈춰도
-/// `reading`은 언제나 줄이 끝난 자리를 가리킨다. 더 읽을 것이 남았으면 `true`.
-pub fn read(program: Program, path: &Path, reading: &mut Reading, facts: &mut Facts) -> bool {
-    let Ok(mut file) = fs::File::open(path) else {
-        return false;
+/// 늘어난 부분을 한 줄씩 읽는다. 기록은 수십 MB까지 커져 통째로 올리지 않는다. 쓰다 만 줄은 다음에
+/// 처음부터 다시 읽으므로, 어디서 멈춰도 `reading`은 언제나 줄이 끝난 자리를 가리킨다.
+pub fn read(program: Program, path: &Path, reading: &mut Reading, facts: &mut Facts) {
+    let Ok(file) = fs::File::open(path) else {
+        return;
     };
     let size = file.metadata().map_or(0, |m| m.len());
     if size < reading.offset {
         // 처음부터 다시 쓰인 파일. 이미 센 턴은 장부가 걸러 낸다.
         *reading = Reading::default();
     }
+    let mut file = BufReader::new(file);
     if size == reading.offset || file.seek(SeekFrom::Start(reading.offset)).is_err() {
-        return false;
+        return;
     }
-    let mut bytes = Vec::new();
-    if file.take(CHUNK).read_to_end(&mut bytes).is_err() {
-        return false;
-    }
-    let Some(end) = bytes.iter().rposition(|&b| b == b'\n') else {
-        // 한 번에 읽는 양보다 긴 줄은 건너뛴다. 남은 꼬리는 JSON이 아니어서 저절로 버려진다.
-        let long = bytes.len() as u64 == CHUNK;
-        if long {
-            reading.offset += CHUNK;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let Ok(length) = file.by_ref().take(LONGEST).read_until(b'\n', &mut line) else {
+            return;
+        };
+        if let Some(line) = line.strip_suffix(b"\n") {
+            match program {
+                Program::Claude => claude::line(line, reading, facts),
+                Program::Codex => codex::line(line, reading, facts),
+            }
+        } else if (length as u64) < LONGEST {
+            return;
         }
-        return long;
-    };
-    for line in bytes[..end].split(|&b| b == b'\n') {
-        match program {
-            Program::Claude => claude::line(line, reading, facts),
-            Program::Codex => codex::line(line, reading, facts),
-        }
+        // 너무 긴 줄은 건너뛴다. 남은 꼬리는 JSON이 아니어서 저절로 버려진다.
+        reading.offset += length as u64;
     }
-    reading.offset += end as u64 + 1;
-    reading.offset < size && bytes.len() as u64 == CHUNK
 }
 
 #[cfg(test)]
@@ -312,7 +310,7 @@ mod tests {
         let temp = Temp::new("lines");
         let path = temp.put("a.jsonl", &format!("{BAD}\n{}", &BAD[..30]));
         let (mut reading, mut facts) = (Reading::default(), Vec::new());
-        assert!(!read(Program::Claude, &path, &mut reading, &mut facts));
+        read(Program::Claude, &path, &mut reading, &mut facts);
         assert_eq!(facts.len(), 1);
         assert_eq!(reading.offset, BAD.len() as u64 + 1);
         let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
@@ -326,10 +324,10 @@ mod tests {
         let temp = Temp::new("long");
         let path = temp.put(
             "a.jsonl",
-            &format!("{}\n{BAD}\n", "x".repeat(CHUNK as usize + 9)),
+            &format!("{}\n{BAD}\n", "x".repeat(LONGEST as usize + 9)),
         );
         let (mut reading, mut facts) = (Reading::default(), Vec::new());
-        while read(Program::Claude, &path, &mut reading, &mut facts) {}
+        read(Program::Claude, &path, &mut reading, &mut facts);
         assert_eq!(facts.len(), 1);
     }
 

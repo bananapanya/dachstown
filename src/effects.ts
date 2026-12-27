@@ -92,10 +92,7 @@ export class Effects {
           e.kind === "soot" ? ["#4a4550", "#5f5a66", "#777280"] : night ? ["#5d6480", "#525a78", "#475070"] : ["#b9b4bc", "#cfcbd2", "#e2dfe4"]
         )[shade];
         for (let j = -4; j <= 4; j++)
-          for (let i = -4; i <= 4; i++) {
-            const [x, y] = [Math.round(cx + i), Math.round(cy + j)];
-            if (i * i + j * j <= r * r && y >= 0) dot(x, y, color);
-          }
+          for (let i = -4; i <= 4; i++) if (i * i + j * j <= r * r && Math.round(cy + j) >= 0) dot(cx + i, cy + j, color);
         ctx.globalAlpha = 1;
       } else {
         const x = e.x + (e.toX - e.x) * age;

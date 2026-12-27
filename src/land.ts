@@ -61,6 +61,9 @@ export abstract class Land<A extends Art = Art> {
   private glow = new Float32Array(0);
   private sky = new Float32Array(0);
   private shade = new Float32Array(0);
+  /** 다 그린 배경과, 거기서 떼어 낸 한 겹. 장면마다 새로 잡지 않고 다시 쓴다. */
+  private image = new ImageData(1, H);
+  private layer = new ImageData(1, H);
 
   constructor(protected art: A) {
     this.era = Object.values(art.eras)[0];
@@ -89,7 +92,6 @@ export abstract class Land<A extends Art = Art> {
     const extra = width - TOWN_W;
     this.gap = Math.round(extra > 0 ? Math.min(extra * 0.55, 420) : Math.max(extra, -40));
     this.shore = this.beach();
-    this.canvas = surface(width, H);
     const size = width * H;
     this.color = new Uint8ClampedArray(size * 3);
     this.depth = new Uint8Array(size);
@@ -98,9 +100,9 @@ export abstract class Land<A extends Art = Art> {
     this.glow = new Float32Array(size);
     this.sky = new Float32Array(size * 3);
     this.shade = new Float32Array(size);
-    this.bell = surface(width, H);
-    this.front = surface(width, H);
-    this.canopy = surface(width, H);
+    this.image = new ImageData(width, H);
+    this.layer = new ImageData(width, H);
+    for (const canvas of [this.canvas, this.bell, this.front, this.canopy]) canvas.width = width;
   }
 
   impactCenter() {
@@ -155,12 +157,13 @@ export abstract class Land<A extends Art = Art> {
     this.paint(plan, [...older, ...this.standing, ...sites].sort((a, b) => (a.piece.lane ?? 0) - (b.piece.lane ?? 0)));
   }
 
-  protected put(x: number, y: number, r: number, g: number, b: number, depth: number = Kind.Thing) {
+  /** 도트마다 부르므로 색을 복사하지 않고 배열 그대로 받는다. */
+  protected put(x: number, y: number, color: Rgb, depth: number = Kind.Thing) {
     if (x < 0 || x >= this.width || y < 0 || y >= H) return;
     const i = y * this.width + x;
-    this.color[i * 3] = r;
-    this.color[i * 3 + 1] = g;
-    this.color[i * 3 + 2] = b;
+    this.color[i * 3] = color[0];
+    this.color[i * 3 + 1] = color[1];
+    this.color[i * 3 + 2] = color[2];
     this.depth[i] = depth;
     this.when[i] = 0;
   }
@@ -175,13 +178,14 @@ export abstract class Land<A extends Art = Art> {
     much = 0.55,
   ) {
     const { data, width } = this.art.town;
+    const c: Rgb = [0, 0, 0];
     for (let j = 0; j < p.h; j++)
       for (let i = 0; i < p.w; i++) {
         const s = ((p.src[1] + j) * width + p.src[0] + i) * 4;
         if (!data[s + 3] || (keep && !keep(i, j))) continue;
-        const c: Rgb = [data[s], data[s + 1], data[s + 2]];
+        for (let k = 0; k < 3; k++) c[k] = data[s + k];
         if (shade) for (let k = 0; k < 3; k++) c[k] += (shade[k] - c[k]) * much;
-        this.put(x + i, p.y + j, ...c, depth);
+        this.put(x + i, p.y + j, c, depth);
       }
   }
 
@@ -206,7 +210,8 @@ export abstract class Land<A extends Art = Art> {
       for (let j = 0; j < p.h; j++)
         for (let i = 0; i < p.w; i++) {
           const s = ((p.src[1] + p.h + j) * width + p.src[0] + i) * 4;
-          const [px, py] = [x + i, p.y + j];
+          const px = x + i,
+            py = p.y + j;
           if (!data[s + 3] || px < 0 || px >= this.width || py < 0 || py >= H) continue;
           const at = py * this.width + px;
           for (let k = 0; k < 3; k++) this.lit[at * 3 + k] = data[s + k];
@@ -230,16 +235,16 @@ export abstract class Land<A extends Art = Art> {
     const steel = this.era.path === "road";
     const [post, beam, brace] = (steel ? ["515f70", "ffcc52", "8897a3"] : ["854d31", "e0b578", "ac7143"]).map(rgb);
     for (let i = 0; i < p.w; i++) {
-      this.put(x + i, foot - 1, ...(i % 5 ? post : beam), depth);
-      this.put(x + i, foot, ...brace, depth);
+      this.put(x + i, foot - 1, i % 5 ? post : beam, depth);
+      this.put(x + i, foot, brace, depth);
     }
     const top = Math.min(tall, built + (built < 1 ? 2 : 7));
     const step = Math.max(5, Math.round(p.w / Math.max(1, Math.round(p.w / 9))));
     for (let h = 0; h < top; h++)
       for (let i = 0; i < p.w; i++) {
-        if (h % 7 === 6) this.put(x + i, foot - 1 - h, ...beam, depth);
-        else if (i % step === 0 || i === p.w - 1) this.put(x + i, foot - 1 - h, ...post, depth);
-        else if (h >= built - 1 && i % step === Math.floor(((h % 7) * step) / 7)) this.put(x + i, foot - 1 - h, ...brace, depth);
+        if (h % 7 === 6) this.put(x + i, foot - 1 - h, beam, depth);
+        else if (i % step === 0 || i === p.w - 1) this.put(x + i, foot - 1 - h, post, depth);
+        else if (h >= built - 1 && i % step === Math.floor(((h % 7) * step) / 7)) this.put(x + i, foot - 1 - h, brace, depth);
       }
   }
 
@@ -258,7 +263,8 @@ export abstract class Land<A extends Art = Art> {
       const slant = clear ? clamp((x - light.sun!.x) / 220, -1, 1) * (0.6 + low * 2.4) : 0.5;
       for (let d = 0; d < long; d++)
         for (let i = 0; i < p.w; i++) {
-          const [sx, sy] = [Math.round(x + i + slant * d), foot + d];
+          const sx = Math.round(x + i + slant * d),
+            sy = foot + d;
           const at = sy * width + sx;
           if (sx < 0 || sx >= width || sy >= H || solid(depth[at])) continue;
           shade[at] = Math.min(shade[at], dark + (d / long) * 0.12);
@@ -268,10 +274,9 @@ export abstract class Land<A extends Art = Art> {
 
   /** 땅과 하늘을 합쳐 `canvas`에 그린다. */
   compose(light: Light, weather: Weather, drift: number, rainbow: boolean) {
-    const { width, color, depth, lit, when, glow, sky, shade } = this;
+    const { width, color, depth, lit, when, glow, sky, shade, image } = this;
     paintSky(sky, width, light, weather, drift, this.era.path === "road", rainbow);
     this.shadows(light, weather);
-    const image = new ImageData(width, H);
     const out = image.data;
     const lift = rgb("ff9a5a").map((v) => v * light.warm);
     const near = clamp((light.dark - 0.5) * 2) * (1 - light.gloom);
@@ -280,6 +285,7 @@ export abstract class Land<A extends Art = Art> {
     const sunny = weather === "clear" || weather === "cloud" ? (1 - light.dark) * (1 - light.gloom) : 0;
     const ash = rgb("5b4f4a");
     const c: Rgb = [0, 0, 0];
+    const snowy: Rgb = [0, 0, 253];
     const toward = (to: Rgb, t: number) => {
       for (let k = 0; k < 3; k++) c[k] += (to[k] - c[k]) * t;
     };
@@ -292,7 +298,8 @@ export abstract class Land<A extends Art = Art> {
       for (let y = 0; y < H; y++) {
         const i = y * width + x;
         const d = depth[i];
-        const [i3, i4] = [i * 3, i * 4];
+        const i3 = i * 3,
+          i4 = i * 4;
         if (d === Kind.Sky) for (let k = 0; k < 3; k++) out[i4 + k] = sky[i3 + k];
         else if (when[i] && light.dark > when[i] && !light.gloom) for (let k = 0; k < 3; k++) out[i4 + k] = lit[i3 + k];
         else {
@@ -317,7 +324,11 @@ export abstract class Land<A extends Art = Art> {
                     : d === Kind.Far
                       ? 0.45
                       : 0;
-            if (deep) toward([240 * drifted, 246 * drifted, 253], deep);
+            if (deep) {
+              snowy[0] = 240 * drifted;
+              snowy[1] = 246 * drifted;
+              toward(snowy, deep);
+            }
           }
           if (rain && ground) {
             for (let k = 0; k < 3; k++) c[k] *= 0.84;
@@ -349,15 +360,15 @@ export abstract class Land<A extends Art = Art> {
       }
     }
     pen(this.canvas).putImageData(image, 0, 0);
-    this.cut(out, this.bell, Kind.Bell);
-    this.cut(out, this.front, Kind.Front);
-    this.cut(out, this.canopy, Kind.Canopy);
+    this.cut(this.bell, Kind.Bell);
+    this.cut(this.front, Kind.Front);
+    this.cut(this.canopy, Kind.Canopy);
   }
 
   /** 다 그린 배경에서 한 종류의 도트만 떼어 낸다. */
-  private cut(from: Uint8ClampedArray, to: HTMLCanvasElement, kind: Kind) {
-    const image = new ImageData(this.width, H);
-    for (let i = 0; i < this.depth.length; i++) if (this.depth[i] === kind) image.data.set(from.subarray(i * 4, i * 4 + 4), i * 4);
-    pen(to).putImageData(image, 0, 0);
+  private cut(to: HTMLCanvasElement, kind: Kind) {
+    const [from, layer] = [this.image, this.layer].map(({ data }) => new Uint32Array(data.buffer));
+    for (let i = 0; i < layer.length; i++) layer[i] = this.depth[i] === kind ? from[i] : 0;
+    pen(to).putImageData(this.layer, 0, 0);
   }
 }
