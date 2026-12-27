@@ -10,6 +10,7 @@ mod monitors;
 mod options;
 mod pc;
 mod startup;
+mod themes;
 mod tongue;
 mod town;
 mod tray;

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { trainX, wagons, exchange, pickup, release, depart, harborClock, voyageTime } from "../src/freight.ts";
+import { trainX, wagons, exchange, pickup, release, depart, harborClock, voyageTime } from "../src/themes/europe/freight.ts";
 
 for (const shore of [687, 727, 1147]) {
   test("항구 접안과 두 차례 선적, 역 정차 및 터널 복귀 · 해안 " + shore, () => {

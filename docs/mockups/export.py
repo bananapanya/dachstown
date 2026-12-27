@@ -1,8 +1,8 @@
-"""앱이 쓰는 그림: 시대별 건물 조각과 움직이는 것들. 실행: python export.py
+"""유럽 문명 테마의 그림: 시대별 건물 조각과 움직이는 것들. 실행: python export.py
 
-public/town.png     건물 조각. 밤에 켜지는 불빛은 바로 아래에 따로 놓는다
-public/sprites.png  닥스, 사람, 동물, 적
-src/art.json        조각마다 나타나는 점수와 자리, 동작마다 그림의 자리
+public/themes/europe/town.png     건물 조각. 밤에 켜지는 불빛은 바로 아래에 따로 놓는다
+public/themes/europe/sprites.png  닥스, 사람, 동물, 적
+src/themes/europe/art.json        조각마다 나타나는 점수와 자리, 동작마다 그림의 자리
 
 x는 960도트 시안 기준이다. 넓은 화면에서 어디가 늘어나는지는 앱이 정한다.
 """
@@ -12,7 +12,9 @@ import motion, war, architecture
 from mockup import *
 from motion import dog as moving_dog, pup as moving_pup, treb
 ROOT = OUT.parents[1]
-AT = {e['id']: e['at'] for e in json.loads((ROOT / 'src/eras.json').read_text(encoding='utf-8'))}
+THEME = 'europe'
+PICTURES, DATA = ROOT / 'public/themes' / THEME, ROOT / 'src/themes' / THEME / 'art.json'
+AT = {e['id']: e['at'] for t in json.loads((ROOT / 'src/themes.json').read_text(encoding='utf-8')) if t['id'] == THEME for e in t['eras']}
 DROP = 'ff00ff'                                     # 그린 뒤 지우는 색
 
 def rect(*a): m.L.rect(*a)
@@ -638,9 +640,9 @@ if __name__ == '__main__':
     for i, h in enumerate((12, 14, 16, 18, 20)): b, _, x, y, _, _ = capture(lambda: pine(X0, h)); trees[f'pine{i}'] = [*town.add(b), b.shape[1], b.shape[0], x - X0, y]
     for i, r in enumerate((5, 6, 7)): b, _, x, y, _, _ = capture(lambda: tree(X0, r)); trees[f'tree{i}'] = [*town.add(b), b.shape[1], b.shape[0], x - X0, y]
     art = dict(eras=eras, mountain=mountain, ridges=ridges(), trees=trees, sprites=sprites(things))
-    town.save(ROOT / 'public/town.png'); things.save(ROOT / 'public/sprites.png')
+    town.save(PICTURES / 'town.png'); things.save(PICTURES / 'sprites.png')
     # 앱 아이콘의 원본: 파란 모자를 쓴 크림색 닥스
     m.L = Layer(); moving_dog((2, False, 0), CREAM, 'blue', y=0); a = np.dstack([m.L.c, m.L.a * 255]).astype(np.uint8)[GY - 14:GY, :16]
     icon = Image.new('RGBA', (16, 16)); icon.paste(Image.fromarray(a, 'RGBA'), (0, 1)); icon.resize((1024, 1024), Image.NEAREST).save(OUT / 'icon.png')
-    (ROOT / 'src/art.json').write_text(json.dumps(art, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8', newline='\n')
-    print({k: len(v['pieces']) for k, v in eras.items()}, len(art['sprites']), town.y + town.h, things.y + things.h, (ROOT / 'src/art.json').stat().st_size)
+    DATA.write_text(json.dumps(art, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8', newline='\n')
+    print({k: len(v['pieces']) for k, v in eras.items()}, len(art['sprites']), town.y + town.h, things.y + things.h, DATA.stat().st_size)

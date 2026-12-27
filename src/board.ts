@@ -1,6 +1,7 @@
-/** 항구 전광판. 풍경으로만 보이던 PC 상태를 숫자로 적는다. */
+/** 상태판. 풍경으로만 보이던 PC 상태를 숫자로 적는다. 틀의 모양은 테마가 정한다. */
 import { GY } from "./art";
 import type { Pc, Session } from "./state";
+import { theme } from "./theme";
 
 /** 3×5 글꼴. 한 줄이 세 비트다. */
 const FONT: Record<string, number[]> = {
@@ -47,23 +48,14 @@ function write(ctx: CanvasRenderingContext2D, text: string, x: number, y: number
   );
 }
 
-const styles: Record<string, string[]> = {
-  camp: ["#63545a", "#b39c82", "#30292e", "#ffdb9f"],
-  village: ["#783e29", "#e9ae62", "#36201c", "#f8cd86"],
-  medieval: ["#515266", "#b6b3ae", "#202039", "#e6e0c9"],
-  capital: ["#9d682b", "#ffcf69", "#202846", "#ffe1a1"],
-  industrial: ["#8b4934", "#ffb759", "#23232d", "#ffd993"],
-  modern: ["#43596d", "#abc5cd", "#101e2b", "#a3d2ef"],
-  future: ["#2b6592", "#5dfff6", "#161739", "#92faff"],
-};
-
 export function drawBoard(ctx: CanvasRenderingContext2D, width: number, era: string, pc: Pc | null, dogs: Session[]) {
   const groups = [false, true].map((codex) => dogs.filter((d) => d.codex === codex)).filter((group) => group.length);
   const rowHeight = 17;
   const pcTop = rowHeight * groups.length;
   const TALL = pcTop + 23;
   const [x, y] = [width - W - 4, GY + FOOT - TALL - 2];
-  const [frame, edge, face, label] = styles[era];
+  const { colors, trim } = theme.board[era];
+  const [frame, edge, face, label] = colors;
   function rect(a: number, b: number, w: number, h: number, c: string) {
     ctx.fillStyle = c;
     ctx.fillRect(x + a, y + b, w, h);
@@ -72,43 +64,7 @@ export function drawBoard(ctx: CanvasRenderingContext2D, width: number, era: str
   rect(0, 0, W, TALL, frame);
   rect(1, 1, W - 2, TALL - 2, face);
   rect(0, 0, W, 1, edge);
-  if (era === "camp") {
-    for (let i = 0; i < 7; i++) rect(i * 11 + 1, -1 - (i % 3), 10, 2 + (i % 3), i % 2 ? frame : edge);
-    for (const a of [-1, W - 2]) for (let j = 0; j < 5; j++) rect(a, j * 8, 3, 7, j % 2 ? frame : edge);
-  } else if (era === "village") {
-    for (let i = 0; i < 4; i++) rect(i * 3 - 2, -i - 1, W + 4 - i * 6, 1, i % 2 ? "#f8b647" : "#b7642a");
-    for (let i = 0; i < W; i += 6) rect(i, -2, 1, 3, frame);
-  } else if (era === "medieval") {
-    for (let i = 0; i < W; i += 8) {
-      rect(i, -4, 5, 5, frame);
-      rect(i, -4, 5, 1, edge);
-    }
-    for (const a of [0, W - 4]) {
-      rect(a, -10, 1, 9, edge);
-      rect(a + 1, -10, 5, 3, "#e44c44");
-    }
-  } else if (era === "capital") {
-    for (let i = 0; i < 6; i++) rect(8 + i * 5, -i - 1, W - 16 - i * 10, 1, i % 2 ? frame : edge);
-    for (const i of [35, 38, 41]) rect(i, -8, 2, 5, edge);
-    for (const a of [0, W - 2]) rect(a, 0, 2, TALL, edge);
-  } else if (era === "industrial") {
-    rect(-2, -4, W + 4, 5, frame);
-    for (let i = 1; i < W; i += 7) rect(i, -3, 2, 2, edge);
-    for (const a of [0, W - 3]) {
-      rect(a, 0, 3, TALL, frame);
-      for (let i = 3; i < TALL; i += 8) rect(a + 1, i, 1, 1, edge);
-      rect(a - 1, -9, 5, 6, frame);
-      rect(a - 2, -9, 7, 2, edge);
-    }
-  } else if (era === "modern") {
-    rect(0, -2, W, 2, frame);
-    for (let i = 0; i < 4; i++) rect(58 + i * 4, -3 - i, 2, i + 2, "#92fbb8");
-  } else {
-    rect(4, -2, 26, 1, edge);
-    rect(W - 30, -2, 26, 1, "#fc8afa");
-    rect(0, TALL - 1, W, 1, edge);
-    rect(14, TALL + 2, W - 28, 1, "#6384ff");
-  }
+  trim(rect, W, TALL);
   const count = (n: number) => (n > 99 ? "99+" : String(n));
   groups.forEach((group, index) => {
     const top = index * rowHeight;

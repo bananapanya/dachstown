@@ -1,5 +1,6 @@
 import { clamp, GY, noise, type Sheet } from "./art";
 import type { Land } from "./land";
+import { theme } from "./theme";
 
 type Point = { x: number; y: number };
 type Site = Point & { lit: number; width: number };
@@ -10,7 +11,7 @@ const ease = (p: number) => p * p * (3 - 2 * p);
 // 건물의 피해 순서와 같은 순서로 불길이 번진다. 사이의 작은 집은 불씨만 옮긴다.
 export function fireSites(land: Land, level: number) {
   const homes = land.standing
-    .filter((s) => s.piece.breaks && s.piece.breaks <= 4 && s.piece.name !== "stone")
+    .filter((s) => s.piece.breaks && s.piece.breaks <= 4 && theme.works.roof(s.piece))
     .sort((a, b) => a.piece.breaks! - b.piece.breaks!)
     .slice(0, Math.min(4, Math.max(1, level - 1)));
   const sites: Site[] = [];
@@ -25,7 +26,7 @@ export function fireSites(land: Land, level: number) {
             !q.piece.breaks &&
             !q.piece.back &&
             q.piece.h > 14 &&
-            !/tree|bell|lamp|chimney|back|holo/.test(q.piece.name) &&
+            theme.works.burns(q.piece) &&
             q.x > prev.x + 12 &&
             q.x + q.piece.w < x - 10,
         )
@@ -59,7 +60,7 @@ function spray(dot: Dot, from: Point, to: Point, t: number, stream: boolean) {
 // 물통을 채우고, 들고 뛰고, 불길에 끼얹고, 빈 통으로 돌아간다.
 function brigade(ctx: CanvasRenderingContext2D, dot: Dot, sheet: Sheet, era: string, source: number, site: Site, t: number) {
   const y = GY + 16;
-  const stone = era !== "camp";
+  const stone = theme.rescue[era] !== "pool";
   dot(source - 11, y - 6, 22, 8, "#432f2b");
   for (let j = 0; j < 2; j++)
     for (let i = 0; i < 4; i++)
@@ -139,7 +140,7 @@ function engine(dot: Dot, source: number, site: Site, t: number, future: boolean
 }
 
 export function drawFire(ctx: CanvasRenderingContext2D, dot: Dot, sheet: Sheet, era: string, sites: Site[], t: number) {
-  const modern = era === "modern" || era === "future";
+  const modern = theme.rescue[era] === "engine" || theme.rescue[era] === "hover";
   const source = sites[0].x - (modern ? 84 : 74);
 
   const last = sites.at(-1)!;
@@ -198,7 +199,7 @@ export function drawFire(ctx: CanvasRenderingContext2D, dot: Dot, sheet: Sheet, 
     }
   }
 
-  if (modern) engine(dot, source, target, t, era === "future");
+  if (modern) engine(dot, source, target, t, theme.rescue[era] === "hover");
   else {
     // 먼 동네에는 별도 급수대를 둔다. 각 조는 자기 동네의 불을 끈다.
     for (let i = 0; i < sites.length;) {

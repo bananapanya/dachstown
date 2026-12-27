@@ -1,5 +1,6 @@
-import { clamp, GY, noise, pen, surface, TOWN } from "./art";
+import { clamp, GY, noise, pen, surface } from "./art";
 import type { Land, Standing } from "./land";
+import { theme } from "./theme";
 
 type Roof = { image: HTMLCanvasElement; x: number; y: number; at: number; side: number };
 
@@ -27,16 +28,16 @@ export class Vortex {
   }
 
   lift({ piece: p, x }: Standing, now: number) {
-    if (!p.breaks || p.breaks > 4 || p.name === "stone") return;
+    const share = theme.works.roof(p);
+    if (!p.breaks || p.breaks > 4 || !share) return;
     // 원본 아틀라스의 윗부분만 떼어 낸다. 성은 양쪽 탑의 지붕을 따로 날린다.
     const towers = p.w > 80;
-    const flat = /^(arc|flat|office|twin|needle|elevator)/.test(p.name);
     const w = towers ? Math.floor(p.w * 0.26) : p.w;
-    const height = Math.round(p.h * (flat ? 0.27 : towers ? 0.4 : 0.52));
+    const height = Math.round(p.h * share);
     const h = p.breaks === 4 ? Math.ceil((GY + (p.lane ?? 0) - p.y) / 3) : Math.max(7, height);
     for (const dx of towers ? [0, p.w - w] : [0]) {
       const image = surface(w, h);
-      pen(image).putImageData(TOWN, -p.src[0] - dx, -p.src[1], p.src[0] + dx, p.src[1], w, h);
+      pen(image).putImageData(theme.art.town, -p.src[0] - dx, -p.src[1], p.src[0] + dx, p.src[1], w, h);
       this.roofs.push({ image, x: x + dx + w / 2, y: p.y + h / 2, at: now, side: dx ? 1 : -1 });
     }
   }

@@ -1,5 +1,6 @@
-import { clamp, ERAS, GY, type Sheet } from "./art";
-import { RAIL, type Land } from "./land";
+import { clamp, GY, type Sheet } from "../../art";
+import { theme } from "../../theme";
+import { RAIL, type EuropeLand } from "./land";
 import { freight, railStart, railOpen, exchange, pickup as pick, release as drop, depart } from "./freight";
 
 const ease = (v: number) => {
@@ -25,7 +26,7 @@ export function voyage(t: number, right: number, shore: number) {
 export function drawPort(
   ctx: CanvasRenderingContext2D,
   sheet: Sheet,
-  land: Land,
+  land: EuropeLand,
   era: string,
   points: number,
   now: number,
@@ -37,7 +38,7 @@ export function drawPort(
   dispatch: boolean,
   resting: boolean,
 ) {
-  const age = ERAS.findIndex((e) => e.id === era);
+  const age = theme.eras.findIndex((e) => e.id === era);
   const tier = age > 0 && points < upgrades[age] ? age - 1 : age;
   const camp = tier === 0,
     wood = tier < 2,

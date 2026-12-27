@@ -63,7 +63,8 @@ pub struct Ledger {
     /// 세상의 끝이 시작된 시각.
     pub doom: Option<i64>,
     pub path: Path,
-    /// 갈림길을 마지막으로 정한 시대와 그때의 도구 사용 횟수.
+    /// 갈림길을 마지막으로 정한 시대와 그때의 도구 사용 횟수. 시대의 번호는 테마마다 따로 센다.
+    theme: String,
     era: usize,
     marks: BTreeMap<Spot, u32>,
     /// 일터별 도구 사용 횟수.
@@ -83,7 +84,16 @@ impl Ledger {
 
     /// 시대가 바뀌었으면 지난 시대에 평소보다 많이 한 일로 갈림길을 정한다. 횟수만 견주면
     /// 늘 많이 쓰는 도구가 이겨 문명마다 같은 길을 걷는다.
-    pub fn choose_path(&mut self, era: usize) {
+    pub fn choose_path(&mut self, theme: &str, era: usize) {
+        if self.theme != theme {
+            // 테마만 갈아입었다. 시대가 지난 것이 아니니 걷던 길을 그대로 간다.
+            // 테마가 없던 때의 장부는 시대가 바뀌었을 수도 있어 아래로 넘긴다.
+            let old = self.theme.is_empty();
+            self.theme = theme.into();
+            if !old {
+                self.era = era;
+            }
+        }
         if era == self.era {
             return;
         }
@@ -290,21 +300,35 @@ mod tests {
         let mut ledger = Ledger::default();
         ledger.tools.insert(Spot::Run, 60);
         ledger.tools.insert(Spot::Edit, 10);
-        ledger.choose_path(1);
+        ledger.choose_path("europe", 1);
         assert_eq!(ledger.path, Path::Edit);
         // 같은 시대에는 바뀌지 않고, 다음 시대에는 그동안 새로 한 일만 본다.
         ledger.tools.insert(Spot::Run, 200);
-        ledger.choose_path(1);
+        ledger.choose_path("europe", 1);
         assert_eq!(ledger.path, Path::Edit);
-        ledger.choose_path(2);
+        ledger.choose_path("europe", 2);
         assert_eq!(ledger.path, Path::Run);
-        ledger.choose_path(3);
+        ledger.choose_path("europe", 3);
         assert_eq!(ledger.path, Path::Run);
         // 명령이 여전히 가장 많아도 평소보다 늘어난 것은 읽기다.
         ledger.tools.insert(Spot::Run, 400);
         ledger.tools.insert(Spot::Read, 90);
-        ledger.choose_path(4);
+        ledger.choose_path("europe", 4);
         assert_eq!(ledger.path, Path::Read);
+    }
+
+    #[test]
+    fn changing_the_theme_does_not_choose_a_path() {
+        // 테마가 없던 때의 장부는 지금 테마의 것이라, 꺼진 사이 바뀐 시대도 센다.
+        let mut ledger = Ledger::default();
+        ledger.tools.insert(Spot::Edit, 60);
+        ledger.choose_path("europe", 1);
+        assert_eq!(ledger.path, Path::Edit);
+        ledger.tools.insert(Spot::Run, 500);
+        ledger.choose_path("다른 테마", 4);
+        assert_eq!(ledger.path, Path::Edit);
+        ledger.choose_path("다른 테마", 5);
+        assert_eq!(ledger.path, Path::Run);
     }
 
     #[test]

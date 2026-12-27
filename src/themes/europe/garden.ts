@@ -1,18 +1,13 @@
 /** 산 아래 같은 땅에 들풀, 경작지, 정원, 공원이 차례로 들어선다. */
-import { GY, H, noise, pen, surface, type Sheet } from "./art";
-import type { Land } from "./land";
-import type { Light } from "./sky";
+import { GY, H, noise, pen, surface, type Sheet } from "../../art";
+import { season } from "../../season";
+import type { Light } from "../../sky";
+import type { EuropeLand } from "./land";
 
-const query = import.meta.env.DEV ? new URLSearchParams(location.search) : null;
-const localSeason =
-  query?.get("season") ||
-  ["winter", "winter", "spring", "spring", "spring", "summer", "summer", "summer", "autumn", "autumn", "autumn", "winter"][new Date().getMonth()];
-export let season=localSeason;
-export function setSeason(value?:string){season=value??localSeason;}
 const petals = ["#fff4da", "#f35c67", "#ffb239", "#ed8ae0", "#9275e9"];
 type Paint = (x: number, y: number, color: string, w?: number, h?: number) => void;
 
-function gardenFrame(land: Land, era: string, phase: number, snow: boolean, stage: number) {
+function gardenFrame(land: EuropeLand, era: string, phase: number, snow: boolean, stage: number) {
   const end = land.x(land.era.city[0]) - 16;
   const field = surface(Math.max(210, end + 4), H);
   const ctx = pen(field);
@@ -132,7 +127,7 @@ export class Garden {
   draw(
     ctx: CanvasRenderingContext2D,
     sheet: Sheet,
-    land: Land,
+    land: EuropeLand,
     era: string,
     points: number,
     now: number,

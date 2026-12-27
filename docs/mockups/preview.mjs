@@ -1,23 +1,28 @@
-// node docs/mockups/preview.mjs — standalone offline preview with simulated sessions.
+// node docs/mockups/preview.mjs [테마] — standalone offline preview with simulated sessions.
 import { build } from "vite";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+const themes=JSON.parse(readFileSync("src/themes.json","utf8"));
+const wanted=process.argv[2] ?? themes[0].id;
+const theme=themes.find(t=>t.id===wanted);
+if(!theme) throw Error("Unknown theme: "+wanted);
 const {output} = await build({
   configFile:false,
   publicDir:false,
   plugins:[{
     name:"town-preview",enforce:"pre",
     transform(source,id){
-      if (!/\/src\/(main|festival|demo|art|garden|atmosphere)\.ts$/.test(id.replaceAll("\\","/"))) return;
+      if (!/\/src\/.+\.ts$/.test(id.replaceAll("\\","/"))) return;
       if (id.endsWith("main.ts")) source=source.slice(0,source.indexOf("if (import.meta.env.DEV"))+'(await import("./demo")).start(receive);';
       return source.replaceAll("import.meta.env.DEV","true").replaceAll("location.search","window.demoQuery")
-        .replace(/"\/(town|sprites)\.png"/g,(_,name)=>JSON.stringify("data:image/png;base64,"+readFileSync("public/"+name+".png","base64")));
+        .replace(/"\/(themes\/[\w/-]+\.png)"/g,(_,name)=>JSON.stringify("data:image/png;base64,"+readFileSync("public/"+name,"base64")));
     }
   }],
   build:{write:false, target:"esnext",rollupOptions:{input:"src/main.ts",output:{codeSplitting:false}}}
 });
 if(output.length!==1 || output[0].type!=="chunk") throw Error("Preview must be self-contained");
 const source=JSON.stringify(output[0].code).replaceAll("<","\\u003c");
-const eras=JSON.parse(readFileSync("src/eras.json","utf8"));
+const {eras}=theme;
+const loop=eras.length*36+58+12;
 const html=`<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DachsTown · 마을 미리보기</title>
 <style>
@@ -30,7 +35,7 @@ section{margin:0 0 20px;overflow-x:auto}b{color:#ffdc94}strong{color:#8edcff}spa
 </style>
 <main><h1>DachsTown</h1><p>도트 마을 미리보기 · 가상 세션과 예시 PC 수치를 사용해요.</p>
 <nav>
-<label>시대<select id="age">${eras.map(e=>'<option'+(e.id==="medieval"?" selected":"")+'>'+e.name+'</option>').join("")}</select></label>
+<label>시대<select id="age">${eras.map((e,i)=>'<option'+(i===Math.min(2,eras.length-1)?" selected":"")+'>'+e.name+'</option>').join("")}</select></label>
 <label>행사<select id="festival"><option value="none">평소</option><option value="seollal">설날</option><option value="fireworks">불꽃축제</option><option value="christmas">크리스마스</option><option value="newyear">새해</option><option value="chuseok">추석</option><option value="spring">봄꽃</option><option value="summer">여름 풍선 축제</option><option value="halloween">할로윈</option><option value="valentine">밸런타인데이</option><option value="">오늘</option></select></label>
 <label>시간<select id="time"><option value="day">낮</option><option value="afternoon">오후 4시</option><option value="dusk">노을</option><option value="night">밤 10시</option><option value="midnight">자정</option><option value="predawn">새벽 4시</option><option value="dawn">해돋이</option><option value="morning">오전 9시</option><option value="lunarDay">하루 순환 · 48초</option></select></label>
 <label>달 위상<select id="phase"><option value="">오늘</option><option value="0">삭</option><option value="0.125">초승달</option><option value="0.25">상현달</option><option value="0.375">차오르는 달</option><option value="0.5">보름달</option><option value="0.625">이지러지는 달</option><option value="0.75">하현달</option><option value="0.875">그믐달</option></select></label>
@@ -76,22 +81,22 @@ function show(){
      hint.textContent="새 문명이 시작됐어요. 12초 동안 재가 걷히고 이전 문명의 유물이 남아요.";
    },(58-offset)*1000);
  }
- hint.textContent=age.disabled?"가까운 미래에서 시작해요. 30초에 운석이 충돌하며 강한 섬광이 한 번 번쩍이고 58초에 구석기로 돌아가요. 실제 저장 기록은 그대로예요.":normalHint;
+ hint.textContent=age.disabled?"${eras.at(-1).name}에서 시작해요. 30초에 운석이 충돌하며 강한 섬광이 한 번 번쩍이고 58초에 ${eras[0].name}부터 다시 시작해요. 실제 저장 기록은 그대로예요.":normalHint;
  for(const id of ["age","phase","time","season","sky","dogs","festival"])document.getElementById(id).parentElement.style.display=touring?"none":"";
  if(touring){
    age.disabled=true;
-   hint.textContent="가상 세션으로 7개 시대와 사계절, 작업 축제, 재난과 복구, 운석 충돌까지 5분 22초마다 반복해요. 충돌 시 섬광이 한 번 나타나요.";
+   hint.textContent="가상 세션으로 ${eras.length}개 시대와 사계절, 작업 축제, 재난과 복구, 운석 충돌까지 ${Math.floor(loop/60)}분 ${loop%60}초마다 반복해요. 충돌 시 섬광이 한 번 나타나요.";
  }
  const era=document.getElementById("age").selectedIndex;
  const starts=${JSON.stringify(eras.map(e=>e.at))};
- const end=(starts[era+1]??2091)-1;
+ const end=(starts[era+1]??${theme.end-9})-1;
  const points=value("scene")==="growth"?starts[era]:end;
  const port=value("zoom")==="port";
  const width=port?Math.round(Math.min(6,innerWidth/222)*960):Math.max(960,Math.floor(innerWidth))*Number(value("zoom"));
  panel.style.height=Math.ceil(width*(84+({small:0,medium:44,large:88})[value("size")])/960)+"px";
  panel.style.width=width+'px';
- const query=new URLSearchParams({points,end,lang:value("lang"),phase:value("phase"),size:value("size"),festival:value("festival"),time:value("time"),dogs:value("dogs"),dot:width*devicePixelRatio/960,season:value("season"),sky:value("sky"),scene:value("scene")});
- if(offset!==undefined){query.set("points","2100");query.set("doom",offset)}
+ const query=new URLSearchParams({theme:"${theme.id}",points,end,lang:value("lang"),phase:value("phase"),size:value("size"),festival:value("festival"),time:value("time"),dogs:value("dogs"),dot:width*devicePixelRatio/960,season:value("season"),sky:value("sky"),scene:value("scene")});
+ if(offset!==undefined){query.set("points","${theme.end}");query.set("doom",offset)}
  if(["claude","codex"].includes(value("dogs"))){query.set("agent",value("dogs"));query.set("dogs","work:edit");query.set("pups","0")}
  if(["party","done","commit","push"].includes(value("scene")) && !query.get("dogs")){
    hint.textContent="축하 장면을 보려면 세션을 한 개 이상 선택해 주세요.";
@@ -113,15 +118,18 @@ document.querySelector("nav").onchange=e=>{
 let lastWidth=innerWidth; window.onresize=()=>{if(lastWidth!==innerWidth){lastWidth=innerWidth;show()}};show();
 </script></html>`;
 mkdirSync("src-tauri/target",{recursive:true});
-writeFileSync("src-tauri/target/DachsTown-preview.html",html);
-const industry=html.replace('<option selected>중세','<option>중세').replace('<option>산업시대','<option selected>산업시대');
-writeFileSync("src-tauri/target/DachsTown-industrial.html",industry);
-writeFileSync("src-tauri/target/DachsTown-port.html",industry.replace('<option value="port">','<option selected value="port">'));
+const file=(name)=>"src-tauri/target/DachsTown-"+(theme===themes[0]?"":theme.id+"-")+name+".html";
+writeFileSync(file("preview"),html);
+if(theme.id==="europe"){
+  const industry=html.replace('<option selected>중세','<option>중세').replace('<option>산업시대','<option selected>산업시대');
+  writeFileSync(file("industrial"),industry);
+  writeFileSync(file("port"),industry.replace('<option value="port">','<option selected value="port">'));
+}
 
 // 바로 재생하는 큰 하늘 시연본. 일반 미리보기는 사용자 선택 전까지 일상을 유지한다.
-writeFileSync("src-tauri/target/DachsTown-tour.html", html.replace('<option value="tour">','<option selected value="tour">').replace('<option value="large">','<option selected value="large">'));
+writeFileSync(file("tour"), html.replace('<option value="tour">','<option selected value="tour">').replace('<option value="large">','<option selected value="large">'));
 
-writeFileSync("src-tauri/target/DachsTown-moon.html",html
+writeFileSync(file("moon"),html
   .replace('<option value="large">','<option selected value="large">')
   .replace('<option value="0.25">','<option selected value="0.25">')
   .replace('<option value="lunarDay">','<option selected value="lunarDay">'));

@@ -10,12 +10,12 @@ use crate::{
     ledger::{Ledger, Path as Way, Store},
     options::Options,
     pc::{Levels, Pc},
+    themes::{self, Theme},
     tongue::{self, t},
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::{
     path::Path,
-    sync::LazyLock,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -33,30 +33,8 @@ const OUTSIDE: usize = 3;
 /// 이보다 오래된 오류는 꺼져 있던 동안의 일이라 재난을 만들지 않는다.
 const FRESH: i64 = 60_000;
 const DAY: i64 = 86_400_000;
-/// 가까운 미래도 다 자라면 이 점수에서 세상이 끝난다.
-const END: u32 = 2100;
 /// 끝나는 모습을 보여 주는 시간. `doom.ts`의 순서가 이 안에 끝난다.
 const DOOM: i64 = 58_000;
-
-#[derive(Deserialize)]
-pub struct Era {
-    pub id: String,
-    name: String,
-    en: String,
-    pub at: u32,
-    /// 저장 장부의 갈림길 번호. 시대 순서가 바뀌어도 그대로 둔다.
-    key: usize,
-}
-
-impl Era {
-    pub fn name(&self) -> &str {
-        t(&self.name, &self.en)
-    }
-}
-
-/// 화면 쪽과 함께 쓰는 시대 목록.
-pub static ERAS: LazyLock<Vec<Era>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../src/eras.json")).expect("시대 목록"));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -161,20 +139,25 @@ impl Town {
         if self.disaster.tick(now()) {
             self.ledger.trophies += 1;
         }
-        self.turn_age(now(), || visible && !options.tour && seen());
+        self.turn_age(now(), themes::find(&options.theme), || {
+            visible && !options.tour && seen()
+        });
     }
 
     /// 시대가 바뀌면 갈림길을 정하고, 마지막 시대까지 다 자라면 세상을 끝내고 다시 시작한다.
-    fn turn_age(&mut self, now: i64, seen: impl FnOnce() -> bool) {
+    fn turn_age(&mut self, now: i64, theme: &Theme, seen: impl FnOnce() -> bool) {
         let grown = self.ledger.built - self.ledger.base;
         match self.ledger.doom {
             Some(at) if now - at >= DOOM => self.ledger.restart(),
             Some(_) => {}
             // 띠가 숨었거나 재난 진행 중이면 기다린다. 한 번뿐인 장면이다.
-            None if grown >= END && self.disaster.event.is_none() && seen() => {
+            None if grown >= theme.end && self.disaster.event.is_none() && seen() => {
                 self.ledger.doom = Some(now);
             }
-            None => self.ledger.choose_path(ERAS[era_at(grown)].key),
+            None => {
+                let era = theme.eras[theme.era_at(grown)].key;
+                self.ledger.choose_path(&theme.id, era);
+            }
         }
     }
 
@@ -282,13 +265,14 @@ impl Town {
     /// 트레이 아이콘 설명. Windows는 127자까지만 보여 준다. `news`는 새 버전의 표시다.
     pub fn summary(&self, options: &Options, news: Option<&str>) -> String {
         let points = self.ledger.points - self.ledger.base;
-        let era = era_at(points);
-        let mut text = format!("DachsTown · {} {points}", ERAS[era].name());
+        let theme = themes::find(&options.theme);
+        let (era, end) = (theme.era_at(points), theme.end);
+        let mut text = format!("DachsTown · {} {points}", theme.eras[era].name());
         // 영어는 길어서 다음 시대의 점수만 적는다.
-        text += &match ERAS.get(era + 1) {
-            next if tongue::english() => format!("/{}", next.map_or(END, |next| next.at)),
+        text += &match theme.eras.get(era + 1) {
+            next if tongue::english() => format!("/{}", next.map_or(end, |next| next.at)),
             Some(next) => format!("점 (다음 {} {}점)", next.name(), next.at),
-            None => format!("점 (종말 {END}점)"),
+            None => format!("점 (종말 {end}점)"),
         };
         // 뒤가 잘려도 보이게 앞쪽에 적는다.
         if self.waiting() > 0 {
@@ -321,11 +305,6 @@ impl Town {
         }
         text
     }
-}
-
-/// 이 점수의 시대가 몇 번째인지.
-fn era_at(points: u32) -> usize {
-    ERAS.iter().rposition(|era| era.at <= points).unwrap_or(0)
 }
 
 fn dog(live: &Live, ledger: &Ledger, since: i64) -> Dog {
@@ -390,35 +369,25 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn eras_come_in_order() {
-        assert_eq!(ERAS[0].at, 0);
-        assert_eq!(
-            [839, 840, 1199, 1200, 1600].map(|p| ERAS[era_at(p)].key),
-            [3, 6, 6, 4, 5]
-        );
-        assert!(ERAS.windows(2).all(|pair| pair[0].at < pair[1].at));
-        assert!(ERAS.last().unwrap().at < END);
-        assert_eq!([0, 29, 30, END].map(era_at), [0, 0, 1, ERAS.len() - 1]);
-    }
-
-    #[test]
     fn ends_the_world_and_starts_over() {
         let root = std::env::temp_dir().join(format!("dachstown-doom-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let mut town = Town::new(&root, None);
-        (town.ledger.points, town.ledger.built) = (END + 5, END + 5);
-        town.turn_age(1_000, || false);
+        let theme = themes::find("europe");
+        let end = theme.end;
+        (town.ledger.points, town.ledger.built) = (end + 5, end + 5);
+        town.turn_age(1_000, theme, || false);
         assert_eq!(town.ledger.doom, None);
-        town.turn_age(1_000, || true);
+        town.turn_age(1_000, theme, || true);
         assert_eq!(town.ledger.doom, Some(1_000));
-        town.turn_age(1_000 + DOOM - 1, || true);
+        town.turn_age(1_000 + DOOM - 1, theme, || true);
         assert_eq!(town.ledger.past, 0);
-        town.turn_age(1_000 + DOOM, || true);
+        town.turn_age(1_000 + DOOM, theme, || true);
         let view = town.view(&Options::default(), true, 2);
         assert_eq!((view.points, view.built, view.past), (0, 0, 1));
-        assert_eq!((view.doom, town.ledger.points), (None, END + 5));
+        assert_eq!((view.doom, town.ledger.points), (None, end + 5));
         // Windows 트레이 설명의 한도.
-        town.ledger.points += END - 1;
+        town.ledger.points += end - 1;
         town.ledger.past = 98;
         town.ledger.damage = 6;
         assert!(!town.summary(&Options::default(), None).contains("12"));
@@ -438,7 +407,7 @@ mod tests {
             tongue::tests::SPOKEN.set(Some(english));
             let text = town.summary(&Options::default(), Some("0.2.0"));
             assert!(text.contains(&format!("\n{waits}\n0.2.0\n")), "{text}");
-            for era in ERAS.iter() {
+            for era in &theme.eras {
                 town.ledger.points = town.ledger.base + era.at;
                 let text = town.summary(&Options::default(), None);
                 assert!(text.encode_utf16().count() <= 127, "{text}");

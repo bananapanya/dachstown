@@ -1,6 +1,6 @@
 //! 트레이에서 고르는 보기 옵션. 보이는 것만 바꾸고 점수에는 영향이 없다.
 
-use crate::{disaster::Often, ledger, monitors};
+use crate::{disaster::Often, ledger, monitors, themes};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 
@@ -18,6 +18,8 @@ pub struct Options {
     /// `small`, `medium`, `large`.
     pub size: String,
     pub tour: bool,
+    /// `themes.json`에 있는 테마의 이름표.
+    pub theme: String,
     /// `auto`, `cycle` 또는 고른 값의 이름.
     pub era: String,
     pub time: String,
@@ -42,6 +44,7 @@ impl Default for Options {
             behind: false,
             size: "small".into(),
             tour: false,
+            theme: themes::THEMES[0].id.clone(),
             era: auto(),
             time: auto(),
             weather: auto(),
@@ -67,6 +70,9 @@ impl Options {
             "auto" => options.size = "small".into(),
             _ => {}
         }
+        // 없어진 테마를 골라 두었으면 기본 테마로 돌아간다.
+        let theme = options.theme.clone();
+        options.wear(&theme);
         options
     }
 
@@ -87,6 +93,7 @@ impl Options {
             }
             "monitor" => self.monitor = value.into(),
             "size" => self.size = value.into(),
+            "theme" => self.wear(value),
             "era" => self.era = value.into(),
             "time" => self.time = value.into(),
             "weather" => self.weather = value.into(),
@@ -98,6 +105,16 @@ impl Options {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// 테마를 갈아입는다. 고른 시대가 새 테마에 없으면 자란 만큼 보여 준다.
+    fn wear(&mut self, id: &str) {
+        let theme = themes::find(id);
+        self.theme = theme.id.clone();
+        let any = ["auto", "cycle"].contains(&self.era.as_str());
+        if !any && theme.eras.iter().all(|era| era.id != self.era) {
+            self.era = "auto".into();
         }
     }
 
@@ -123,6 +140,7 @@ impl Options {
             "mode" => &self.mode,
             "monitor" => &self.monitor,
             "size" => &self.size,
+            "theme" => &self.theme,
             "era" => &self.era,
             "time" => &self.time,
             "weather" => &self.weather,
@@ -163,5 +181,23 @@ mod tests {
         assert_eq!(old.chosen("monitor"), monitors::AUTO);
         assert_eq!(old.disaster, Often::Off);
         assert!(old.auto_update);
+        assert_eq!(old.chosen("theme"), "europe");
+    }
+
+    #[test]
+    fn a_theme_keeps_only_the_eras_it_has() {
+        let mut options = Options::default();
+        for (theme, era, kept) in [
+            ("europe", "medieval", "medieval"),
+            ("없는 테마", "cycle", "cycle"),
+            ("없는 테마", "없는 시대", "auto"),
+        ] {
+            options.choose("era", era);
+            options.choose("theme", theme);
+            assert_eq!(
+                (options.chosen("theme"), options.chosen("era")),
+                ("europe", kept)
+            );
+        }
     }
 }

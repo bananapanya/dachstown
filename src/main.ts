@@ -1,20 +1,21 @@
-import { railOpen } from "./freight";
-import { tourFrame } from "./tour";
-import { Garden, setSeason } from "./garden";
-import { drawMoon, upperSky, skyMotion, driftingLeaves } from "./atmosphere";
 /** 띠에 마을을 그린다. 배경은 가끔만 새로 만들고, 그 위에 움직이는 것을 얹는다. */
-import { ART, ERAS, GY, H, RISE, Sheet, bellLane, clamp, noise, pen, type Rgb } from "./art";
+import { GY, H, Sheet, bellLane, clamp, noise, pen, type Rgb } from "./art";
+import { drawMoon, upperSky, skyMotion, driftingLeaves } from "./atmosphere";
 import { Hazards } from "./disaster";
 import { celebrate, festivalAt, greeting } from "./festival";
 import { drawBoard, BOARD_SPACE } from "./board";
-import { Dogs, type Scene } from "./dogs";
+import { Dogs } from "./dogs";
 import { Doom } from "./doom";
 import { Effects } from "./effects";
 import { Folk } from "./folk";
-import { LANDMARK, Land, SEA, eraOf, nextEra, type Plan } from "./land";
+import { LANDMARK, type Land, type Plan } from "./land";
+import { setSeason } from "./season";
 import { daylight, lightAt, type Light, type Weather } from "./sky";
 import type { View } from "./state";
+import { eraOf, nextEra, theme, wear, type Frame, type Life, type Theme } from "./theme";
+import { known, load } from "./themes/load";
 import { speak, t } from "./tongue";
+import { tourFrame } from "./tour";
 
 const BUSY_MS = 125;
 /** 아무도 일하지 않고 눈만 내릴 때. 비는 빨라서 `BUSY_MS`로 그려야 빗줄기로 보인다. */
@@ -26,15 +27,16 @@ const TOWN = 920;
 
 const canvas = document.getElementById("strip") as HTMLCanvasElement;
 const ctx = pen(canvas);
-const land = new Land();
-const garden = new Garden();
-let dogs = new Dogs();
-let folk = new Folk();
-let hazards = new Hazards();
-let doom = new Doom();
-let effects = new Effects();
+/** 테마를 입을 때 새로 만든다. */
+let land: Land;
+let life: Life;
+let folk: Folk;
+let dogs: Dogs;
+let hazards: Hazards;
+let doom: Doom;
+let effects: Effects;
 /** 밤에 어두워지는 벌, 닥스가 묻히지 않게 덜 어두워지는 벌, 늘 밝은 벌. */
-const [sheet, hero, glow] = [new Sheet(), new Sheet(), new Sheet()];
+let sheet: Sheet, hero: Sheet, glow: Sheet;
 
 let view: View | null = null;
 let light: Light;
@@ -45,7 +47,8 @@ let timer: number | undefined;
 let composed = -1e9;
 let livelyUntil = 0;
 /** 화면에 보이는 마을. 실제 값을 연출에 맞춰 뒤따라간다. */
-let shown: Plan = { era: "", points: -1, damage: 0, path: "read", ruin: 0 };
+const nowhere: Plan = { era: "", points: -1, damage: 0, path: "read", ruin: 0 };
+let shown = nowhere;
 let nextFall = 0,
   hitAt = 0;
 
@@ -70,8 +73,9 @@ function layout() {
   canvas.style.height = `${((H + land.extra) * dot) / scale}px`;
   if (width === land.width) return;
   land.resize(width);
-  shown.era = "";
+  shown = { ...shown, era: "" };
   folk.clear();
+  life.clear();
   follow(performance.now());
 }
 
@@ -107,9 +111,9 @@ function wanted(): Plan {
   const real = { era: eraOf(built), points: built, damage: shown.damage, path, ruin: shown.ruin };
   // 세상이 끝나는 동안에는 고른 시대가 아니라 실제 마을을 보여 준다.
   if (options.era === "auto" || doom.active) return real;
-  const era = options.era === "cycle" ? ERAS[Math.floor(Date.now() / 600_000) % ERAS.length].id : options.era;
+  const era = options.era === "cycle" ? theme.eras[Math.floor(Date.now() / 600_000) % theme.eras.length].id : options.era;
   // 고른 시대는 다 자란 모습으로 보여 준다.
-  if (!ART.eras[era]) return real;
+  if (!theme.art.eras[era]) return real;
   return { ...real, era, points: (nextEra(era)?.at ?? 1e6) - 1 };
 }
 
@@ -146,6 +150,7 @@ function follow(now: number) {
   land.build(shown);
   composed = -1e9;
   folk.settle(shown.era, land);
+  life.settle(shown);
   if (first || before.plan.era === "") return;
   livelyUntil = now + 20_000;
   if (before.plan.era !== shown.era || shown.ruin) {
@@ -176,25 +181,48 @@ let sourceView: View | null = null;
 let tourStart = 0,
   tourTick = -1;
 
+/** 마을을 처음부터 다시 연다. 테마를 갈아입거나 전체 순환을 켜고 끌 때다. */
+function reopen() {
+  ({ land, life } = theme.open());
+  folk = new Folk();
+  dogs = new Dogs();
+  hazards = new Hazards();
+  doom = new Doom();
+  effects = new Effects();
+  view = null;
+  shown = nowhere;
+  composed = -1e9;
+  tour = null;
+  tourStart = performance.now();
+  tourTick = -1;
+  setSeason();
+}
+
+function dress(next: Theme) {
+  wear(next);
+  [sheet, hero, glow] = [new Sheet(next.art), new Sheet(next.art), new Sheet(next.art)];
+  sourceView = null;
+  reopen();
+}
+
+/** 마지막으로 받은 마을. 테마의 그림을 읽는 사이에 온 것 중에서는 가장 새것만 쓴다. */
+let latest: View | null = null;
+
 function receive(next: View) {
+  latest = next;
+  const id = known(next.options.theme);
+  if (id === theme?.id) show(next);
+  else
+    void load(id).then((ready) => {
+      if (latest !== next) return;
+      dress(ready);
+      show(next);
+    });
+}
+
+function show(next: View) {
   const now = performance.now();
-  if (Boolean(next.options.tour) !== Boolean(sourceView?.options.tour)) {
-    dogs = new Dogs();
-    hazards = new Hazards();
-    doom = new Doom();
-    effects = new Effects();
-    folk = new Folk();
-    view = null;
-    shown.era = "";
-    shown.points = -1;
-    shown.damage = 0;
-    shown.ruin = 0;
-    composed = -1e9;
-    tourStart = now;
-    tourTick = -1;
-    tour = null;
-    setSeason();
-  }
+  if (sourceView && Boolean(next.options.tour) !== Boolean(sourceView.options.tour)) reopen();
   sourceView = next;
   speak(next.english);
   if (next.options.tour) advanceTour(now);
@@ -207,7 +235,7 @@ function advanceTour(now: number) {
   const next = tourFrame(sourceView!, (now - tourStart) / 1000);
   if (next.season !== tour?.season) {
     setSeason(next.season);
-    shown.era = "";
+    shown = { ...shown, era: "" };
   }
   tour = next;
   applyView(next.view);
@@ -279,13 +307,14 @@ function frame() {
   last = now;
   tick++;
   follow(now);
-  const { options, path, past } = view!;
+  const { options, past } = view!;
   const pc = options.pc ? view!.pc : null;
   const quick = tour || options.time === "cycle" || options.weather === "cycle";
   if (now - composed > (options.time === "lunarDay" ? 120 : doom.busy(now) || tour ? 600 : quick ? 3000 : 10_000)) compose(now);
 
   doom.update(land, now, effects);
-  const scene: Scene = {
+  const fleeing = hazards.active || doom.active;
+  const scene: Frame = {
     right: Math.max(24, land.width - (options.board ? BOARD_SPACE : 0)),
     land,
     now,
@@ -294,9 +323,21 @@ function frame() {
     fires: hazards.fires(land, now),
     site: land.site ? land.site.x : null,
     shelter: doom.active || hazards.storm ? 100 : null,
+    plan: shown,
+    light,
+    weather,
+    pc,
+    sheet,
+    hero,
+    effects,
+    fleeing,
+    storm: hazards.storm,
+    ending: doom.busy(now),
+    over: doom.impacted(now),
+    resting: !tour && view!.dogs.every((dog) => dog.doing === "idle"),
   };
-  const seaClosed = doom.busy(now) || hazards.storm || shown.points < 4;
-  folk.update(land, now, dt, light.dark, weather, hazards.active || doom.active, seaClosed, pc);
+  folk.update(land, dt, light.dark, weather, fleeing);
+  life.update(scene);
   dogs.update(scene);
 
   ctx.clearRect(0, -land.extra, land.width, H + land.extra);
@@ -306,9 +347,9 @@ function frame() {
   ctx.drawImage(land.canvas, 0, 0);
   drawMoon(ctx, land, light, weather);
   if (!doom.busy(now) && !hazards.storm) skyMotion(ctx, land, light, weather, now, tour?.sky);
-  water();
+  life.floor(ctx, scene);
   // 충돌 뒤에는 폐허와 먼지층만 그린다. 통신량과 상관없이 모든 운항을 중단한다.
-  if (doom.impacted(now)) {
+  if (scene.over) {
     ctx.drawImage(land.front, 0, 0);
     ctx.drawImage(land.canopy, 0, 0);
     doom.draw(ctx, land, now);
@@ -316,25 +357,22 @@ function frame() {
     statusBoard();
     return;
   }
-  if (shown.ruin < 0.45)
-    garden.draw(ctx, sheet, land, shown.era, shown.points, now, light, weather === "snow", doom.active || hazards.active);
   machines(now, pc?.cpu ?? 1);
-  if (!doom.active && !hazards.active) builders(now);
-  if (!seaClosed) folk.drawSea(ctx, sheet, land, tick, light.dark, now);
+  if (!fleeing) builders(now);
+  life.far(ctx, scene);
 
   if (pc?.gpu) energy(now, pc.gpu);
   if (past > 0) sheet.draw(ctx, "relic", 0, 4, 13);
   const event = doom.busy(now) || hazards.active ? null : tour ? tour.festival : festivalAt(new Date());
   if (event) celebrate(ctx, land, now, effects, event);
+  life.behind(ctx, scene);
   folk.draw(ctx, sheet, tick, true);
   ctx.drawImage(land.front, 0, 0);
   if (shown.ruin < 0.5 && shown.points >= 2) cargo(pc?.memory ?? 1);
-  if (land.era.path === "road" && land.standing.some((s) => s.piece.name === "tunnel"))
-    traffic(now, dt, hazards.active || doom.active);
-  folk.drawCarts(ctx, sheet, land, path, tick);
+  life.among(ctx, scene);
   folk.draw(ctx, sheet, tick, false);
   ctx.drawImage(land.canopy, 0, 0);
-  if (shown.points >= 4) folk.drawFerry(ctx, hero, land, scene.right, now, light.dark, shown.points, seaClosed, resting());
+  life.near(ctx, scene);
   fires(now, pc?.cpu ?? 1);
   hazards.draw(ctx, land, now, hero, shown.era);
   effects.draw(ctx, now, light.dark > 0.6);
@@ -350,21 +388,6 @@ function frame() {
   else if (weather === "rain") rain(now);
   else if (weather === "snow") snow(now);
   else if (light.dark > 0.75) fireflies();
-}
-
-/** 물결과 폭포. */
-function water() {
-  const [spark, dim] = light.dark > 0.6 ? ["#5a78b8", "#34508a"] : ["#d8f3f8", "#8fd0e2"];
-  const beat = tick >> 2;
-  for (let i = 0; i < (land.width - land.shore) / 4; i++) {
-    // 가까울수록 물결이 길다.
-    const d = Math.floor(noise(i, beat, 460) ** 1.5 * (H - GY + SEA)) - SEA;
-    const from = land.coast(d) + 3;
-    ctx.fillStyle = d < 8 ? spark : dim;
-    ctx.fillRect(Math.floor(from + noise(i, beat, 461) * (land.width - from)), GY + d, 2 + Math.max(0, d >> 2), 1);
-  }
-  ctx.fillStyle = light.dark > 0.6 ? "#7f9ad0" : "#ffffff";
-  for (let i = 0; i < 5; i++) ctx.fillRect(66 + (i % 3), 22 + RISE + ((tick * 2 + i * 7) % 31), 1, 2);
 }
 
 /** 건설과 재난 복구. 발판 위 인부와 자재가 현재 공사 높이를 따라간다. */
@@ -406,22 +429,6 @@ function builders(now: number) {
 /** 도는 것과 굴뚝. CPU가 바쁠수록 빠르고 짙다. */
 function machines(now: number, cpu: number) {
   for (const s of land.standing) {
-    if (s.piece.name === "lighthouse" && s.up === 1 && !s.ruined) {
-      const x = s.x + 7;
-      if (shown.era === "medieval") {
-        ctx.fillStyle = tick % 3 ? "#ffb320" : "#ff7331";
-        ctx.fillRect(x - 1, GY - 31 - (tick % 3), 2, 4 + (tick % 3));
-        ctx.fillStyle = "#fff178";
-        ctx.fillRect(x, GY - 29, 1, 3);
-      } else if (shown.era === "modern" || shown.era === "industrial") {
-        const reach = Math.round(43 * Math.cos(now / 1250));
-        ctx.fillStyle = "rgba(255,242,176,0.42)";
-        for (let i = 0; i < Math.abs(reach); i++) {
-          const r = Math.floor(i / 9);
-          ctx.fillRect(x + Math.sign(reach) * i, GY - 24 - r, 1, r * 2 + 1);
-        }
-      }
-    }
     const { rotor, smoke } = s.piece;
     if (rotor && !s.ruined) {
       const turn = Math.floor((now / 1000) * [0.7, 1.6, 4, 8][cpu]);
@@ -434,45 +441,8 @@ function machines(now: number, cpu: number) {
       for (const [x, y] of smoke) effects.add("smoke", s.x + x - s.piece.x, y, 2600, now);
     }
   }
-  if (land.era.path !== "road" || !land.standing.some((s) => s.piece.name === "tunnel" && s.up === 1 && !s.ruined)) return;
-  const t = now / 1000;
-  const flight = (t % 80) * 34;
-  if (flight < land.width && !doom.busy(now))
-    sheet.draw(ctx, "plane", 0, land.width - flight, -40 - RISE / 2 + (flight / land.width) * 6, true);
 }
 const smoked = new Map<object, number>();
-
-/** 재난 중에 서둘러 빠져나간 거리와, 빠져나가서 아직 돌아오지 않은 차. */
-let rush = 0;
-const fled = new Set<number>();
-
-function traffic(now: number, dt: number, evacuating: boolean) {
-  if (evacuating && fled.size < 6) rush += 90 * dt;
-  // 산 어귀의 터널에서 나와 마을을 지나 다리 건너 항구로 들어간다.
-  const [from, to] = [104, land.bridgeEnd ?? land.shore];
-  const t = now / 1000;
-  const lane = to - from;
-  const cars =
-    shown.era === "future" ? ["pod0", "bus0", "pod1", "bus1", "pod2", "pod0"] : ["car0", "bus0", "car1", "bus1", "car2", "car0"];
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(from, 0, lane, H);
-  ctx.clip();
-  const list = cars.flatMap((car, i) => {
-    const left = i % 2 === 1;
-    const at = (t * (13 + i * 2) + i * lane * 0.23 + rush) % (lane + 200);
-    if (at > lane) {
-      if (evacuating) fled.add(i);
-      else fled.delete(i);
-    }
-    if (at > lane || fled.has(i)) return [];
-    const x = left ? to - at : from + at - 26;
-    const y = land.deck(x + 10);
-    return [{ car, left, x, y: y + (left ? 4 : 0) * clamp(y / 12) - (car.startsWith("pod") ? 1 : 0) }];
-  });
-  for (const { car, left, x, y } of list.sort((a, b) => a.y - b.y)) sheet.draw(ctx, car, 0, x, y, left);
-  ctx.restore();
-}
 
 /** GPU가 바쁠수록 상징 건물에서 빛이 솟는다. */
 function energy(now: number, gpu: number) {
@@ -579,16 +549,12 @@ function fireflies() {
   }
 }
 
-/** 일하는 세션이 하나도 없는지. 그동안 배와 열차는 부두에서 쉰다. */
-function resting() {
-  return !tour && view!.dogs.every((dog) => dog.doing === "idle");
-}
-
 function schedule(wait?: number) {
   clearTimeout(timer);
   if (!view?.visible) return;
+  const pace = life.pace(shown.points);
   const lively =
-    (shown.points >= railOpen && !hazards.storm && !folk.moored) ||
+    (pace === "busy" && !hazards.storm) ||
     tour ||
     view.options.time === "lunarDay" ||
     dogs.busy ||
@@ -598,7 +564,7 @@ function schedule(wait?: number) {
     weather === "rain" ||
     doom.busy(performance.now()) ||
     performance.now() < livelyUntil;
-  const still = weather === "snow" || shown.points >= 4 ? SNOW_MS : IDLE_MS;
+  const still = weather === "snow" || pace !== "still" ? SNOW_MS : IDLE_MS;
   timer = setTimeout(
     () => {
       frame();
@@ -620,5 +586,5 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
   const { listen } = await import("@tauri-apps/api/event");
   await listen<View>("town", (event) => receive(event.payload));
   const now = await invoke<View | null>("ready");
-  if (now && !view) receive(now);
+  if (now && !latest) receive(now);
 }

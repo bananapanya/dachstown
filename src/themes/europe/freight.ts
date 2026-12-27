@@ -1,4 +1,4 @@
-import type { Sheet } from "./art";
+import type { Sheet } from "../../art";
 
 // 열차와 크레인 모두 같은 두 화차의 중심점을 사용한다.
 export const wagons = [49, 64];

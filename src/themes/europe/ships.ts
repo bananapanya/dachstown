@@ -1,8 +1,7 @@
-import { GY, noise, pen, surface } from "./art";
+import { GY, noise, pen, surface, type Sheet } from "../../art";
 import { railOpen, pickup, harborClock, voyageTime } from "./freight";
 import { drawPort, voyage } from "./port";
-import type { Sheet } from "./art";
-import type { Land } from "./land";
+import type { EuropeLand } from "./land";
 
 // 도트 한 칸씩 그린 원본 크기. 선체 기준선은 수면, 오른쪽이 뱃머리다.
 const lengths: Record<string, number> = { camp: 42, village: 54, medieval: 68, capital: 79, industrial: 81, modern: 84, future: 86 };
@@ -402,7 +401,7 @@ export class Shipping {
   draw(
     ctx: CanvasRenderingContext2D,
     sheet: Sheet,
-    land: Land,
+    land: EuropeLand,
     era: string,
     right: number,
     now: number,

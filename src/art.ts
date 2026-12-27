@@ -1,16 +1,16 @@
-/** `docs/mockups/export.py`가 만든 그림과 그 목록. */
-import art from "./art.json";
-import eraList from "./eras.json";
+/** 도트와 색을 다루는 도구, 그리고 테마의 그림을 읽는 법. */
 import type { Path, Place } from "./state";
+import { theme } from "./theme";
 
 /** 띠 높이(도트). `main.rs`의 `STRIP_DOTS`와 같아야 한다. */
 export const H = 84;
 /** 건물이 서는 줄. 위로는 하늘과 먼 풍경이, 아래로는 앞쪽 땅이 펼쳐진다. */
 export const GY = 58;
-/** `art.json`은 땅이 53번째 줄인 시안에서 뽑았다. 그만큼 내려서 쓴다. */
+/** 테마의 `art.json`은 땅이 53번째 줄인 시안에서 뽑았다. 그만큼 내려서 쓴다. */
 export const RISE = GY - 53;
 
 export type Piece = {
+  /** 엔진이 아는 이름은 `bell`(승인 대기 종), `wall`(뒤를 두르는 벽), `…bridge`(물 위에 놓인 다리)뿐이다. */
   name: string;
   at: number;
   until?: number;
@@ -27,13 +27,14 @@ export type Piece = {
   lane?: number;
   /** 이 갈림길을 골랐을 때만 선다. */
   path?: Path;
-  /** 무너지는 순서. */
+  /** 무너지는 순서. 1~3은 집, 4는 GPU의 빛이 솟는 상징 건물이다. */
   breaks?: number;
   rotor?: [number, number];
   glows?: [number, number, number, string][];
   smoke?: [number, number][];
 };
 export type Era = {
+  /** 땅에 난 길. `road`면 찻길이라 사람은 인도로 다니고 공사장에 크레인이 선다. */
   path: "dirt" | "stone" | "road" | null;
   city: [number, number];
   bell: number;
@@ -49,37 +50,18 @@ export type Era = {
   crossing: number;
   folk: number;
 };
-type Box = [number, number, number, number, number, number];
-type Art = {
-  eras: Record<string, Era>;
-  mountain: Pick<Piece, "x" | "y" | "w" | "h" | "src">;
-  ridges: { base: number; amp: number; scale: number; phase: number[]; color: string; lit: string }[];
-  trees: Record<string, Box>;
-  sprites: Record<string, [number, Box[]]>;
+export type Box = [number, number, number, number, number, number];
+/** `art.json`에서 모든 테마에 있는 것. 테마마다 더 있는 것은 그 테마의 땅만 쓴다. */
+export type Drawn = { eras: Record<string, Era>; sprites: Record<string, [number, Box[]]> };
+export type Art = Drawn & {
+  /** 건물 그림의 픽셀. 시간과 부서진 정도에 따라 색을 직접 계산한다. */
+  town: ImageData;
+  /** 움직이는 것들의 그림. */
+  things: HTMLImageElement;
 };
 
-export const ART = art as unknown as Art;
-ART.mountain.y += RISE;
-for (const box of Object.values(ART.trees)) box[5] += RISE;
 /** 종이 땅에서 앞으로 나온 도트. 승인을 기다리는 신호라 늘 보이는 앞쪽에 둔다. 찻길이 있으면 이쪽 인도다. */
 export const bellLane = (era: Era) => (era.path === "road" ? 18 : 9);
-// 건물과 창문·굴뚝·효과가 같은 지면을 쓰도록 그림을 읽을 때 단차를 적용한다.
-function terrainLane(p: Piece) {
-  if (/^back\d|^tent[456]$/.test(p.name)) return -9 - Math.round(4 * Math.sin(p.x / 47) ** 2);
-  if (p.name === "wall") return -14;
-  if (/^(castle|palace|abbey|library|university|campus|dome)$/.test(p.name)) return -6;
-  if (/^(office[13]|flat[23]|arc[13]|house[24]|mansion[24]|hut[34]|tent3)$/.test(p.name)) return -3;
-  if (/^(hut[15]|house[15]|mansion[13])$/.test(p.name)) return 10;
-  return p.lane;
-}
-for (const era of Object.values(ART.eras))
-  for (const piece of era.pieces) {
-    piece.lane = piece.name === "bell" ? bellLane(era) : terrainLane(piece);
-    const down = RISE + (piece.lane ?? 0);
-    piece.y += down;
-    for (const spot of [piece.rotor, ...(piece.glows ?? []), ...(piece.smoke ?? [])]) if (spot) spot[1] += down;
-  }
-export const ERAS: { id: string; name: string; en: string; at: number }[] = eraList;
 
 export type Rgb = [number, number, number];
 export const rgb = (hex: string): Rgb => [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb;
@@ -100,7 +82,6 @@ async function load(src: string) {
   await image.decode();
   return image;
 }
-const [townImage, spriteImage] = await Promise.all([load("/town.png"), load("/sprites.png")]);
 
 export function surface(width: number, height: number) {
   const canvas = document.createElement("canvas");
@@ -111,20 +92,37 @@ export function surface(width: number, height: number) {
 /** 도트가 적어 GPU에 맡기기보다 CPU로 그려 한 장만 올리는 편이 가볍다. 첫 호출에서 정해지므로 늘 이것으로 얻는다. */
 export const pen = (canvas: HTMLCanvasElement) => canvas.getContext("2d", { willReadFrequently: true })!;
 
-/** 건물 그림의 픽셀. 시간과 부서진 정도에 따라 색을 직접 계산한다. */
-export const TOWN = (() => {
+/**
+ * 테마의 그림을 읽는다. `lane`은 건물마다 땅에서 앞으로 나온 도트를 정한다.
+ * 건물과 창문·굴뚝·효과가 같은 지면을 쓰도록 여기서 단차를 한 번에 적용한다.
+ */
+export async function readArt<T extends Drawn>(
+  drawn: T,
+  town: string,
+  things: string,
+  lane: (piece: Piece) => number | undefined,
+): Promise<T & Art> {
+  for (const era of Object.values(drawn.eras))
+    for (const piece of era.pieces) {
+      piece.lane = piece.name === "bell" ? bellLane(era) : lane(piece);
+      const down = RISE + (piece.lane ?? 0);
+      piece.y += down;
+      for (const spot of [piece.rotor, ...(piece.glows ?? []), ...(piece.smoke ?? [])]) if (spot) spot[1] += down;
+    }
+  const [townImage, thingsImage] = await Promise.all([load(town), load(things)]);
   const canvas = surface(townImage.width, townImage.height);
   const ctx = pen(canvas);
   ctx.drawImage(townImage, 0, 0);
-  return ctx.getImageData(0, 0, canvas.width, canvas.height);
-})();
+  return { ...drawn, town: ctx.getImageData(0, 0, canvas.width, canvas.height), things: thingsImage };
+}
 
 /** 움직이는 것들의 그림 한 벌. 밤에는 `tint`로 어두운 벌을 만든다. */
 export class Sheet {
-  private canvas = surface(spriteImage.width, spriteImage.height);
+  private canvas: HTMLCanvasElement;
   private key = "";
 
-  constructor() {
+  constructor(private art: Art) {
+    this.canvas = surface(art.things.width, art.things.height);
     this.tint([1, 1, 1]);
   }
 
@@ -135,17 +133,17 @@ export class Sheet {
     const ctx = pen(this.canvas);
     const { width, height } = this.canvas;
     ctx.globalCompositeOperation = "copy";
-    ctx.drawImage(spriteImage, 0, 0);
+    ctx.drawImage(this.art.things, 0, 0);
     ctx.globalCompositeOperation = "multiply";
     ctx.fillStyle = fill;
     ctx.fillRect(0, 0, width, height);
     ctx.globalCompositeOperation = "destination-in";
-    ctx.drawImage(spriteImage, 0, 0);
+    ctx.drawImage(this.art.things, 0, 0);
   }
 
   /** `x`는 왼쪽 끝, `y`는 땅에서 떨어진 도트(아래가 양수). */
   draw(ctx: CanvasRenderingContext2D, name: string, frame: number, x: number, y = 0, flip = false) {
-    const [width, boxes] = ART.sprites[name];
+    const [width, boxes] = this.art.sprites[name];
     const [sx, sy, w, h, left, top] = boxes[frame % boxes.length];
     const at = Math.round(x);
     const line = GY + Math.round(y) + top;
@@ -160,7 +158,7 @@ export class Sheet {
     ctx.restore();
   }
 }
-export const widthOf = (name: string) => ART.sprites[name][0];
+export const widthOf = (name: string) => theme.art.sprites[name][0];
 
 /** 발밑 그림자. 땅 위 어디쯤 서 있는지 보이게 한다. */
 export function shadow(ctx: CanvasRenderingContext2D, x: number, width: number, lane: number) {

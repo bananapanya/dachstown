@@ -5,8 +5,8 @@ use crate::{
     monitors::{self, AUTO, Screen},
     options::Options,
     startup,
+    themes::{self, THEMES},
     tongue::t,
-    town::ERAS,
     updates::{self, Updates},
 };
 use tauri::{
@@ -30,23 +30,41 @@ struct Marks {
     automatic: CheckMenuItem<Wry>,
     /// 모니터를 꽂거나 뺄 때마다 항목을 새로 채운다.
     monitors: Submenu<Wry>,
+    /// 테마를 바꿀 때마다 그 테마의 시대로 새로 채운다.
+    eras: Submenu<Wry>,
 }
 
 const SIZE: &str = "size";
+const ERA: &str = "era";
 
-fn groups() -> [(&'static str, &'static str, Choices); 6] {
-    let list = |items: &[(&str, &str)]| -> Choices {
-        items
-            .iter()
-            .map(|(a, b)| (a.to_string(), b.to_string()))
-            .collect()
-    };
+fn list(items: &[(&str, &str)]) -> Choices {
+    items
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect()
+}
+
+fn ages(options: &Options) -> Choices {
     let mut eras = list(&[
         ("auto", t("내 성장", "My progress")),
         ("cycle", t("순환 (10분마다)", "Cycle (every 10 min)")),
     ]);
-    eras.extend(ERAS.iter().map(|era| (era.id.clone(), era.name().into())));
-    [
+    let theme = themes::find(&options.theme);
+    eras.extend(
+        theme
+            .eras
+            .iter()
+            .map(|era| (era.id.clone(), era.name().into())),
+    );
+    eras
+}
+
+fn groups(options: &Options) -> Vec<(&'static str, &'static str, Choices)> {
+    let themes = THEMES
+        .iter()
+        .map(|theme| (theme.id.clone(), theme.name().into()))
+        .collect();
+    let mut groups = vec![
         (
             "mode",
             t("보기", "View"),
@@ -65,7 +83,8 @@ fn groups() -> [(&'static str, &'static str, Choices); 6] {
                 ("large", t("크게", "Large")),
             ]),
         ),
-        ("era", t("시대", "Era"), eras),
+        ("theme", t("테마", "Theme"), themes),
+        (ERA, t("시대", "Era"), ages(options)),
         (
             "time",
             t("시간", "Time"),
@@ -102,7 +121,10 @@ fn groups() -> [(&'static str, &'static str, Choices); 6] {
                 ("off", t("끄기", "Off")),
             ]),
         ),
-    ]
+    ];
+    // 고를 것이 없는 메뉴는 보이지 않는다.
+    groups.retain(|(.., choices)| choices.len() > 1);
+    groups
 }
 
 pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
@@ -187,24 +209,28 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
     let quit = MenuItem::with_id(app, "quit", t("종료", "Quit"), true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &tour, &PredefinedMenuItem::separator(app)?])?;
     let mut marks: Vec<CheckMenuItem<Wry>> = Vec::new();
-    let mut size = None;
+    let (mut size, mut eras) = (None, None);
     let screens = Submenu::new(app, t("모니터", "Display"), true)?;
-    for (group, title, choices) in groups() {
+    for (group, title, choices) in groups(options) {
         let submenu = Submenu::new(app, title, true)?;
         for (value, name) in choices {
             let on = options.chosen(group) == value;
             let id = format!("{group}:{value}");
             let item = CheckMenuItem::with_id(app, id, name, true, on, None::<&str>)?;
             submenu.append(&item)?;
-            marks.push(item);
+            if group != ERA {
+                marks.push(item);
+            }
         }
         menu.append(&submenu)?;
         if group == "mode" {
             menu.append(&behind)?;
             menu.append(&screens)?;
         }
-        if group == SIZE {
-            size = Some(submenu);
+        match group {
+            SIZE => size = Some(submenu),
+            ERA => eras = Some(submenu),
+            _ => {}
         }
     }
     menu.append_items(&[
@@ -225,6 +251,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         install,
         automatic: automatic.clone(),
         monitors: screens,
+        eras: eras.expect("시대 메뉴"),
     });
     mark(app.handle(), options);
     TrayIconBuilder::with_id("tray")
@@ -255,6 +282,12 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
             match id.split_once(':') {
                 Some((group, value)) => {
                     options.choose(group, value);
+                    if group == "theme" {
+                        let choices = ages(&options)
+                            .into_iter()
+                            .map(|(id, name)| (id, name, true));
+                        refill(app, &app.state::<Marks>().eras, ERA, choices);
+                    }
                     mark(app, &options);
                 }
                 None if id == "tour" => options.tour = tour.is_checked().unwrap_or(false),
@@ -344,17 +377,26 @@ pub fn monitors(app: &AppHandle, screens: &[Screen], options: &Options) {
             false,
         ));
     }
-    let menu = &app.state::<Marks>().monitors;
+    refill(app, &app.state::<Marks>().monitors, "monitor", choices);
+    mark(app, options);
+}
+
+/// 메뉴의 항목을 모두 갈아 끼운다. `choices`는 값, 이름, 고를 수 있는지다.
+fn refill<T: std::fmt::Display>(
+    app: &AppHandle,
+    menu: &Submenu<Wry>,
+    group: &str,
+    choices: impl IntoIterator<Item = (T, String, bool)>,
+) {
     for item in menu.items().unwrap_or_default() {
         let _ = menu.remove(&item);
     }
-    for (key, label, on) in choices {
-        let id = format!("monitor:{key}");
+    for (value, label, on) in choices {
+        let id = format!("{group}:{value}");
         if let Ok(item) = CheckMenuItem::with_id(app, id, label, on, false, None::<&str>) {
             let _ = menu.append(&item);
         }
     }
-    mark(app, options);
 }
 
 /// 메뉴의 표시를 지금 옵션에 맞춘다.
@@ -365,7 +407,8 @@ pub fn mark(app: &AppHandle, options: &Options) {
             let _ = item.set_checked(options.chosen(group) == value);
         }
     }
-    for item in marks.monitors.items().unwrap_or_default() {
+    let refilled = [&marks.monitors, &marks.eras].map(|menu| menu.items().unwrap_or_default());
+    for item in refilled.into_iter().flatten() {
         if let MenuItemKind::Check(item) = item
             && let Some((group, value)) = item.id().as_ref().split_once(':')
         {

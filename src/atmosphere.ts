@@ -1,7 +1,7 @@
 import { clamp, noise, pen, surface } from "./art";
 import type { Land } from "./land";
 import { paintOrb, type Light, type Weather } from "./sky";
-import { season } from "./garden";
+import { season } from "./season";
 
 const override = import.meta.env.DEV ? new URLSearchParams(location.search).get("sky") : null;
 

@@ -92,7 +92,9 @@ npx tauri build --bundles nsis
 
 `npm run dev`로 띄운 뒤 브라우저에서 `/?points=300&scene=hurricane&time=night`처럼 열면 세션 없이 마을만 볼 수 있습니다(`src/demo.ts`). `lang=ko|en`으로 말을, `path=read|edit|run|web`으로 갈림길을 고르고, 문명의 끝은 `/?points=2100&doom=0`으로 봅니다. `DACHSTOWN_DATA`로 저장 폴더를 바꾸면 실제 마을을 건드리지 않고 시험할 수 있습니다.
 
-`public/`의 그림과 `src/art.json`은 `docs/mockups/export.py`가 만듭니다. 건물의 입체 구조와 야간 조명은 `docs/mockups/architecture.py`에서 그립니다. 시대와 점수는 `src/eras.json`에 있습니다.
+마을의 모습은 테마로 나뉩니다. 지금은 **유럽 문명** 하나이고, 이름과 시대, 점수는 `src/themes.json`에, 그림과 움직임은 `src/themes/europe/`과 `public/themes/europe/`에 있습니다. 새 테마를 더하는 법은 [docs/themes/README.md](docs/themes/README.md)에 있습니다.
+
+유럽 문명의 그림과 `art.json`은 `docs/mockups/export.py`가 만듭니다. 건물의 입체 구조와 야간 조명은 `docs/mockups/architecture.py`에서 그립니다.
 
 `node docs/mockups/preview.mjs`를 실행하면 서버 없이 열 수 있는 `src-tauri/target/DachsTown-preview.html`이 생깁니다. 개발 서버에서는 `/?points=310&festival=seollal`처럼 행사만 지정해도 됩니다. 행사 값은 `seollal`, `chuseok`, `christmas`, `newyear`, `valentine`, `spring`, `summer`, `halloween`, `fireworks`입니다.
 
