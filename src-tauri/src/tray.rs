@@ -93,7 +93,7 @@ fn groups(options: &Options) -> Vec<(&'static str, &'static str, Choices)> {
         ),
         (
             SIZE,
-            t("하늘 높이", "Sky height"),
+            t("풍경 높이", "Landscape height"),
             list(&[
                 ("small", t("낮게", "Low")),
                 ("medium", t("중간", "Medium")),

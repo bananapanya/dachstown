@@ -149,10 +149,15 @@ impl Options {
         }
     }
 
-    pub fn sky_rows(&self) -> u32 {
+    pub fn extra_rows(&self) -> u32 {
+        let step = if self.theme == "fantasy" {
+            crate::STRIP_DOTS / 2
+        } else {
+            44
+        };
         match self.size.as_str() {
-            "medium" => 44,
-            "large" => 88,
+            "medium" => step,
+            "large" => 2 * step,
             _ => 0,
         }
     }
@@ -194,14 +199,19 @@ mod tests {
     #[test]
     fn sky_height_changes_without_changing_agent_preferences() {
         let mut options = Options::default();
-        assert_eq!((options.sky_rows(), options.zoom_step()), (0, 0));
+        assert_eq!((options.extra_rows(), options.zoom_step()), (0, 0));
         for (size, expected) in [("small", 0), ("medium", 44), ("large", 88)] {
             options.choose("size", size);
-            assert_eq!((options.sky_rows(), options.zoom_step()), (expected, 0));
+            assert_eq!((options.extra_rows(), options.zoom_step()), (expected, 0));
         }
         for (zoom, step) in [("small", 0), ("medium", 1), ("large", 2)] {
             options.choose("zoom", zoom);
-            assert_eq!((options.sky_rows(), options.zoom_step()), (88, step));
+            assert_eq!((options.extra_rows(), options.zoom_step()), (88, step));
+        }
+        options.choose("theme", "fantasy");
+        for (size, expected) in [("small", 0), ("medium", 42), ("large", 84)] {
+            options.choose("size", size);
+            assert_eq!(options.extra_rows(), expected);
         }
         let old: Options = serde_json::from_str(r#"{"board":false,"war":"off"}"#).unwrap();
         assert!(!old.tour && !old.board);

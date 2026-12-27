@@ -130,7 +130,7 @@ fn place(screen: &Screen, options: &Options) -> (u32, Spot) {
     let dot = dots[options.zoom_step().min(dots.len() - 1)];
     let fit = f64::from(size.width) / f64::from(frame::TOWN_DOTS);
     let height =
-        (f64::from(STRIP_DOTS + options.sky_rows()) * f64::from(dot).min(fit)).ceil() as u32;
+        (f64::from(STRIP_DOTS + options.extra_rows()) * f64::from(dot).min(fit)).ceil() as u32;
     let below = if options.mode == "top" {
         0
     } else {

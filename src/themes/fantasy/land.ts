@@ -1,3 +1,4 @@
+import drawing from "./art.json";
 import { GY, H, clamp, mix, noise, rgb } from "../../art";
 import { Kind, Land, type Plan, type Standing } from "../../land";
 import { season } from "../../season";
@@ -38,8 +39,8 @@ export class Basin extends Land {
     const t = clamp((y - 39) / 44);
     const bend = 30 * Math.cos(t * 5.6) - 5 + 29 * t;
     return {
-      middle: this.crossing + Math.round(bend),
-      radius: Math.round(6 + 24 * t * t + 6 * Math.exp(-(((t - 0.19) * 12) ** 2))),
+      middle: this.crossing + Math.round(bend + 39 * Math.sin(Math.max(0, y - 83) / 32) - this.x(0.024 * Math.max(0, y - 105) ** 2)),
+      radius: Math.round(this.x(Math.max(0, y - 83) * 0.62) + 6 + 24 * t * t + 6 * Math.exp(-(((t - 0.19) * 12) ** 2))),
     };
   }
 
@@ -311,26 +312,166 @@ export class Basin extends Land {
     }
   }
 
+  // 성문에서 내려온 옛 왕도. 양쪽 잔교는 같은 기울기지만 무너진 구간에서 끊긴다.
+  kingRoad(x: number) {
+    const u = x * 960 / this.width;
+    if (u < 480) return Math.round(63 + (u - 390) * 0.43 + 3 * Math.sin((u - 390) / 18));
+    return Math.round(99 + (u - 480) * 0.083);
+  }
+
+  private landmark(name: keyof typeof drawing.buildings, u: number, foot: number) {
+    const tile = drawing.buildings[name];
+    this.piece({
+      x: this.x(u) - (tile.w >> 1), up: 1, ruined: this.ruin >= 0.6,
+      piece: { name, x: u, lane: foot - GY, y: foot - tile.h, at: 0,
+        w: tile.w, h: tile.h, src: [tile.src[0], tile.src[1]], lit: tile.lit ? 1 : undefined },
+    });
+  }
+
+  /** 아치의 빈 부분으로 강이 보인다. 부러진 상판 양 끝은 벽돌 단마다 들쭉날쭉하다. */
+  private viaduct() {
+    for (let x = this.x(465); x <= this.x(755); x++) {
+      const u = x * 960 / this.width;
+      const deck = this.kingRoad(x);
+      const bay = ((u - 470) % 49 + 49) % 49 - 24.5;
+      const arch = Math.sqrt(Math.max(0, 1 - (bay / 21) ** 2));
+      const foot = deck + 44 + Math.floor(3 * Math.sin(u / 14));
+      const soffit = deck + 39 - Math.round(28 * arch);
+      for (let y = deck - 6; y <= foot; y++) {
+        const j = y - deck;
+        const lip = Math.floor(Math.min(Math.max(j, 0), 24) / 4) * 2;
+        if (u > 642 - lip + (j & 3) && u < 689 + lip - (j & 3)) continue;
+        if (j < -3 && Math.floor(u / 6) % 3 !== 0) continue;
+        if (j > 3 && y > soffit && arch > 0) continue;
+        const course = Math.floor(j / 4);
+        const joint = (Math.floor(u + course * 4) % 9 === 0 || (j + 8) % 4 === 0);
+        const rim = arch > 0 && y >= soffit - 3;
+        const surface = j < -3 ? granite[3] : j === -3 || j === 3 ? granite[4]
+          : j < 3 ? granite[joint ? 2 : 3] : rim ? granite[Math.floor(u / 4) % 2 ? 2 : 3]
+          : cliff[joint ? 1 : 2 + Number(noise(Math.floor(u / 9), course) > 0.55)];
+        this.put(x, y, surface, j < 3 ? Kind.Floor : Kind.Thing);
+      }
+    }
+  }
+
+  private hangingCamp() {
+    // 밧줄을 교각에 묶고 그 사이에 발판을 건 뒤 폐천막을 친다.
+    for (const [left, right, y] of [[564, 608, 145], [608, 633, 151], [704, 735, 155]]) {
+      for (let x = this.x(left); x <= this.x(right); x++) {
+        const t = (x - this.x(left)) / Math.max(1, this.x(right) - this.x(left));
+        const sag = Math.round(3 * Math.sin(Math.PI * t));
+        const edge = y + sag;
+        this.put(x, edge - 4, lumber[2], Kind.Front);
+        for (let j = 0; j < 3; j++) this.put(x, edge + j, lumber[j === 2 ? 0 : x % 5 ? 2 : 1], Kind.Front);
+        if (x === this.x(left) || x === this.x(right)) {
+          for (let j = this.kingRoad(x) + 3; j < edge; j++) this.put(x, j, lumber[j % 4 ? 2 : 3], Kind.Front);
+        }
+      }
+    }
+    this.landmark("den", 580, 147);
+    this.landmark("tent", 722, 157);
+    const ladder = this.x(614);
+    for (let j = 0; j < 29; j++) {
+      const x = ladder + Math.floor(j / 7);
+      for (let i = 0; i <= 5; i++) {
+        if (!i || i === 5 || j % 4 === 0) this.put(x + i, 123 + j, lumber[i === 0 ? 1 : 3], Kind.Front);
+      }
+    }
+  }
+
+  /** 숲에서 흘러나온 지류가 교각 아래로 합류한다. 샛강 안쪽의 선돌은 물에 잠긴 옛 길표다. */
+  private woodland() {
+    for (let x = 0; x < this.x(540); x++) {
+      const u = x * 960 / this.width;
+      const y = Math.round(130 + u * 0.063 + 9 * Math.sin(u / 43) - 5 * Math.cos(u / 19));
+      const half = Math.round(2 + 3 * (1 + Math.sin(u / 64)) + u / 220);
+      for (let j = -half - 1; j <= half + 1; j++) {
+        const edge = Math.abs(j) >= half;
+        const ripple = noise(x >> 3, y + j);
+        this.put(x, y + j, edge ? leaves[j < 0 ? 1 : 3] : water[ripple > 0.88 ? 4 : ripple > 0.45 ? 2 : 1],
+          edge ? Kind.Grass : Kind.Water);
+      }
+    }
+    for (const [u, y, h, lean] of [[189, 120, 10, -1], [205, 116, 16, 1], [222, 120, 12, 1], [199, 126, 6, -1]]) {
+      for (let j = 0; j < h; j++) {
+        const cx = this.x(u) + lean * (j >> 3);
+        const r = j > h - 3 ? 2 : 4;
+        for (let i = -r; i <= r; i++) {
+          const rune = j > 4 && j < 10 && (i === -1 || j === 8 && Math.abs(i) < 2);
+          this.put(cx + i, y - j, rune ? water[4] : cliff[j === h - 1 ? 5 : i < -1 ? 4 : i < 2 ? 2 : 1]);
+        }
+      }
+    }
+  }
+
+  private bonesOnRidge() {
+    // 사면 밖으로 반쯤 드러난 갈비뼈. 머리뼈 쪽으로 갈수록 낮아진다.
+    const ivory = ash.concat(granite.slice(3));
+    for (let n = 0; n < 8; n++) {
+      const foot = 127 + Math.round(n * 1.5);
+      const h = 9 + Math.round(8 * Math.sin((n + 1) / 3));
+      for (let j = 0; j < h; j++) {
+        const x = this.x(810 + n * 8) + Math.round(5 * Math.sin(Math.PI * j / h) - j * 0.4);
+        this.put(x, foot - j, ivory[1]);
+        this.put(x + 1, foot - j, ivory[4]);
+        if (j < h - 2) this.put(x + 2, foot - j, ivory[2]);
+      }
+    }
+  }
+
+  private valley() {
+    // 두 강둑을 비대칭으로 둔다. 서안은 숲속 옛길, 동안은 침식된 바윗등이다.
+    this.woodland();
+    const thickets = [[36, 111, 48, 28], [132, 127, 55, 23], [249, 96, 27, 19],
+      [301, 145, 72, 31], [415, 164, 46, 28], [809, 117, 38, 19], [936, 154, 42, 28]];
+    for (const [u, y, radius, height] of thickets) {
+      for (let i = 0; i < 32; i++) {
+        const x = this.x(u + radius * (noise(i, u) * 2 - 1));
+        const foot = y - 11 + Math.floor(i * 0.64);
+        const tall = Math.round(height * (0.4 + noise(i, y) * 0.67));
+        if (x >= this.x(384) && x < this.x(480) && Math.abs(foot - this.kingRoad(x)) < 7) continue;
+        this.tree(x, foot, tall, u > 780, Kind.Canopy);
+      }
+    }
+    this.shelf(this.x(849), 117, this.x(69), 21, true, 61);
+    this.shelf(this.x(909), 143, this.x(49), 17, true, 72);
+    this.bonesOnRidge();
+    this.viaduct();
+    this.landmark("market", 524, this.kingRoad(this.x(524)) - 2);
+    this.landmark("stalls", 571, this.kingRoad(this.x(571)) - 2);
+    if (this.ruin < 0.6) this.hangingCamp();
+  }
+
   private ground() {
-    for (let y = 38; y < H; y++) {
+    const mainRoad = Array.from({ length: this.width }, (_, x) => this.roadY(x));
+    const expanded = this.height > H;
+    const oldRoad = expanded ? mainRoad.map((_, x) => this.kingRoad(x)) : [];
+    for (let y = 38; y < this.height; y++) {
       const band = clamp((y - 47) / 15, 0, 2);
       const [a, b, c] = this.fronts;
       const border = band < 1 ? a + (b - a) * band : b + (c - b) * (band - 1);
       const { middle, radius } = this.river(y);
+      const valleyBorder = Math.max(border, this.x(634));
+      const frontier = expanded ? border + (valleyBorder - border) * clamp((y - 72) / 38) : border;
       for (let x = 0; x < this.width; x++) {
         const rise = 43 + 5 * Math.sin(x / 23);
         if (y < rise && Math.abs(x - this.crossing) > 65) continue;
-        const enemy = x > border + 13 * Math.sin(y * 0.67) + noise(x >> 2, y >> 1) * 9;
+        const enemy = x > frontier + 13 * Math.sin(y * 0.67) + noise(x >> 2, y >> 1) * 9;
         const n = noise((x + (y >> 2)) >> 3, y >> 2, 33) * 0.45
           + noise(x >> 2, y >> 1, 2) * 0.27 + 0.18 + 0.16 * Math.cos((x + y * 3) / 16);
-        const dy = y - this.roadY(x);
-        const road = Math.abs(dy) + n * 3 < 4 + 1.7 * Math.sin(x / 50);
+        const dy = y - mainRoad[x];
+        const approach = expanded && ((x >= this.x(385) && x <= this.x(465)) || (x >= this.x(755) && x < this.x(823)));
+        const road = (approach && Math.abs(y - oldRoad[x]) < 4 + n) || Math.abs(dy) + n * 3 < 4 + 1.7 * Math.sin(x / 50);
         const shade = clamp(Math.floor(4 * n), 0, 3);
         const palette = road ? (enemy ? cinder : path) : enemy ? waste : meadow;
         let color = palette[shade];
-        if (y < 55 || y > 78) color = palette[road ? 3 : Math.max(0, shade - 1)];
+        if (y < 55 || (this.height === H && y > 78)) color = palette[road ? 3 : Math.max(0, shade - 1)];
         const bank = Math.abs(x - middle) - radius;
-        if (bank < 0) {
+        const gorge = expanded ? clamp((y - 80) / 48) : 0;
+        if (gorge > 0 && bank >= 0 && bank < gorge * 25) {
+          const ledge = Math.floor((bank + 3 * Math.sin(x / 12)) / 5);
+          this.put(x, y, cliff[clamp(1 + Math.floor(n * 2) + Number(ledge % 3 === 0) - Number(bank < 4), 0, 5)], Kind.Thing);
+        } else if (bank < 0) {
           const ripple = noise((x + y * 2) >> 3, y, 41);
           this.put(x, y, water[bank > -3 ? 1 : ripple > 0.87 ? 3 : ripple > 0.47 ? 2 : 1], Kind.Water);
         }
@@ -398,6 +539,10 @@ export class Basin extends Land {
       this.piece(s);
     }
     if (this.ruin < 0.6) this.copse();
+    if (this.height > H) {
+      this.valley();
+      return;
+    }
     this.outskirts();
     for (let x = 0; x < this.width; x += 3) {
       const enemy = x > this.fronts[2];

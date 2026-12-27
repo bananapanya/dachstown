@@ -40,6 +40,7 @@ export const smooth = (t: number) => clamp(t) ** 2 * (3 - 2 * clamp(t));
 /** 테마의 땅은 이것을 이어받아 `paint`에서 지형을 그린다. 시각, 날씨, 그림자, 눈은 모두 여기서 입힌다. */
 export abstract class Land<A extends Art = Art> {
   width = 0;
+  height = H;
   gap = 0;
   /** 물이 시작되는 x. 물이 없는 땅은 화면 끝이다. */
   shore = 0;
@@ -87,12 +88,13 @@ export abstract class Land<A extends Art = Art> {
     return x < SEAM ? x : x + this.gap;
   }
 
-  resize(width: number) {
+  resize(width: number, height = H) {
     this.width = width;
+    this.height = height;
     const extra = width - TOWN_W;
     this.gap = Math.round(extra > 0 ? Math.min(extra * 0.55, 420) : Math.max(extra, -40));
     this.shore = this.beach();
-    const size = width * H;
+    const size = width * height;
     this.color = new Uint8ClampedArray(size * 3);
     this.depth = new Uint8Array(size);
     this.lit = new Uint8ClampedArray(size * 3);
@@ -100,9 +102,12 @@ export abstract class Land<A extends Art = Art> {
     this.glow = new Float32Array(size);
     this.sky = new Float32Array(size * 3);
     this.shade = new Float32Array(size);
-    this.image = new ImageData(width, H);
-    this.layer = new ImageData(width, H);
-    for (const canvas of [this.canvas, this.bell, this.front, this.canopy]) canvas.width = width;
+    this.image = new ImageData(width, height);
+    this.layer = new ImageData(width, height);
+    for (const canvas of [this.canvas, this.bell, this.front, this.canopy]) {
+      canvas.width = width;
+      canvas.height = height;
+    }
   }
 
   impactCenter() {
@@ -159,7 +164,7 @@ export abstract class Land<A extends Art = Art> {
 
   /** 도트마다 부르므로 색을 복사하지 않고 배열 그대로 받는다. */
   protected put(x: number, y: number, color: Rgb, depth: number = Kind.Thing) {
-    if (x < 0 || x >= this.width || y < 0 || y >= H) return;
+    if (x < 0 || x >= this.width || y < 0 || y >= this.height) return;
     const i = y * this.width + x;
     this.color[i * 3] = color[0];
     this.color[i * 3 + 1] = color[1];
@@ -212,7 +217,7 @@ export abstract class Land<A extends Art = Art> {
           const s = ((p.src[1] + p.h + j) * width + p.src[0] + i) * 4;
           const px = x + i,
             py = p.y + j;
-          if (!data[s + 3] || px < 0 || px >= this.width || py < 0 || py >= H) continue;
+          if (!data[s + 3] || px < 0 || px >= this.width || py < 0 || py >= this.height) continue;
           const at = py * this.width + px;
           for (let k = 0; k < 3; k++) this.lit[at * 3 + k] = data[s + k];
           this.when[at] = 0.42 + 0.4 * noise(Math.floor((p.x + i) / 4), Math.floor(py / 4), 411);
@@ -222,7 +227,7 @@ export abstract class Land<A extends Art = Art> {
   }
 
   addGlow(gx: number, gy: number, r: number) {
-    for (let y = Math.max(0, gy - r); y < Math.min(H, gy + r + 1); y++)
+    for (let y = Math.max(0, gy - r); y < Math.min(this.height, gy + r + 1); y++)
       for (let x = Math.max(0, gx - r); x < Math.min(this.width, gx + r + 1); x++) {
         const v = 1 - Math.hypot(x - gx, y - gy) / r;
         if (v <= 0) continue;
@@ -266,7 +271,7 @@ export abstract class Land<A extends Art = Art> {
           const sx = Math.round(x + i + slant * d),
             sy = foot + d;
           const at = sy * width + sx;
-          if (sx < 0 || sx >= width || sy >= H || solid(depth[at])) continue;
+          if (sx < 0 || sx >= width || sy >= this.height || solid(depth[at])) continue;
           shade[at] = Math.min(shade[at], dark + (d / long) * 0.12);
         }
     }
@@ -295,7 +300,7 @@ export abstract class Land<A extends Art = Art> {
     for (let x = 0; x < width; x++) {
       const sunward = light.sun ? clamp(1 - Math.abs(x - light.sun.x) / (width * 0.5)) : 0;
       const wisp = 5 + 3 * Math.sin((x + drift * 3) / 29) + 2 * Math.sin((x - drift * 2) / 11);
-      for (let y = 0; y < H; y++) {
+      for (let y = 0; y < this.height; y++) {
         const i = y * width + x;
         const d = depth[i];
         const i3 = i * 3,

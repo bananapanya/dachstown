@@ -1,4 +1,4 @@
-import { GY, clamp, noise, shadow, widthOf } from "../../art";
+import { GY, H, clamp, noise, shadow, widthOf } from "../../art";
 import type { Notice } from "../../state";
 import type { Frame, Life } from "../../theme";
 import { Rally, bosses, clash, orders } from "./campaign";
@@ -359,7 +359,22 @@ export class Company implements Life {
     }
   }
 
-  near() {}
+  near(ctx: Ctx, f: Frame) {
+    if (this.land.height <= H || f.fleeing || f.ending) return;
+    const walk = (name: string, from: number, to: number, phase: number, platform?: number) => {
+      const t = (this.time / 17 + phase) % 2;
+      const step = t < 1 ? t : 2 - t;
+      const x = this.land.x(from + (to - from) * step);
+      const foot = platform === undefined ? this.land.kingRoad(x) + 2 : platform + Math.round(3 * Math.sin(Math.PI * step));
+      soldier(ctx, f, name, Math.floor(this.time * 4) % 2, x, foot, 0.94, t >= 1);
+    };
+    walk(`man/${f.plan.era}/0`, 482, 546, 0.2);
+    walk(`man/${f.plan.era}/1`, 548, 602, 1.1);
+    if (this.land.height > H * 1.5) {
+      walk("goblin", 608, 633, 0.7, 151);
+      walk("orc", 704, 735, 1.4, 155);
+    }
+  }
 
   /** 능선, 협곡, 숲의 굽은 길을 따라 증원군이 내려온다. */
   private advance(ctx: Ctx, f: Frame, i: number) {
