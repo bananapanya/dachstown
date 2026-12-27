@@ -41,6 +41,8 @@ pub struct Live {
     pub project: Option<String>,
     /// 이 세션을 여는 주소.
     pub link: Option<String>,
+    /// 승인을 기다리기 시작한 시각. 세션이 적어 두지 않으면 모른다.
+    pub asked: Option<i64>,
 }
 
 /// 서브에이전트에는 살아 있다는 표시가 없어 최근에 기록이 늘었는지로 본다.
@@ -59,6 +61,8 @@ pub struct Folders {
     names: (Option<SystemTime>, HashMap<String, String>),
     /// Codex 세션의 프로젝트. 기록 첫 줄에 있어 한 번만 읽는다.
     projects: HashMap<String, String>,
+    /// 편집기의 확장에서 켠 세션(프로세스와 시작한 시각)이 도는 편집기의 주소. 한 번만 알아본다.
+    editors: HashMap<(u32, Option<i64>), Option<&'static str>>,
 }
 
 impl Folders {
@@ -89,6 +93,7 @@ impl Folders {
             found: HashMap::new(),
             names: (None, HashMap::new()),
             projects: HashMap::new(),
+            editors: HashMap::new(),
         }
     }
 
@@ -119,6 +124,11 @@ impl Folders {
             let record = self.claude_record(&session.session_id);
             // 아직 아무것도 묻지 않은 세션은 기록이 없어 세션 파일로 본다.
             let touched = changed(record.as_deref().unwrap_or(&path));
+            let process = (session.pid, session.started_at);
+            let link = session.link(|| {
+                let editor = || claude::editor(&process::programs(session.pid));
+                *self.editors.entry(process).or_insert_with(editor)
+            });
             live.push(Live {
                 program: Program::Claude,
                 status: match session.status.as_deref() {
@@ -132,7 +142,8 @@ impl Folders {
                 touched,
                 name: session.name(),
                 project: session.project(),
-                link: session.link(),
+                link,
+                asked: session.status_updated_at,
                 id: session.session_id,
             });
         }
@@ -193,6 +204,7 @@ impl Folders {
                     project: self.projects.get(&id).cloned(),
                     // Codex는 승인을 기다리는지 알 수 없어 열 일이 없다.
                     link: None,
+                    asked: None,
                     id,
                 })
             })
@@ -315,9 +327,10 @@ fn held(path: &Path) -> bool {
 }
 
 /// 늘어난 부분을 한 줄씩 읽는다. 기록은 수십 MB까지 커져 통째로 올리지 않는다. 쓰다 만 줄은 다음에
-/// 처음부터 다시 읽으므로, 어디서 멈춰도 `reading`은 언제나 줄이 끝난 자리를 가리킨다.
-pub fn read(program: Program, path: &Path, reading: &mut Reading, facts: &mut Facts) {
-    read_until(program, path, u64::MAX, reading, facts);
+/// 처음부터 다시 읽으므로, 어디서 멈춰도 `reading`은 언제나 줄이 끝난 자리를 가리킨다. 처음 보는 기록이거나
+/// 새로 쓰인 기록이라 첫 줄부터 읽었으면 참이다.
+pub fn read(program: Program, path: &Path, reading: &mut Reading, facts: &mut Facts) -> bool {
+    read_until(program, path, u64::MAX, reading, facts)
 }
 
 /// `end`까지만 읽는다.
@@ -327,24 +340,25 @@ pub fn read_until(
     end: u64,
     reading: &mut Reading,
     facts: &mut Facts,
-) {
+) -> bool {
     let Ok(file) = fs::File::open(path) else {
-        return;
+        return false;
     };
     let size = file.metadata().map_or(0, |m| m.len());
     if size < reading.offset {
         // 처음부터 다시 쓰인 파일. 이미 센 턴은 장부가 걸러 낸다.
         *reading = Reading::default();
     }
+    let whole = reading.offset == 0;
     let mut file = BufReader::new(file);
     if size == reading.offset || file.seek(SeekFrom::Start(reading.offset)).is_err() {
-        return;
+        return whole;
     }
     let mut line = Vec::new();
     while reading.offset < end {
         line.clear();
         let Ok(length) = file.by_ref().take(LONGEST).read_until(b'\n', &mut line) else {
-            return;
+            return whole;
         };
         if let Some(line) = line.strip_suffix(b"\n") {
             match program {
@@ -352,11 +366,12 @@ pub fn read_until(
                 Program::Codex => codex::line(line, reading, facts),
             }
         } else if (length as u64) < LONGEST {
-            return;
+            return whole;
         }
         // 너무 긴 줄은 건너뛴다. 남은 꼬리는 JSON이 아니어서 저절로 버려진다.
         reading.offset += length as u64;
     }
+    whole
 }
 
 #[cfg(test)]

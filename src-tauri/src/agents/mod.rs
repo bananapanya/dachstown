@@ -37,8 +37,8 @@ pub enum Fact {
     Error(u32),
     /// 도구를 쓴 턴이 정상 완료됐다. 값은 턴 ID의 해시.
     Turn(u64),
-    /// 모델이 토큰을 썼다.
-    Spent(Program, Tokens),
+    /// 모델이 토큰을 썼다. 끝의 값은 응답 ID의 해시다. Codex는 합계만 적어 어느 응답인지 모른다.
+    Spent(Program, Tokens, Option<u64>),
     /// Codex가 알려 준 사용 한도.
     Limits(Limits),
 }
@@ -114,6 +114,8 @@ pub struct Reading {
     pub billed: u64,
     /// 이 세션이 지금까지 쓴 토큰 (Codex). 기록에는 언제나 합계가 적힌다.
     pub total: Tokens,
+    /// 갈라낸 세션이 앞 세션의 기록을 다 베낀 시각 (Codex). 여기까지 적힌 토큰은 앞 세션이 쓴 것이다.
+    pub copied: i64,
 }
 
 impl Reading {

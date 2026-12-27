@@ -62,13 +62,15 @@ function layout() {
   const [wide, high] = [window.innerWidth * scale, window.innerHeight * scale];
   // 확대해도 부두와 상태판 사이에 앞쪽 항로를 확보한다.
   const fit = wide / TOWN;
-  land.solid = posing || view.options.mode === "window";
-  // 창은 마을이 다 들어가는 가장 큰 도트로 그리고 남는 높이를 하늘로 채운다.
-  const dot = land.solid ? Math.max(1, Math.floor(Math.min(fit, high / H))) : Math.min(view.dot, fit);
+  const windowed = view.options.mode === "window";
+  land.solid = posing || windowed;
+  // 창은 마을이 다 들어가는 가장 큰 도트로 그리고 남는 높이를 하늘로 채운다. 띠는 사진을 찍는 동안에도
+  // 도트를 바꾸지 않는다. 너비가 달라지면 배와 주민이 처음부터 다시 나온다.
+  const dot = windowed ? Math.max(1, Math.floor(Math.min(fit, high / H))) : Math.min(view.dot, fit);
   const width = Math.max(1, Math.ceil(wide / dot));
   canvas.width = width;
   if (posing) land.extra = 88;
-  else if (land.solid) land.extra = Math.max(0, Math.ceil(high / dot) - H);
+  else if (windowed) land.extra = Math.max(0, Math.ceil(high / dot) - H);
   else land.extra = view.options.size === "large" ? 88 : view.options.size === "medium" ? 44 : 0;
   canvas.height = H + land.extra;
   ctx.setTransform(1, 0, 0, 1, 0, land.extra);

@@ -9,7 +9,7 @@ use serde::{
     de::{IgnoredAny, SeqAccess, Visitor},
 };
 use serde_json::{Value, value::RawValue};
-use std::fmt;
+use std::{fmt, path::PathBuf};
 
 /// 실행 중인 프로세스마다 하나씩 있는 파일.
 #[derive(Debug, Clone, Deserialize)]
@@ -31,12 +31,36 @@ pub struct Session {
     /// Claude 앱이 이 세션을 부르는 이름. `local_<UUID>`.
     #[serde(default, deserialize_with = "text")]
     host_session_id: Option<String>,
+    /// `status`가 바뀐 시각.
+    #[serde(default, deserialize_with = "time")]
+    pub status_updated_at: Option<i64>,
 }
 
 fn text<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Ok(match Value::deserialize(d)? {
         Value::String(text) => Some(text),
         _ => None,
+    })
+}
+
+fn time<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    Ok(Value::deserialize(d)?.as_i64())
+}
+
+/// 세션이 도는 편집기를 여는 주소의 앞부분. `programs`는 세션을 켠 프로그램들이고 가까운 것부터다.
+/// Cursor에서 켠 세션에도 `claude-vscode`라고 적혀 있어, 무엇이 켰는지 봐야 안다.
+pub fn editor(programs: &[PathBuf]) -> Option<&'static str> {
+    programs.iter().find_map(|program| {
+        // macOS는 앱의 이름을, Windows는 실행 파일의 이름을 본다.
+        let names = program.to_str()?.split(['/', '\\']);
+        names
+            .filter_map(|name| name.strip_suffix(".app").or(name.strip_suffix(".exe")))
+            .find_map(|name| match name {
+                "Visual Studio Code" | "Code" => Some("vscode"),
+                "Visual Studio Code - Insiders" | "Code - Insiders" => Some("vscode-insiders"),
+                "Cursor" => Some("cursor"),
+                _ => None,
+            })
     })
 }
 
@@ -49,8 +73,8 @@ impl Session {
         project(self.cwd.as_deref()?)
     }
 
-    /// 이 세션을 여는 주소. 터미널에서 도는 세션은 여는 방법이 없다.
-    pub fn link(&self) -> Option<String> {
+    /// 이 세션을 여는 주소. 터미널에서 도는 세션은 여는 방법이 없다. `editor`는 세션이 도는 편집기를 알아본다.
+    pub fn link(&self, editor: impl FnOnce() -> Option<&'static str>) -> Option<String> {
         match self.entrypoint.as_deref()? {
             // Claude 앱이 세션 목록에서 알려 주는 주소다. 문서에는 없어 바뀔 수 있다.
             "claude-desktop" => {
@@ -58,8 +82,10 @@ impl Session {
                 valid_id(id).then(|| format!("claude://claude.ai/epitaxy/local_{id}"))
             }
             // https://code.claude.com/docs/en/vs-code-settings#launch-a-vs-code-tab-from-other-tools
+            // 다른 편집기에서는 앞부분만 그 편집기의 것으로 바뀐다.
             "claude-vscode" => Some(format!(
-                "vscode://anthropic.claude-code/open?session={}",
+                "{}://anthropic.claude-code/open?session={}",
+                editor()?,
                 self.session_id
             )),
             _ => None,
@@ -260,7 +286,7 @@ pub fn line(bytes: &[u8], reading: &mut Reading, facts: &mut Facts) {
             output: usage.output_tokens,
             cached: usage.cache_read_input_tokens,
         };
-        facts.push((at, Fact::Spent(Program::Claude, tokens)));
+        facts.push((at, Fact::Spent(Program::Claude, tokens, Some(id))));
     }
     // 서브에이전트의 기록은 토큰만 센다.
     if line.is_sidechain {
@@ -394,6 +420,7 @@ mod tests {
                 output: 5,
                 cached: 900,
             },
+            Some(hash("m9")),
         );
         for side in [false, true] {
             let mut reading = Reading::default();
@@ -538,10 +565,11 @@ mod tests {
         assert_eq!(app.name().as_deref(), Some("알림 기능"));
         assert_eq!(app.project().as_deref(), Some("town"));
         let door = "claude://claude.ai/epitaxy/local_a-1";
-        assert_eq!(app.link().as_deref(), Some(door));
+        assert_eq!(app.link(|| None).as_deref(), Some(door));
         let code = read(r#""entrypoint":"claude-vscode""#);
-        let door = "vscode://anthropic.claude-code/open?session=s-1";
-        assert_eq!(code.link().as_deref(), Some(door));
+        let door = "cursor://anthropic.claude-code/open?session=s-1";
+        assert_eq!(code.link(|| Some("cursor")).as_deref(), Some(door));
+        assert_eq!(code.link(|| None), None);
         // 터미널, 옛 버전, 주소를 벗어나는 ID, 모양이 달라진 값.
         for more in [
             r#""entrypoint":"cli""#,
@@ -550,7 +578,31 @@ mod tests {
             r#""entrypoint":"claude-desktop","hostSessionId":7,"name":{"a":1},"cwd":[]"#,
         ] {
             let session = read(more);
-            assert_eq!((session.link(), session.name()), (None, None), "{more}");
+            let link = session.link(|| Some("vscode"));
+            assert_eq!((link, session.name()), (None, None), "{more}");
         }
+        assert_eq!(read(r#""statusUpdatedAt":7"#).status_updated_at, Some(7));
+        assert_eq!(read(r#""statusUpdatedAt":"7""#).status_updated_at, None);
+    }
+
+    #[test]
+    fn tells_editors_apart() {
+        let inside = |paths: &[&str]| {
+            let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+            editor(&paths)
+        };
+        let helper =
+            "Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)";
+        let app = |name: &str| format!("/Applications/{name}.app/{helper}");
+        let program = "/Users/me/.vscode/extensions/anthropic.claude-code/claude";
+        let code = app("Visual Studio Code");
+        assert_eq!(inside(&[program, &code]), Some("vscode"));
+        let insiders = app("Visual Studio Code - Insiders");
+        assert_eq!(inside(&[program, &insiders]), Some("vscode-insiders"));
+        // 터미널에서 켠 편집기라도 세션에 가까운 것이 맞다.
+        assert_eq!(inside(&[&app("Cursor"), &code]), Some("cursor"));
+        let windows = r"C:\Users\me\AppData\Local\Programs\cursor\Cursor.exe";
+        assert_eq!(inside(&[windows]), Some("cursor"));
+        assert_eq!(inside(&[r"C:\Code\Other.exe", "/bin/zsh"]), None);
     }
 }

@@ -105,8 +105,9 @@ pub struct Ledger {
     pub pups: BTreeMap<String, Pup>,
     /// `2026-12-27`처럼 적은 날짜마다 한 일.
     pub days: BTreeMap<String, Day>,
-    /// 날짜별 기록이 없던 때의 일도 `days`에 채워 넣었다.
-    pub daily: bool,
+    /// 모든 기록을 마지막으로 훑은 시각. 이보다 앞선 토큰은 `days`에 이미 들어 있다. 0이면 날짜별 기록이
+    /// 없던 때의 장부라 처음부터 채워야 한다.
+    pub scanned: i64,
     /// Codex가 마지막으로 알려 준 사용 한도.
     pub codex: Option<Limits>,
     /// 지금 문명이 시작된 시각과 지나온 갈림길.
@@ -121,7 +122,7 @@ impl Ledger {
         Self {
             since: now,
             began: now,
-            daily: true,
+            scanned: now,
             ..Self::default()
         }
     }
@@ -201,7 +202,7 @@ impl Ledger {
                     let day = self.days.entry(day()).or_default();
                     *day.tools.entry(*spot).or_default() += 1;
                 }
-                Fact::Spent(program, tokens) => {
+                Fact::Spent(program, tokens, _) => {
                     let day = self.days.entry(day()).or_default();
                     match program {
                         Program::Claude => day.claude.add(*tokens),
@@ -379,11 +380,11 @@ mod tests {
         ledger.count(&vec![
             (0, Fact::Tool(Spot::Run)),
             (first, Fact::Tool(Spot::Edit)),
-            (first, Fact::Spent(Program::Claude, tokens)),
-            (first, Fact::Spent(Program::Codex, tokens)),
+            (first, Fact::Spent(Program::Claude, tokens, None)),
+            (first, Fact::Spent(Program::Codex, tokens, None)),
             (first, Fact::Turn(1)),
-            (second, Fact::Spent(Program::Claude, tokens)),
-            (second, Fact::Spent(Program::Claude, tokens)),
+            (second, Fact::Spent(Program::Claude, tokens, None)),
+            (second, Fact::Spent(Program::Claude, tokens, None)),
             // 이어받은 세션이 베껴 온 턴.
             (second, Fact::Turn(1)),
         ]);
