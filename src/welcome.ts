@@ -1,6 +1,6 @@
 /** 처음 켰을 때 한 번 보여 주는 안내. 브라우저에서는 `/welcome.html?lang=en&os=windows`처럼 연다. */
 // 보안 정책이 `data:` 그림을 막으므로 작아도 파일로 둔다.
-import icon from "../src-tauri/icons/128x128.png?no-inline";
+import icon from "../src-tauri/icons/tray.png?no-inline";
 import { speak, t } from "./tongue";
 
 /** `main.rs`의 `Welcome`과 같다. */
@@ -19,7 +19,7 @@ function item(picture: Node[], title: string, text: string, kind = "picture") {
 
 function show({ english, mac, key }: Welcome, close: () => void) {
   speak(english);
-  const tray = new Image(64, 64);
+  const tray = new Image(32, 32);
   tray.src = icon;
   tray.alt = "";
   const start = el("button", "", t("확인", "OK"));
@@ -45,8 +45,8 @@ function show({ english, mac, key }: Welcome, close: () => void) {
         [tray],
         mac ? t("메뉴는 위쪽 메뉴 막대에", "The menu is up in the menu bar") : t("메뉴는 작업 표시줄 오른쪽에", "The menu is by the clock"),
         mac
-          ? t("설정은 마을이 아니라 여기에 있습니다. 위치나 알림을 바꿀 때, 앱을 끌 때 이 아이콘을 누르세요.", "Settings aren't in the town. Click this icon to move it, change notifications or quit.")
-          : t("설정은 마을이 아니라 여기에 있습니다. 바꾸거나 앱을 끌 때 이 아이콘을 누르세요. 안 보이면 ^ 안에 있습니다.", "Settings aren't in the town. Click this icon to change them or to quit. If it's missing, look under ^."),
+          ? t("닥스 얼굴을 누르면 마을을 숨기거나 기록과 설정을 열 수 있습니다.", "Click the dachshund face to hide the town, see records or open settings.")
+          : t("닥스 얼굴을 클릭하면 마을을 숨기거나 다시 띄웁니다. 오른쪽 클릭으로 메뉴를 여세요. 아이콘이 안 보이면 ^ 안에 있습니다.", "Click the dachshund face to hide or show the town. Right-click for the menu. Look under ^ if the icon is hidden."),
         "picture sky",
       ),
       ...(key

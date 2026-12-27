@@ -22,7 +22,7 @@ type Choices = Vec<(String, String)>;
 /// 고른 값에 따라 표시가 바뀌는 항목.
 struct Marks {
     choices: Vec<CheckMenuItem<Wry>>,
-    show: CheckMenuItem<Wry>,
+    show: MenuItem<Wry>,
     size: Submenu<Wry>,
     behind: CheckMenuItem<Wry>,
     updates: Submenu<Wry>,
@@ -40,6 +40,19 @@ struct Marks {
 
 const SIZE: &str = "size";
 const ERA: &str = "era";
+const TRAY_ICON: Image<'static> = tauri::include_image!("icons/tray.png");
+
+fn visibility_action(shown: bool) -> &'static str {
+    if shown {
+        t("마을 숨기기", "Hide town")
+    } else {
+        t("마을 보이기", "Show town")
+    }
+}
+
+fn toggle_town(app: &AppHandle) {
+    crate::change(app, |options| options.show = !options.show);
+}
 
 fn list(items: &[(&str, &str)]) -> Choices {
     items
@@ -132,12 +145,11 @@ fn groups(options: &Options) -> Vec<(&'static str, &'static str, Choices)> {
 }
 
 pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
-    let show = CheckMenuItem::with_id(
+    let show = MenuItem::with_id(
         app,
         "show",
-        t("마을 보이기", "Show the town"),
+        visibility_action(options.show),
         true,
-        options.show,
         None::<&str>,
     )?;
     let behind = CheckMenuItem::with_id(
@@ -254,7 +266,21 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
     )?;
     let quit = MenuItem::with_id(app, "quit", t("종료", "Quit"), true, None::<&str>)?;
     let line = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&show, &tour, &records, &photo, &line])?;
+    let town = Submenu::new(app, t("마을 꾸미기", "Customize town"), true)?;
+    let display = Submenu::new(app, t("화면 설정", "Display settings"), true)?;
+    let settings = Submenu::with_items(
+        app,
+        t("앱 설정", "App settings"),
+        true,
+        &[
+            &alert,
+            &done,
+            &PredefinedMenuItem::separator(app)?,
+            &hotkey,
+            &login,
+            &news,
+        ],
+    )?;
     let mut marks: Vec<CheckMenuItem<Wry>> = Vec::new();
     let (mut size, mut eras) = (None, None);
     let screens = Submenu::new(app, t("모니터", "Display"), true)?;
@@ -270,11 +296,10 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
                 marks.push(item);
             }
         }
-        menu.append(&submenu)?;
-        if group == "mode" {
-            menu.append(&behind)?;
-            menu.append(&screens)?;
-            menu.append(&zoom)?;
+        match group {
+            "mode" => display.append_items(&[&submenu, &screens, &zoom])?,
+            SIZE => display.append(&submenu)?,
+            _ => town.append(&submenu)?,
         }
         match group {
             SIZE => size = Some(submenu),
@@ -282,20 +307,25 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
             _ => {}
         }
     }
-    menu.append_items(&[
-        &pc,
-        &board,
-        &alert,
-        &done,
-        &hotkey,
-        &PredefinedMenuItem::separator(app)?,
-        &login,
-        &news,
-        &quit,
-    ])?;
+    town.append_items(&[&PredefinedMenuItem::separator(app)?, &photo])?;
+    display.append_items(&[&behind, &PredefinedMenuItem::separator(app)?, &board, &pc])?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &show,
+            &records,
+            &tour,
+            &line,
+            &town,
+            &display,
+            &settings,
+            &PredefinedMenuItem::separator(app)?,
+            &quit,
+        ],
+    )?;
     app.manage(Marks {
         choices: marks,
-        show: show.clone(),
+        show,
         size: size.expect("크기 메뉴"),
         behind: behind.clone(),
         updates: news,
@@ -308,81 +338,98 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         eras: eras.expect("시대 메뉴"),
     });
     mark(app.handle(), options);
-    TrayIconBuilder::with_id("tray")
-        .icon(app.default_window_icon().expect("앱 아이콘").clone())
+    let tray = TrayIconBuilder::with_id("tray")
+        .icon(TRAY_ICON)
         .tooltip("DachsTown")
-        .menu(&menu)
-        .on_menu_event(move |app, event| {
-            let shared = app.state::<Shared>();
-            let id = event.id.as_ref();
-            match id {
-                "quit" => return updates::quit(app),
-                "check" => {
-                    let fetch = shared.options.lock().unwrap().auto_update;
-                    return updates::check(app, fetch);
+        .menu(&menu);
+    #[cfg(windows)]
+    let tray = tray
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
+            if matches!(
+                event,
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
                 }
-                "install" => return updates::install(app),
-                // 그림은 화면이 그려 `photo` 명령으로 돌려준다.
-                "photo" => {
-                    let _ = app.emit("photo", ());
-                    return;
-                }
-                "records" => {
-                    let app = app.clone();
-                    std::thread::spawn(move || {
-                        if let Err(error) = frame::open_records(&app) {
-                            eprintln!("기록 창을 열지 못했습니다: {error}");
-                        }
-                        app.state::<Shared>().wake.notify_one();
-                    });
-                    return;
-                }
-                _ => {}
+            ) {
+                toggle_town(tray.app_handle());
             }
-            if id == "login" {
-                if let Err(error) = startup::set(login.is_checked().unwrap_or(false)) {
-                    eprintln!("로그인할 때 열기를 바꾸지 못했습니다: {error}");
-                }
-                // 실제로 등록된 대로 표시한다.
-                let _ = login.set_checked(startup::enabled());
+        });
+    tray.on_menu_event(move |app, event| {
+        let shared = app.state::<Shared>();
+        let id = event.id.as_ref();
+        match id {
+            "show" => return toggle_town(app),
+            "quit" => return updates::quit(app),
+            "check" => {
+                let fetch = shared.options.lock().unwrap().auto_update;
+                return updates::check(app, fetch);
+            }
+            "install" => return updates::install(app),
+            // 그림은 화면이 그려 `photo` 명령으로 돌려준다.
+            "photo" => {
+                let _ = app.emit("photo", ());
                 return;
             }
-            let mut options = shared.options.lock().unwrap();
-            match id.split_once(':') {
-                Some((group, value)) => {
-                    options.choose(group, value);
-                    if group == "theme" {
-                        let choices = ages(&options)
-                            .into_iter()
-                            .map(|(id, name)| (id, name, true));
-                        refill(app, &app.state::<Marks>().eras, ERA, choices);
+            "records" => {
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    if let Err(error) = frame::open_records(&app) {
+                        eprintln!("기록 창을 열지 못했습니다: {error}");
                     }
-                    mark(app, &options);
-                }
-                None if id == "tour" => options.tour = tour.is_checked().unwrap_or(false),
-                None if id == "behind" => options.behind = behind.is_checked().unwrap_or(false),
-                None if id == "show" => options.show = show.is_checked().unwrap_or(true),
-                None if id == "automatic" => {
-                    options.auto_update = automatic.is_checked().unwrap_or(true);
-                    if options.auto_update {
-                        app.state::<Updates>().hurry();
-                    }
-                }
-                None if id == "alert" => options.alert = alert.is_checked().unwrap_or(true),
-                None if id == "done" => options.done = done.is_checked().unwrap_or(true),
-                // 다른 앱이 쓰는 키라 켜지 못했으면 꺼진 것으로 둔다.
-                None if id == "hotkey" => {
-                    options.hotkey = shortcut::set(app, hotkey.is_checked().unwrap_or(true));
-                    let _ = hotkey.set_checked(options.hotkey);
-                }
-                None if id == "board" => options.board = board.is_checked().unwrap_or(true),
-                None => options.pc = pc.is_checked().unwrap_or(true),
+                    app.state::<Shared>().wake.notify_one();
+                });
+                return;
             }
-            options.save(&shared.data);
-            drop(options);
-            shared.wake.notify_one();
-        })
-        .build(app)
+            _ => {}
+        }
+        if id == "login" {
+            if let Err(error) = startup::set(login.is_checked().unwrap_or(false)) {
+                eprintln!("로그인할 때 열기를 바꾸지 못했습니다: {error}");
+            }
+            // 실제로 등록된 대로 표시한다.
+            let _ = login.set_checked(startup::enabled());
+            return;
+        }
+        let mut options = shared.options.lock().unwrap();
+        match id.split_once(':') {
+            Some((group, value)) => {
+                options.choose(group, value);
+                if group == "theme" {
+                    let choices = ages(&options)
+                        .into_iter()
+                        .map(|(id, name)| (id, name, true));
+                    refill(app, &app.state::<Marks>().eras, ERA, choices);
+                }
+                mark(app, &options);
+            }
+            None if id == "tour" => options.tour = tour.is_checked().unwrap_or(false),
+            None if id == "behind" => options.behind = behind.is_checked().unwrap_or(false),
+            None if id == "automatic" => {
+                options.auto_update = automatic.is_checked().unwrap_or(true);
+                if options.auto_update {
+                    app.state::<Updates>().hurry();
+                }
+            }
+            None if id == "alert" => options.alert = alert.is_checked().unwrap_or(true),
+            None if id == "done" => options.done = done.is_checked().unwrap_or(true),
+            // 다른 앱이 쓰는 키라 켜지 못했으면 꺼진 것으로 둔다.
+            None if id == "hotkey" => {
+                options.hotkey = shortcut::set(app, hotkey.is_checked().unwrap_or(true));
+                let _ = hotkey.set_checked(options.hotkey);
+            }
+            None if id == "board" => options.board = board.is_checked().unwrap_or(true),
+            None if id == "pc" => options.pc = pc.is_checked().unwrap_or(true),
+            None => return,
+        }
+        options.save(&shared.data);
+        drop(options);
+        shared.wake.notify_one();
+    })
+    .build(app)
 }
 
 /// 업데이트 메뉴를 지금 상태에 맞춘다. 새 버전이 있으면 메뉴 이름에도 적는다.
@@ -403,17 +450,16 @@ pub fn update(app: &AppHandle, menu: &updates::Menu) {
 /// 띠가 숨어 있어도 알 수 있게 아이콘에 점을 찍는다. 오른쪽 위 주황은 승인을 기다리는 세션이
 /// 있다는 뜻이고, 오른쪽 아래 파랑은 새 버전이 있다는 뜻이다.
 pub fn call(app: &AppHandle, waiting: bool, news: bool) {
-    let (Some(tray), Some(icon)) = (app.tray_by_id("tray"), app.default_window_icon()) else {
-        return;
-    };
-    let _ = tray.set_icon(Some(dotted(icon, waiting, news)));
+    if let Some(tray) = app.tray_by_id("tray") {
+        let _ = tray.set_icon(Some(dotted(&TRAY_ICON, waiting, news)));
+    }
 }
 
 /// 점을 얹은 아이콘. 닥스와 겹쳐도 구분되게 둘레를 비운다.
 fn dotted(icon: &Image, waiting: bool, news: bool) -> Image<'static> {
     let (width, height) = (icon.width(), icon.height());
     let mut rgba = icon.rgba().to_vec();
-    let radius = f64::from(width.min(height)) * 0.22;
+    let radius = f64::from(width.min(height)) * 0.16;
     let x = f64::from(width) - radius;
     let dots = [
         (waiting, radius, [255, 140, 26, 255]),
@@ -510,7 +556,7 @@ pub fn mark(app: &AppHandle, options: &Options) {
             let _ = item.set_checked(i == chosen);
         }
     }
-    let _ = marks.show.set_checked(options.show);
+    let _ = marks.show.set_text(visibility_action(options.show));
     // 창의 자리와 크기는 끌어서 바꾼다.
     let _ = marks.monitors.set_enabled(!options.windowed());
     let _ = marks
@@ -531,8 +577,8 @@ mod tests {
         let icon = dotted(&plain, true, false);
         let at = |x: usize, y: usize| &icon.rgba()[(y * 32 + x) * 4..][..4];
         assert_eq!((icon.width(), icon.height()), (32, 32));
-        assert_eq!(at(25, 7), [255, 140, 26, 255]);
-        assert_eq!(at(17, 7), [0; 4]);
+        assert_eq!(at(27, 5), [255, 140, 26, 255]);
+        assert_eq!(at(21, 5), [0; 4]);
         assert_eq!(at(5, 25), [9; 4]);
         assert_eq!(at(25, 25), [9; 4]);
         let icon = dotted(&plain, true, true);

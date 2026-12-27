@@ -524,6 +524,24 @@ impl Town {
         if options.pc || options.board {
             text += &format!("\n{}", self.pc.summary());
         }
+        #[cfg(windows)]
+        {
+            let hint = if options.show {
+                t(
+                    "클릭하면 숨기기 · 우클릭 메뉴",
+                    "Click to hide · Right-click for menu",
+                )
+            } else {
+                t(
+                    "클릭하면 보이기 · 우클릭 메뉴",
+                    "Click to show · Right-click for menu",
+                )
+            };
+            if text.encode_utf16().count() + 1 + hint.encode_utf16().count() <= 127 {
+                text.push('\n');
+                text.push_str(hint);
+            }
+        }
         text
     }
 }
