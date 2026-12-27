@@ -110,6 +110,7 @@ type Dog = {
   queue: Notice[];
   party?: { kind: Notice["kind"]; start: number };
   changed: number;
+  lastSoot: number;
   remark?: string;
   seed: number;
   look: string;
@@ -234,6 +235,7 @@ export class Dogs {
       this.list.push({
         session,
         changed: now,
+        lastSoot: -Infinity,
         queue: [],
         seed,
         look: `dog/${session.codex ? "black" : "cream"}/${hat}`,
@@ -482,7 +484,10 @@ export class Dogs {
       ctx.fillStyle = "#ffffff";
       for (let k = 0; k < n; k++) ctx.fillRect(Math.round(x) + 3 + k * 3, GY - 11, 2, 2);
     };
-    if (session.error && tick % 5 === 0) effects.add("soot", x + 14, GY + lane - 6, 1800, now);
+    if (session.error && now - dog.lastSoot >= 625) {
+      effects.add("soot", x + 14, GY + lane - 6, 1800, now);
+      dog.lastSoot = now;
+    }
     if (moving) {
       const base = dog.carry === "plank" ? Pose.Plank : dog.goal === "fire" ? Pose.Water : Pose.Walk;
       sheet.draw(ctx, look, base + (tick % 2), x, 0, dog.flip);

@@ -17,9 +17,10 @@ import { known, load } from "./themes/load";
 import { speak, t } from "./tongue";
 import { tourFrame } from "./tour";
 
-const BUSY_MS = 125;
-/** 아무도 일하지 않고 눈만 내릴 때. 비는 빨라서 `BUSY_MS`로 그려야 빗줄기로 보인다. */
-const SNOW_MS = 250;
+const MOTION_MS = 1000 / 30;
+const AMBIENT_MS = 1000 / 15;
+/** 걷기, 물결, 불꽃의 도트 그림은 초당 여덟 장을 기준으로 만든다. */
+const POSE_MS = 125;
 const IDLE_MS = 500;
 const HOUR = 3_600_000;
 /** 산에서 항구까지 다 보이는 가장 좁은 너비(도트). `frame.rs`의 `TOWN_DOTS`와 같아야 한다. */
@@ -44,6 +45,8 @@ let weather: Weather = "clear";
 let tick = 0;
 let last = performance.now();
 let timer: number | undefined;
+let animation: number | undefined;
+let nextFrameAt = 0;
 let composed = -1e9;
 let livelyUntil = 0;
 /** 화면에 보이는 마을. 실제 값을 연출에 맞춰 뒤따라간다. */
@@ -233,7 +236,7 @@ function show(next: View) {
   speak(next.english);
   if (next.options.tour) advanceTour(now);
   else applyView(next);
-  schedule(0);
+  wake();
 }
 
 function advanceTour(now: number) {
@@ -311,7 +314,7 @@ function frame() {
   if (tour && Math.floor((now - tourStart) / 500) !== tourTick) advanceTour(now);
   const dt = Math.min(0.6, (now - last) / 1000);
   last = now;
-  tick++;
+  tick = Math.floor(now / POSE_MS);
   follow(now);
   const { options, past } = view!;
   const pc = options.pc ? view!.pc : null;
@@ -342,6 +345,7 @@ function frame() {
     ending: doom.busy(now),
     over: doom.impacted(now),
     resting: !tour && view!.dogs.every((dog) => dog.doing === "idle"),
+    touring: tour !== null,
   };
   folk.update(land, dt, light.dark, weather, fleeing);
   life.update(scene);
@@ -569,7 +573,7 @@ function point(at: [number, number] | null) {
   const box = canvas.getBoundingClientRect();
   const dot = box.width / canvas.width;
   pointer = at && { x: (at[0] - box.left) / dot, y: (at[1] - box.top) / dot - land.extra };
-  if (dogs.point(pointer)) schedule(0);
+  if (dogs.point(pointer)) wake();
   aim(dogs.door);
 }
 
@@ -604,29 +608,51 @@ function photo(): Promise<Blob | null> {
   return new Promise((done) => copy.toBlob(done, "image/png"));
 }
 
-function schedule(wait?: number) {
-  clearTimeout(timer);
-  if (!view?.visible) return;
+function frameInterval(now: number, view: View) {
   const pace = life.pace(shown.points);
   const lively =
     (pace === "busy" && !hazards.storm) ||
     tour ||
     view.options.time === "lunarDay" ||
     dogs.busy ||
+    folk.moving ||
     hazards.active ||
     effects.busy ||
     view.damage !== shown.damage ||
     weather === "rain" ||
-    doom.busy(performance.now()) ||
-    performance.now() < livelyUntil;
-  const still = weather === "snow" || pace !== "still" ? SNOW_MS : IDLE_MS;
-  timer = setTimeout(
-    () => {
-      frame();
-      schedule();
-    },
-    wait ?? (lively ? BUSY_MS : still),
-  );
+    doom.busy(now) ||
+    now < livelyUntil;
+  return lively ? MOTION_MS : weather === "snow" || pace !== "still" ? AMBIENT_MS : IDLE_MS;
+}
+
+function paint(stamp: number) {
+  animation = undefined;
+  if (!view?.visible) return;
+  if (stamp + 1 >= nextFrameAt) {
+    frame();
+    const interval = frameInterval(stamp, view);
+    // 그리는 데 걸린 시간이 쌓이지 않게 화면 갱신 시각에 맞춘다. 밀린 장면은 건너뛴다.
+    nextFrameAt = (nextFrameAt && stamp - nextFrameAt < interval ? nextFrameAt : stamp) + interval;
+    if (interval > MOTION_MS) {
+      timer = setTimeout(requestPaint, Math.max(0, nextFrameAt - performance.now() - 12));
+      return;
+    }
+  }
+  requestPaint();
+}
+
+function requestPaint() {
+  if (animation === undefined) animation = requestAnimationFrame(paint);
+}
+
+function wake() {
+  clearTimeout(timer);
+  nextFrameAt = 0;
+  if (view?.visible) requestPaint();
+  else if (animation !== undefined) {
+    cancelAnimationFrame(animation);
+    animation = undefined;
+  }
 }
 
 // 띠에는 마우스가 닿지 않아 `pointer.rs`가 대신 알려 준다.
@@ -636,7 +662,7 @@ canvas.addEventListener("click", () => aimed && void tell?.("visit", { id: aimed
 
 window.addEventListener("resize", () => {
   layout();
-  schedule(0);
+  wake();
 });
 
 if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {

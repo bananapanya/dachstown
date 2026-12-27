@@ -25,6 +25,11 @@ export class Folk {
   private animals: Walker[] = [];
   private era = "";
 
+  get moving() {
+    const walking = (w: Walker) => !w.hidden && w.wait <= 0;
+    return this.people.some(walking) || this.animals.some(walking);
+  }
+
   /** 닥스보다는 뒤에서 다닌다. 찻길이 있으면 건너편 인도에 머문다. 앞줄 건물보다 뒤에 서면 가려진다. */
   private lane(land: Land, seed: number, kind: number) {
     return Math.floor(noise(seed, kind, 432) * (land.era.path === "road" ? 7.99 : kind ? 9.99 : 17.99));

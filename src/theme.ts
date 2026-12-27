@@ -35,6 +35,8 @@ export type Frame = Scene & {
   over: boolean;
   /** 일하는 세션이 없다. */
   resting: boolean;
+  /** 전체 순환에서 자동으로 점수를 올리는 중이다. */
+  touring: boolean;
 };
 
 /** 테마에 사는 것들. 뒤에서 앞으로 다섯 겹이며, 사이사이에 엔진이 건물과 닥스를 그린다. */
