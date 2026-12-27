@@ -283,28 +283,16 @@ impl Town {
     pub fn summary(&self, options: &Options, news: Option<&str>) -> String {
         let points = self.ledger.points - self.ledger.base;
         let era = era_at(points);
-        let mut text = format!(
-            "DachsTown · {} {points}{}",
-            ERAS[era].name(),
-            t("점", " pts")
-        );
+        let mut text = format!("DachsTown · {} {points}", ERAS[era].name());
+        // 영어는 길어서 다음 시대의 점수만 적는다.
         text += &match ERAS.get(era + 1) {
-            Some(next) => format!(
-                " ({} {} {}{})",
-                t("다음", "next"),
-                next.name(),
-                next.at,
-                t("점", "")
-            ),
-            None => format!(" ({} {END}{})", t("종말", "the end"), t("점", "")),
+            next if tongue::english() => format!("/{}", next.map_or(END, |next| next.at)),
+            Some(next) => format!("점 (다음 {} {}점)", next.name(), next.at),
+            None => format!("점 (종말 {END}점)"),
         };
         // 뒤가 잘려도 보이게 앞쪽에 적는다.
         if self.waiting() > 0 {
-            text += &format!(
-                "\n{} {}",
-                t("승인 대기", "Waiting for you:"),
-                self.waiting()
-            );
+            text += &format!("\n{} {}", t("승인 대기", "Waiting:"), self.waiting());
         }
         if let Some(news) = news {
             text += &format!("\n{news}");
@@ -315,7 +303,7 @@ impl Town {
         if self.ledger.past > 0 {
             let nth = self.ledger.past + 1;
             text += &if tongue::english() {
-                format!("\nCivilization {nth}")
+                format!("\nCiv {nth}")
             } else {
                 format!("\n{nth}번째 문명")
             };
@@ -323,7 +311,7 @@ impl Town {
         if self.ledger.damage > 0 {
             let left = self.ledger.damage;
             text += &if tongue::english() {
-                format!("\nRebuilding, turns left: {left}")
+                format!("\nRepairs: {left} turns")
             } else {
                 format!("\n복구 중: 턴 {left}번 남음")
             };
@@ -433,8 +421,7 @@ mod tests {
         town.ledger.points += END - 1;
         town.ledger.past = 98;
         town.ledger.damage = 6;
-        let waits = t("승인 대기", "Waiting for you:");
-        assert!(!town.summary(&Options::default(), None).contains(waits));
+        assert!(!town.summary(&Options::default(), None).contains("12"));
         assert!(town.quiet());
         let waiting = Live {
             program: Program::Claude,
@@ -447,10 +434,16 @@ mod tests {
         town.dogs = vec![dog(&waiting, &town.ledger, 0); 12];
         assert_eq!(town.waiting(), 12);
         assert!(!town.quiet());
-        let text = town.summary(&Options::default(), Some("새 버전 0.2.0"));
-        assert!(text.contains(&format!("\n{waits} 12\n새 버전 0.2.0\n")));
-        let text = town.summary(&Options::default(), None);
-        assert!(text.chars().count() <= 127, "{text}");
+        for (english, waits) in [(false, "승인 대기 12"), (true, "Waiting: 12")] {
+            tongue::tests::SPOKEN.set(Some(english));
+            let text = town.summary(&Options::default(), Some("0.2.0"));
+            assert!(text.contains(&format!("\n{waits}\n0.2.0\n")), "{text}");
+            for era in ERAS.iter() {
+                town.ledger.points = town.ledger.base + era.at;
+                let text = town.summary(&Options::default(), None);
+                assert!(text.encode_utf16().count() <= 127, "{text}");
+            }
+        }
         let _ = fs::remove_dir_all(root);
     }
 

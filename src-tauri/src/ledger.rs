@@ -28,10 +28,10 @@ pub enum Path {
 impl Path {
     pub fn name(self) -> &'static str {
         match self {
-            Self::Read => t("학문의 길", "Path of learning"),
-            Self::Edit => t("장인의 길", "Path of craft"),
-            Self::Run => t("공업의 길", "Path of industry"),
-            Self::Web => t("무역의 길", "Path of trade"),
+            Self::Read => t("학문의 길", "Learning path"),
+            Self::Edit => t("장인의 길", "Craft path"),
+            Self::Run => t("공업의 길", "Industry path"),
+            Self::Web => t("무역의 길", "Trade path"),
         }
     }
 }

@@ -6,12 +6,26 @@ use std::sync::LazyLock;
 static ENGLISH: LazyLock<bool> = LazyLock::new(|| !os::korean());
 
 pub fn english() -> bool {
+    #[cfg(test)]
+    if let Some(english) = tests::SPOKEN.get() {
+        return english;
+    }
     *ENGLISH
 }
 
 /// 두 말을 쓰는 자리에 나란히 적는다.
 pub fn t<'a>(korean: &'a str, english: &'a str) -> &'a str {
     if self::english() { english } else { korean }
+}
+
+/// 테스트가 PC의 언어와 상관없이 두 말을 모두 확인하게 한다.
+#[cfg(test)]
+pub mod tests {
+    use std::cell::Cell;
+
+    thread_local! {
+        pub static SPOKEN: Cell<Option<bool>> = const { Cell::new(None) };
+    }
 }
 
 #[cfg(target_os = "macos")]
