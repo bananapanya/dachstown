@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DachsTown</title>
+    <style>
+      :root { color-scheme: light dark; --page: #f9f9f9; --card: #ffffff; --ink: #191919; --soft: #666666; --ring: rgba(11, 11, 11, 0.1); --meter: #257de0; }
+      @media (prefers-color-scheme: dark) {
+        :root { --page: #0b0b0b; --card: #191919; --ink: #efefef; --soft: #9c9c9c; --ring: rgba(255, 255, 255, 0.1); --meter: #338ced; }
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 22px 24px; background: var(--page); color: var(--ink); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif; word-break: keep-all; }
+      h1 { margin: 0; font-size: 18px; font-weight: 600; }
+      p { margin: 2px 0 0; color: var(--soft); font-size: 13px; }
+      ul { margin: 16px 0 14px; padding: 0; list-style: none; display: grid; gap: 10px; }
+      li { display: grid; grid-template-columns: 84px 1fr; gap: 16px; align-items: center; padding: 10px 16px 10px 10px; background: var(--card); border-radius: 10px; box-shadow: 0 0 0 1px var(--ring); }
+      b { font-weight: 600; }
+      .picture { display: grid; gap: 5px; place-content: center; justify-items: center; height: 64px; }
+      /* 윤곽이 어두운 그림이라 어두운 화면에서도 보이게 하늘을 깐다. */
+      .sky { background: #b9dcf2; border-radius: 6px; }
+      /* 닥스 그림은 `art.json`의 `dog/cream/none`과 `dog/black/none`이 가리키는 자리다. */
+      .dog { width: 56px; height: 24px; background: url("/themes/europe/sprites.png") -1600px -44px / 2048px auto; image-rendering: pixelated; }
+      .dog.black { background-position: -1888px -132px; }
+      .point { font-size: 22px; font-weight: 600; }
+      kbd { font: inherit; font-size: 13px; white-space: nowrap; padding: 3px 7px; border: 1px solid var(--soft); border-bottom-width: 2px; border-radius: 6px; }
+      main { display: flex; flex-direction: column; min-height: calc(100vh - 44px); }
+      footer { margin-top: auto; text-align: right; }
+      button { font: inherit; color: var(--card); background: var(--ink); border: 0; border-radius: 7px; padding: 6px 18px; cursor: pointer; }
+      button:focus-visible { outline: 2px solid var(--meter); outline-offset: 2px; }
+    </style>
+  </head>
+  <body>
+    <main id="welcome"></main>
+    <script type="module" src="/src/welcome.ts"></script>
+  </body>
+</html>

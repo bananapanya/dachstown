@@ -32,6 +32,10 @@ pub struct Options {
     pub show: bool,
     /// 승인을 기다리는 세션을 운영체제의 알림으로 알린다.
     pub alert: bool,
+    /// 오래 걸린 작업이 끝나면 알린다.
+    pub done: bool,
+    /// 단축키로 마을을 숨기고 다시 띄운다.
+    pub hotkey: bool,
     /// 새 버전을 저절로 확인하고 설치한다.
     pub auto_update: bool,
 }
@@ -55,6 +59,8 @@ impl Default for Options {
             board: true,
             show: true,
             alert: true,
+            done: true,
+            hotkey: true,
             auto_update: true,
         }
     }
@@ -183,7 +189,7 @@ mod tests {
         assert!(!old.tour && !old.board);
         assert_eq!(old.chosen("monitor"), monitors::AUTO);
         assert_eq!(old.disaster, Often::Off);
-        assert!(old.auto_update);
+        assert!(old.auto_update && old.done && old.hotkey);
         assert_eq!(old.chosen("theme"), "europe");
     }
 

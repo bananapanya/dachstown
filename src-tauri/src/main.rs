@@ -13,6 +13,7 @@ mod options;
 mod pc;
 mod photo;
 mod pointer;
+mod shortcut;
 mod startup;
 mod themes;
 mod tongue;
@@ -23,6 +24,7 @@ mod updates;
 use agents::files::Folders;
 use monitors::Screen;
 use options::Options;
+use serde::Serialize;
 use std::{
     fs,
     path::PathBuf,
@@ -60,6 +62,23 @@ fn records(shared: tauri::State<Shared>) -> Option<Report> {
     shared.report.lock().unwrap().clone()
 }
 
+/// 첫 안내에 적을 것. 단축키를 켜지 못했으면 안내하지 않는다.
+#[derive(Serialize)]
+struct Welcome {
+    english: bool,
+    mac: bool,
+    key: Option<&'static str>,
+}
+
+#[tauri::command]
+fn welcome(app: AppHandle) -> Welcome {
+    Welcome {
+        english: tongue::english(),
+        mac: cfg!(target_os = "macos"),
+        key: shortcut::enabled(&app).then_some(shortcut::NAME),
+    }
+}
+
 /// 화면이 그린 마을 사진(PNG)을 받아 저장한다.
 #[tauri::command(async)]
 fn photo(app: AppHandle, request: tauri::ipc::Request) -> Result<(), String> {
@@ -82,6 +101,20 @@ fn dot_size(scale: f64, screen: PhysicalSize<u32>, step: i32) -> u32 {
     let short = f64::from(screen.width.min(screen.height));
     let fit = (2.0 * scale).max(short / 540.0).round() as i32;
     (fit + step).max(1) as u32
+}
+
+/// 메뉴 밖에서 옵션을 바꾼다. 저장하고, 메뉴의 표시를 맞추고, 바로 반영한다.
+fn change(app: &AppHandle, edit: impl FnOnce(&mut Options)) {
+    // 켜는 중에 단축키가 눌리면 아직 바꿀 것이 없다.
+    let Some(shared) = app.try_state::<Shared>() else {
+        return;
+    };
+    let mut options = shared.options.lock().unwrap();
+    edit(&mut options);
+    options.save(&shared.data);
+    tray::mark(app, &options);
+    drop(options);
+    shared.wake.notify_one();
 }
 
 type Spot = (PhysicalPosition<i32>, PhysicalSize<u32>);
@@ -219,6 +252,12 @@ fn watch(app: &AppHandle, mut town: Town) {
         if let Some(count) = town.call(town::now()).filter(|_| options.alert) {
             alert::waiting(count);
         }
+        for id in town.resumed() {
+            alert::forget(&id);
+        }
+        for done in town.finished().iter().filter(|_| options.done) {
+            alert::done(done);
+        }
         if call != called {
             if called.0 && !call.0 {
                 alert::clear();
@@ -246,7 +285,8 @@ fn watch(app: &AppHandle, mut town: Town) {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![ready, records, photo])
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![ready, records, welcome, photo])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -267,6 +307,7 @@ fn main() {
             let options = Options::load(&data);
             app.manage(Updates::new(app.handle()));
             tray::build(app, &options)?;
+            let first = !ledger::exists(&data);
             let town = Town::new(&data, Folders::from_env());
             app.manage(Shared {
                 options: Mutex::new(options),
@@ -280,6 +321,9 @@ fn main() {
             let shared = app.state::<Shared>();
             let options = shared.options.lock().unwrap().clone();
             frame::open(app.handle(), &options, &shared.data)?;
+            if first && let Err(error) = frame::open_welcome(app.handle()) {
+                eprintln!("첫 안내를 열지 못했습니다: {error}");
+            }
 
             let app = app.handle().clone();
             let follower = app.clone();
@@ -292,13 +336,7 @@ fn main() {
                 && window.label() == frame::WINDOW
             {
                 api.prevent_close();
-                let shared = window.state::<Shared>();
-                let mut options = shared.options.lock().unwrap();
-                options.close_window();
-                options.save(&shared.data);
-                tray::mark(window.app_handle(), &options);
-                drop(options);
-                shared.wake.notify_one();
+                change(window.app_handle(), Options::close_window);
             }
         })
         .build(tauri::generate_context!())

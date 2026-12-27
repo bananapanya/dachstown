@@ -90,6 +90,9 @@ pub struct Reading {
     pub offset: u64,
     #[serde(skip)]
     pub notices: Vec<Notice>,
+    /// 턴을 마지막으로 제대로 끝낸 시각. 중단한 턴과 다른 세션이 시킨 턴은 아니다.
+    #[serde(skip)]
+    pub ended: i64,
     #[serde(skip)]
     pending: BTreeMap<u64, Vec<Milestone>>,
     /// 아직 결과가 오지 않은 도구와 그것을 부른 응답.
@@ -147,6 +150,9 @@ impl Reading {
     fn finish(&mut self, id: &str, at: i64) -> Option<Fact> {
         let used = self.tool;
         self.drop_turn();
+        if !self.side {
+            self.ended = at;
+        }
         if used && !self.side {
             self.notice(at, Milestone::Done, id);
             Some(Fact::Turn(hash(id)))

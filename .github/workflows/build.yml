@@ -67,6 +67,8 @@ jobs:
           strip shots/strip-before
           # 일하는 세션이 하나 있는 것처럼 꾸며, 닥스가 움직일 때의 CPU를 잰다.
           mkdir -p fake/sessions fake/projects/p data
+          # 저장한 마을이 없으면 첫 안내 창이 떠서 띠를 비교하는 자리를 덮을 수 있다.
+          echo '{"daily":true}' > data/town.json
           echo '{"pid":'$$',"sessionId":"s-1","status":"busy"}' > fake/sessions/1.json
           echo '{"type":"assistant","timestamp":"'$(date -u +%Y-%m-%dT%H:%M:%S.000Z)'","message":{"id":"m","stop_reason":"tool_use","content":[{"type":"tool_use","name":"Bash"}]}}' > fake/projects/p/s-1.jsonl
           CLAUDE_CONFIG_DIR=$PWD/fake DACHSTOWN_DATA=$PWD/data /Applications/DachsTown.app/Contents/MacOS/dachstown > shots/log.txt 2>&1 &

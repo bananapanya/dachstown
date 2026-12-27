@@ -234,10 +234,17 @@ pub struct Store {
     saved: Option<Ledger>,
 }
 
+const FILE: &str = "town.json";
+
+/// 이 폴더에 저장한 마을이 있는지. 없으면 앱을 처음 켠 것이다.
+pub fn exists(folder: &std::path::Path) -> bool {
+    folder.join(FILE).exists()
+}
+
 impl Store {
     pub fn new(folder: &std::path::Path) -> Self {
         Self {
-            path: folder.join("town.json"),
+            path: folder.join(FILE),
             saved: None,
         }
     }

@@ -10,6 +10,7 @@ use tauri::{
 pub const STRIP: &str = "strip";
 pub const WINDOW: &str = "window";
 pub const RECORDS: &str = "records";
+pub const WELCOME: &str = "welcome";
 /// 산에서 항구까지 다 보이는 가장 좁은 너비(도트). 화면 쪽 `main.ts`의 `TOWN`과 같아야 한다.
 pub const TOWN_DOTS: u32 = 920;
 /// 처음 여는 창의 하늘 높이(도트).
@@ -120,6 +121,20 @@ pub fn open_records(app: &AppHandle) -> tauri::Result<()> {
     window.unminimize()?;
     window.show()?;
     window.set_focus()
+}
+
+/// 처음 켰을 때 한 번 보여 주는 안내.
+pub fn open_welcome(app: &AppHandle) -> tauri::Result<()> {
+    WebviewWindowBuilder::new(app, WELCOME, WebviewUrl::App("welcome.html".into()))
+        .title("DachsTown")
+        // macOS는 제목 표시줄까지 이 높이에 넣는다.
+        .inner_size(500.0, 590.0)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .center()
+        .build()?
+        .set_focus()
 }
 
 /// 처음 여는 자리. 작업 영역 너비의 7할 안에서 도트가 정수배로 떨어지는 가장 큰 크기로 가운데에 둔다.

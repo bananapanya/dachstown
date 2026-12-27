@@ -1,0 +1,1 @@
+{ "identifier": "welcome", "windows": ["welcome"], "permissions": ["core:window:allow-close"] }

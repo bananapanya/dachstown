@@ -25,10 +25,12 @@ use std::{
 const BUSY: Duration = Duration::from_secs(2);
 const QUIET: Duration = Duration::from_secs(6);
 const HIDDEN: Duration = Duration::from_secs(30);
-/// 띠가 숨었어도 승인 대기를 알리려면 자주 봐야 한다.
+/// 띠가 숨었어도 승인 대기와 끝난 작업을 알리려면 자주 봐야 한다.
 const ALERT: Duration = Duration::from_secs(5);
 /// 자리에 있으면 금방 승인하므로, 이만큼 기다린 세션만 알린다.
 const PATIENCE: i64 = 10_000;
+/// 사람을 부르지 않고 이만큼 일한 세션이 쉬기 시작하면 작업이 끝났다고 알린다.
+const LONG: i64 = 180_000;
 /// 끝난 세션까지 모든 기록을 훑는 간격.
 const SCAN: Duration = Duration::from_secs(30);
 /// 상태를 알리지 않는 세션은 이만큼 조용하면 쉬는 것으로 본다.
@@ -67,6 +69,17 @@ pub struct Dog {
     /// 오래 쉬어 집에 들어갔다. 상태판에서만 센다.
     pub away: bool,
     pub notices: Vec<Notice>,
+    /// 턴을 마지막으로 제대로 끝낸 시각.
+    #[serde(skip)]
+    ended: i64,
+}
+
+/// 오래 걸린 작업을 끝낸 세션.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Done {
+    pub id: String,
+    pub codex: bool,
+    pub minutes: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -105,10 +118,13 @@ pub struct Report {
 }
 
 impl Dog {
-    /// 같은 세션이 하던 일을 이어서 하는지. 일하다 생각하는 것은 한 가지로 본다.
+    fn busy(&self) -> bool {
+        matches!(self.doing, Doing::Work | Doing::Think)
+    }
+
+    /// 하던 일을 이어서 하는지. 일하다 생각하는 것은 한 가지로 본다.
     fn goes_on_as(&self, next: &Self) -> bool {
-        let busy = |dog: &Self| matches!(dog.doing, Doing::Work | Doing::Think);
-        self.id == next.id && (self.doing == next.doing || busy(self) && busy(next))
+        self.doing == next.doing || self.busy() && next.busy()
     }
 }
 
@@ -121,6 +137,10 @@ pub struct Town {
     dogs: Vec<Dog>,
     /// 승인을 기다린다고 이미 알린 세션.
     called: Vec<String>,
+    /// 오래 일하다 쉬기 시작한 세션과 그 일을 시작한 시각. 제대로 끝냈는지는 아직 모른다.
+    rested: Vec<(String, i64)>,
+    /// 작업이 끝났다고 알렸고 아직 쉬고 있는 세션.
+    told: Vec<String>,
     /// Claude Code의 사용 한도와 그것을 읽은 때. 기록 창이 열려 있을 때만 읽는다.
     limits: Option<(Instant, Option<Limits>)>,
     read: Option<Instant>,
@@ -154,6 +174,8 @@ impl Town {
             pc: Pc::new(),
             dogs: Vec::new(),
             called: Vec::new(),
+            rested: Vec::new(),
+            told: Vec::new(),
             limits: None,
             read: None,
             scanned: None,
@@ -167,7 +189,7 @@ impl Town {
             self.pc.refresh();
         }
         let every = match (visible, self.dogs.is_empty()) {
-            (false, false) if options.alert => ALERT,
+            (false, false) if options.alert || options.done => ALERT,
             (false, _) => HIDDEN,
             (true, true) => QUIET,
             (true, false) => BUSY,
@@ -247,11 +269,7 @@ impl Town {
             .iter()
             .map(|l| dog(l, ledger, self.started.max(now - 30_000)))
             .collect();
-        for dog in &mut self.dogs {
-            if let Some(old) = before.iter().find(|old| old.goes_on_as(dog)) {
-                dog.since = old.since;
-            }
-        }
+        self.go_on(&before, now);
         send_home(&mut self.dogs, &live);
         self.dogs.sort_by(|a, b| a.id.cmp(&b.id));
         let working = self.dogs.iter().any(|dog| dog.doing == Doing::Work);
@@ -260,6 +278,20 @@ impl Town {
             if options.disaster != crate::disaster::Often::Off {
                 let level = 2 + u32::from(hash(&now.to_string()).is_multiple_of(3));
                 self.disaster.start(level, now, &mut self.ledger.damage);
+            }
+        }
+    }
+
+    /// 앞서 읽은 닥스가 하던 일을 잇는다. 오래 일하다 쉬기 시작한 세션은 적어 둔다.
+    fn go_on(&mut self, before: &[Dog], now: i64) {
+        for dog in &mut self.dogs {
+            let Some(old) = before.iter().find(|old| old.id == dog.id) else {
+                continue;
+            };
+            if old.goes_on_as(dog) {
+                dog.since = old.since;
+            } else if old.busy() && dog.doing == Doing::Idle && now - old.since >= LONG {
+                self.rested.push((dog.id.clone(), old.since));
             }
         }
     }
@@ -349,6 +381,39 @@ impl Town {
         let count = waiting.len();
         self.called.extend_from_slice(&late);
         (!late.is_empty()).then_some(count)
+    }
+
+    /// 오래 걸린 작업을 새로 끝낸 세션들. 쉬고 있다는 표시가 기록보다 먼저 올 수 있어, 일을 시작한
+    /// 뒤에 끝낸 턴이 보일 때까지 기다린다. 중단했으면 끝내 보이지 않고, 다시 일하면 잊는다.
+    pub fn finished(&mut self) -> Vec<Done> {
+        let mut done = Vec::new();
+        self.rested.retain(|(id, began)| {
+            let resting = |dog: &&Dog| dog.id == *id && dog.doing == Doing::Idle;
+            let Some(dog) = self.dogs.iter().find(resting) else {
+                return false;
+            };
+            if dog.ended < *began {
+                return true;
+            }
+            self.told.push(id.clone());
+            done.push(Done {
+                id: id.clone(),
+                codex: dog.codex,
+                minutes: (dog.ended - began) / 60_000,
+            });
+            false
+        });
+        done
+    }
+
+    /// 작업이 끝났다고 알렸는데 그 뒤로 다시 일하거나 닫힌 세션들.
+    pub fn resumed(&mut self) -> Vec<String> {
+        let dogs = &self.dogs;
+        let rests = |id: &mut String| {
+            dogs.iter()
+                .any(|dog| dog.id == *id && dog.doing == Doing::Idle)
+        };
+        self.told.extract_if(.., |id| !rests(id)).collect()
     }
 
     /// 지금 앱을 다시 시작해도 방해가 되지 않는지.
@@ -478,6 +543,7 @@ fn dog(live: &Live, ledger: &Ledger, since: i64) -> Dog {
             .filter(|n| n.at >= since)
             .cloned()
             .collect(),
+        ended: reading.ended,
     }
 }
 
@@ -649,6 +715,7 @@ mod tests {
             pups: 0,
             away: false,
             notices: Vec::new(),
+            ended: 0,
         };
         town.dogs = vec![waiting("a", 0), waiting("b", 8_000)];
         // 금방 승인하면 알리지 않는다.
@@ -666,10 +733,69 @@ mod tests {
     }
 
     #[test]
+    fn tells_once_when_long_work_is_finished() {
+        let root = std::env::temp_dir().join(format!("dachstown-done-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let mut town = Town::new(&root, None);
+        // 1분마다 한 번 본 모습. `ended`는 마지막으로 끝낸 턴의 시각(분)이다.
+        let step = |town: &mut Town, minute: i64, doing, ended: i64| {
+            let at = minute * 60_000;
+            let before = std::mem::take(&mut town.dogs);
+            town.dogs = vec![Dog {
+                id: "a".into(),
+                codex: false,
+                doing,
+                spot: None,
+                error: false,
+                since: at,
+                pups: 0,
+                away: false,
+                notices: Vec::new(),
+                ended: ended * 60_000,
+            }];
+            town.go_on(&before, at);
+            let done = town.finished().iter().map(|done| done.minutes).collect();
+            (done, town.resumed().len())
+        };
+        use Doing::{Idle, Think, Wait, Work};
+        let quiet = (vec![], 0);
+        for (minute, doing, ended, told) in [
+            // 짧은 작업.
+            (0, Work, 0, quiet.clone()),
+            (2, Idle, 2, quiet.clone()),
+            // 긴 작업. 생각하는 것도 일하는 것이고, 끝난 기록은 늦게 올 수 있다.
+            (10, Think, 2, quiet.clone()),
+            (12, Work, 2, quiet.clone()),
+            (14, Idle, 2, quiet.clone()),
+            (15, Idle, 14, (vec![4], 0)),
+            (16, Idle, 14, quiet.clone()),
+            // 다시 일을 시키면 알림을 거둔다. 이번 일은 중단했다.
+            (20, Work, 14, (vec![], 1)),
+            (30, Idle, 14, quiet.clone()),
+            (31, Work, 14, quiet.clone()),
+            (32, Idle, 32, quiet.clone()),
+            // 승인한 때부터 다시 잰다.
+            (40, Work, 32, quiet.clone()),
+            (50, Wait, 32, quiet.clone()),
+            (51, Work, 32, quiet.clone()),
+            (52, Idle, 52, quiet.clone()),
+        ] {
+            assert_eq!(step(&mut town, minute, doing, ended), told, "{minute}분");
+        }
+        // 긴 작업을 끝내고 알린 뒤에 세션이 닫혔다.
+        step(&mut town, 60, Work, 52);
+        assert_eq!(step(&mut town, 70, Idle, 70), (vec![10], 0));
+        town.dogs.clear();
+        assert_eq!(town.resumed(), ["a"]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn fills_the_days_from_the_records_without_counting_twice() {
         let root = std::env::temp_dir().join(format!("dachstown-days-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        let project = root.join("claude/projects/p");
+        // 장부는 경로의 글자로 파일을 알아본다. Windows에서도 앱이 찾은 경로와 같게 하나씩 잇는다.
+        let project = root.join("claude").join("projects").join("p");
         let pups = project.join("s-1/subagents");
         fs::create_dir_all(&pups).unwrap();
         let line = |id: &str, side: bool, reason: &str| {

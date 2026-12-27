@@ -4,9 +4,9 @@ use crate::{
     Shared, frame,
     monitors::{self, AUTO, Screen},
     options::Options,
-    startup,
+    shortcut, startup,
     themes::{self, THEMES},
-    tongue::t,
+    tongue::{self, t},
     updates::{self, Updates},
 };
 use tauri::{
@@ -21,6 +21,7 @@ type Choices = Vec<(String, String)>;
 /// 고른 값에 따라 표시가 바뀌는 항목.
 struct Marks {
     choices: Vec<CheckMenuItem<Wry>>,
+    show: CheckMenuItem<Wry>,
     size: Submenu<Wry>,
     behind: CheckMenuItem<Wry>,
     updates: Submenu<Wry>,
@@ -182,6 +183,26 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         options.alert,
         None::<&str>,
     )?;
+    let done = CheckMenuItem::with_id(
+        app,
+        "done",
+        t("작업 완료 알림", "Notify when long work finishes"),
+        true,
+        options.done,
+        None::<&str>,
+    )?;
+    let hotkey = CheckMenuItem::with_id(
+        app,
+        "hotkey",
+        if tongue::english() {
+            format!("Hide with {}", shortcut::NAME)
+        } else {
+            format!("{}로 숨기기", shortcut::NAME)
+        },
+        true,
+        shortcut::set(app.handle(), options.hotkey),
+        None::<&str>,
+    )?;
     let tour = CheckMenuItem::with_id(
         app,
         "tour",
@@ -260,6 +281,8 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         &pc,
         &board,
         &alert,
+        &done,
+        &hotkey,
         &PredefinedMenuItem::separator(app)?,
         &login,
         &news,
@@ -267,6 +290,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
     ])?;
     app.manage(Marks {
         choices: marks,
+        show: show.clone(),
         size: size.expect("크기 메뉴"),
         behind: behind.clone(),
         updates: news,
@@ -339,6 +363,12 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
                     }
                 }
                 None if id == "alert" => options.alert = alert.is_checked().unwrap_or(true),
+                None if id == "done" => options.done = done.is_checked().unwrap_or(true),
+                // 다른 앱이 쓰는 키라 켜지 못했으면 꺼진 것으로 둔다.
+                None if id == "hotkey" => {
+                    options.hotkey = shortcut::set(app, hotkey.is_checked().unwrap_or(true));
+                    let _ = hotkey.set_checked(options.hotkey);
+                }
                 None if id == "board" => options.board = board.is_checked().unwrap_or(true),
                 None => options.pc = pc.is_checked().unwrap_or(true),
             }
@@ -455,6 +485,7 @@ pub fn mark(app: &AppHandle, options: &Options) {
             let _ = item.set_checked(options.chosen(group) == value);
         }
     }
+    let _ = marks.show.set_checked(options.show);
     // 창의 자리와 크기는 끌어서 바꾼다.
     let _ = marks.monitors.set_enabled(!options.windowed());
     let _ = marks.size.set_enabled(!options.windowed());
