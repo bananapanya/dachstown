@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import themes from "../src/themes.json" with { type: "json" };
 import art from "../src/themes/fantasy/art.json" with { type: "json" };
-import { campaign, orders, bosses, clash } from "../src/themes/fantasy/campaign.ts";
+import { Rally, campaign, orders, bosses, clash } from "../src/themes/fantasy/campaign.ts";
 import { along, routes } from "../src/themes/fantasy/routes.ts";
 import { Duel, motion } from "../src/themes/fantasy/combat.ts";
 
@@ -76,6 +76,24 @@ test("평시에도 마왕군이 우세하고 완료 시 반격한 뒤 확보한 
       assert.ok(victory.line > 0);
       assert.deepEqual(clash(tick / 10, i, 3, 6), busy);
     }
+});
+
+test("반격 중에 다른 세션이 끝나도 전선이 튀지 않고, 끝난 뒤 한 번만 더 반격한다", () => {
+  for (const second of [125, 1000, 2000, 3500, 4250, 4875]) {
+    const rally = new Rally();
+    const starts = [];
+    let before;
+    for (let now = 10_000; now < 26_000; now += 125) {
+      if (now === 10_000 || now === 10_000 + second) rally.call(now);
+      rally.update(now);
+      if (rally.start !== starts.at(-1)) starts.push(rally.start);
+      const lines = [0, 1, 2].map((lane) => clash(1, lane, 3, (now - rally.start) / 1000).line);
+      if (before) lines.forEach((line, i) => assert.ok(Math.abs(line - before[i]) < 8, `${second}ms: ${before[i]} → ${line}`));
+      before = lines;
+    }
+    // 거의 함께 온 신호는 같은 턴으로 본다.
+    assert.deepEqual(starts, second < 900 ? [10_000] : [10_000, 15_000]);
+  }
 });
 
 test("시위를 당겨 발사한 뒤 명중한 순간에만 피격하며 방어하면 덜 밀린다", () => {

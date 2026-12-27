@@ -30,13 +30,40 @@ export function orders(sessions: readonly Session[]) {
   };
 }
 
+/** 한 번의 반격에 걸리는 시간(초). */
+const COUNTER = 5;
+
+/** 반격을 부르는 신호. 반격하는 중에 또 부르면 전선이 튀지 않게, 끝난 뒤 한 번 더 이어 간다. */
+export class Rally {
+  start = -1e6;
+  private again = false;
+
+  call(now: number) {
+    const since = now - this.start;
+    if (since >= COUNTER * 1000) this.start = now;
+    // 영토와 닥스가 같은 턴을 거의 함께 알린다.
+    else if (since > 900) this.again = true;
+  }
+
+  update(now: number) {
+    if (!this.again || now - this.start < COUNTER * 1000) return;
+    this.again = false;
+    this.start = now;
+  }
+
+  clear() {
+    this.start = -1e6;
+    this.again = false;
+  }
+}
+
 // 마왕군이 먼저 진격한다. 전선을 넘어온 거리와 점수로 얻은 영토는 따로 계산한다.
 export function clash(seconds: number, lane: number, pressure: number, sinceVictory: number) {
   const phase = (seconds / 6 + lane * 0.31) % 1;
   const siege = 0.5 - 0.5 * Math.cos(phase * 2 * Math.PI);
   // 다리에서 시작한 반격이 양쪽 측면으로 번진다.
   const delay = [0.24, 0, 0.48][lane];
-  const push = Math.max(0, Math.min(1, (sinceVictory - delay) / 1.25, (5 - sinceVictory) / 1.85));
+  const push = Math.max(0, Math.min(1, (sinceVictory - delay) / 1.25, (COUNTER - sinceVictory) / 1.85));
   const counter = push * push * (3 - 2 * push);
   const line = -(8 + pressure * 2 + siege * 15) * (1 - counter) + counter * 18;
   return { line, phase, counter, siege };
