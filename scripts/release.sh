@@ -54,13 +54,14 @@ sign "$setup"
 
 # CI가 만든 DMG를 고쳐 쓸 수 있게 바꿔, 창 모양은 두고 앱만 서명한 것으로 갈아 끼운다.
 hdiutil convert -quiet "$work/ci/${dmg##*/}" -format UDRW -o "$work/edit.dmg"
-hdiutil resize -size 100m "$work/edit.dmg"
+hdiutil resize -size 100m "$work/edit.dmg" 2> /dev/null
 trap 'hdiutil detach -quiet "$work/disk" 2>/dev/null || true' EXIT
 hdiutil attach -quiet -nobrowse -noautoopen -mountpoint "$work/disk" "$work/edit.dmg"
 app="$work/DachsTown.app"
 ditto "$work/disk/DachsTown.app" "$app"
 [ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version" ] || fail "CI가 만든 앱의 버전이 $version이 아닙니다."
-xcrun lipo "$app/Contents/MacOS/dachstown" -verify_arch arm64 x86_64 || fail "두 가지 Mac에서 모두 도는 앱이 아닙니다."
+archs="$(xcrun lipo -archs "$app/Contents/MacOS/dachstown")"
+[[ "$archs" == *arm64* && "$archs" == *x86_64* ]] || fail "두 가지 Mac에서 모두 도는 앱이 아닙니다."
 
 codesign --force --options runtime --timestamp --sign "$identity" "$app"
 ditto -c -k --keepParent "$app" "$work/app.zip"
