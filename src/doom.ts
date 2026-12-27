@@ -13,6 +13,9 @@ const HIT = 30;
 /** 다시 시작한 뒤 재가 걷히는 시간. */
 const CLEAR = 12;
 
+/** 시스템에서 움직임 줄이기를 켰으면 화면 전체의 섬광과 흔들림을 뺀다. */
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+
 export class Doom {
   private began: number | null = null;
   private ended = -1e9;
@@ -60,7 +63,7 @@ export class Doom {
 
   shake(ctx: CanvasRenderingContext2D, now: number) {
     const elapsed = this.time(now) - HIT;
-    if (elapsed < 0 || elapsed > 2.6) return;
+    if (elapsed < 0 || elapsed > 2.6 || calm.matches) return;
     const scale = 1 - elapsed / 2.6;
     ctx.translate(Math.round(5 * scale * Math.sin(elapsed * 36)), Math.round(3 * scale * Math.cos(elapsed * 27)));
   }
@@ -127,7 +130,7 @@ export class Doom {
       this.impact(ctx, center, elapsed, land.shore);
       this.shock(ctx, land, center, elapsed);
       const flash = clamp(1 - elapsed / 0.85);
-      if (flash > 0) {
+      if (flash > 0 && !calm.matches) {
         ctx.fillStyle = "rgba(255,225,165," + flash + ")";
         ctx.fillRect(0, -land.extra, land.width, H + land.extra);
       }

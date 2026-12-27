@@ -1,9 +1,25 @@
-import { clamp, noise } from "./art";
+import { clamp, noise, pen, surface } from "./art";
 import type { Land } from "./land";
 import { paintOrb, type Light, type Weather } from "./sky";
 import { season } from "./garden";
 
 const override = import.meta.env.DEV ? new URLSearchParams(location.search).get("sky") : null;
+
+const AURORA = ["#77ffe4", "#2beec5", "#52bddd", "#a18afb"];
+/** 오로라 한 줄기의 밝기. 아래 끝에서 빠르게 밝아졌다가 위로 갈수록 옅어진다. */
+const glow = (p: number) => Math.min(1, (p + 0.03) / 0.3) * (1 - p);
+/** 세로로 늘여 쓰는 오로라 한 줄기. 큰 창에서 도트마다 칠하면 그리는 시간의 대부분을 쓴다. */
+const ribbon = (() => {
+  const canvas = surface(1, 64);
+  const ctx = pen(canvas);
+  for (let y = 0; y < 64; y++) {
+    const p = (63 - y) / 64;
+    ctx.globalAlpha = glow(p);
+    ctx.fillStyle = AURORA[Math.floor(4 * p)];
+    ctx.fillRect(0, y, 1, 1);
+  }
+  return canvas;
+})();
 
 export function skyMotion(ctx: CanvasRenderingContext2D, land: Land, light: Light, weather: Weather, now: number, sky?: string) {
   const preview = sky ?? override;
@@ -17,19 +33,27 @@ export function skyMotion(ctx: CanvasRenderingContext2D, land: Land, light: Ligh
   ctx.save();
   if (preview === "aurora" || (!preview && cycle < 58 && season === "winter")) {
     const alpha = preview ? 1 : Math.min(1, cycle / 4, (58 - cycle) / 6);
-    const colors = ["#77ffe4", "#2beec5", "#52bddd", "#a18afb"];
-    const middle = Math.round(0.23 * width);
-    const span = Math.min(255, middle);
+    // 하늘이 높으면 그만큼 넓게 펼친다.
+    const middle = Math.round(width * (0.23 + 0.19 * clamp(high / 300)));
+    const span = Math.min(255 + high, middle);
+    ctx.imageSmoothingEnabled = false;
     for (let x = middle - span; x < middle + span; x++) {
       const wave = 4 * Math.sin(x / 35 + t * 0.55) + 2 * Math.sin(x / 13 - t * 0.74);
       const base = Math.floor(22 - high * 0.47 + wave + 3 * Math.sin(x / 87 - t * 0.34));
       const h = 12 + Math.floor(high * 0.22 + 4 * Math.sin(t * 0.73 + x / 6) + 3 * noise(x >> 1, 2, 902));
       const power = (1 - Math.abs(x - middle) / span) * alpha * (0.43 + 0.28 * noise(x >> 1, 4, 903));
+      const top = base + 2 - h;
+      // 산과 달을 피할 일이 없는 줄기는 한 번에 그린다.
+      if (base < -2 && top >= 3 - high && !(light.moon && Math.abs(x - light.moon.x) <= 8)) {
+        ctx.globalAlpha = power;
+        ctx.drawImage(ribbon, x, top, 1, h);
+        continue;
+      }
       for (let j = 0; j < h; j += 2) {
         const y = base - j;
         if (y < 3 - high || !at(x, y)) continue;
-        ctx.globalAlpha = power * (1 - j / h);
-        ctx.fillStyle = colors[Math.floor((4 * j) / h)];
+        ctx.globalAlpha = power * glow(j / h);
+        ctx.fillStyle = AURORA[Math.floor((4 * j) / h)];
         ctx.fillRect(x, y, 1, 2);
       }
     }

@@ -14,8 +14,9 @@ export class Effects {
   private list: Effect[] = [];
   private seed = 0;
 
+  /** 굴뚝 연기는 늘 피어오르고 느려서, 그것만으로 자주 그리지 않는다. */
   get busy() {
-    return this.list.length > 0;
+    return this.list.some((e) => e.kind !== "smoke");
   }
 
   add(kind: Kind, x: number, y: number, life: number, now: number, delay = 0, toX = x, toY = y) {

@@ -256,6 +256,12 @@ impl Town {
         }
     }
 
+    /// 승인을 기다리는 세션 수.
+    pub fn waiting(&self) -> usize {
+        let waits = |dog: &&Dog| dog.doing == Doing::Wait;
+        self.dogs.iter().filter(waits).count()
+    }
+
     /// 트레이 아이콘 설명. Windows는 127자까지만 보여 준다.
     pub fn summary(&self, options: &Options) -> String {
         let points = self.ledger.points - self.ledger.base;
@@ -265,6 +271,10 @@ impl Town {
             Some(next) => format!(" (다음 {} {}점)", next.name, next.at),
             None => format!(" (종말 {END}점)"),
         };
+        // 뒤가 잘려도 보이게 앞쪽에 적는다.
+        if self.waiting() > 0 {
+            text += &format!("\n승인 대기 {}", self.waiting());
+        }
         if era > 0 {
             text += &format!("\n{}", self.ledger.path.name());
         }
@@ -379,6 +389,21 @@ mod tests {
         town.ledger.points += END - 1;
         town.ledger.past = 98;
         town.ledger.damage = 6;
+        assert!(!town.summary(&Options::default()).contains("승인 대기"));
+        let waiting = Live {
+            program: Program::Claude,
+            id: "a".into(),
+            status: Status::Waiting,
+            record: None,
+            touched: None,
+            pups: 0,
+        };
+        town.dogs = vec![dog(&waiting, &town.ledger, 0); 12];
+        assert_eq!(town.waiting(), 12);
+        assert!(
+            town.summary(&Options::default())
+                .contains("\n승인 대기 12\n")
+        );
         assert!(town.summary(&Options::default()).chars().count() <= 127);
         let _ = fs::remove_dir_all(root);
     }

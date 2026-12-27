@@ -8,6 +8,7 @@ mod gpu;
 mod ledger;
 mod options;
 mod pc;
+mod startup;
 mod town;
 mod tray;
 
@@ -77,6 +78,7 @@ fn watch(app: &AppHandle, mut town: Town) {
     let mut kept = frame::load(&shared.data);
     let mut behind = false;
     let mut dot = 2;
+    let mut called = false;
     loop {
         let options = shared.options.lock().unwrap().clone();
         let windowed = options.windowed();
@@ -154,6 +156,10 @@ fn watch(app: &AppHandle, mut town: Town) {
         }
         drop(sent);
 
+        if (town.waiting() > 0) != called {
+            called = !called;
+            tray::call(app, called);
+        }
         let text = town.summary(&options);
         if text != tooltip
             && let Some(tray) = app.tray_by_id("tray")
