@@ -30,6 +30,8 @@ pub struct Options {
     /// 항구 전광판에 PC 지표를 숫자로 적는다.
     pub board: bool,
     pub show: bool,
+    /// 승인을 기다리는 세션을 운영체제의 알림으로 알린다.
+    pub alert: bool,
     /// 새 버전을 저절로 확인하고 설치한다.
     pub auto_update: bool,
 }
@@ -52,6 +54,7 @@ impl Default for Options {
             pc: true,
             board: true,
             show: true,
+            alert: true,
             auto_update: true,
         }
     }

@@ -32,6 +32,7 @@ export function start(receive: (view: View) => void) {
         doing: doing as Session["doing"],
         spot: (spot as Place) ?? null,
         error: query.has("error") && i === 0,
+        since: Date.now() - [200_000, 45_000, 9_000_000][i % 3],
         pups: i === 0 ? number("pups", 2) : 0,
       };
     }),

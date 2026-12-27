@@ -9,6 +9,7 @@ mod milestones;
 pub mod process;
 mod shell;
 
+use files::Program;
 pub use milestones::{Milestone, Notice};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -35,6 +36,51 @@ pub enum Fact {
     Error(u32),
     /// 도구를 쓴 턴이 정상 완료됐다. 값은 턴 ID의 해시.
     Turn(u64),
+    /// 모델이 토큰을 썼다.
+    Spent(Program, Tokens),
+    /// Codex가 알려 준 사용 한도.
+    Limits(Limits),
+}
+
+/// 모델이 읽고 쓴 토큰.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tokens {
+    pub input: u64,
+    pub output: u64,
+    /// 캐시에서 다시 읽은 앞 대화. 요청마다 되풀이돼 수가 크므로 `input`에 넣지 않는다.
+    pub cached: u64,
+}
+
+impl Tokens {
+    pub fn add(&mut self, more: Self) {
+        self.input += more.input;
+        self.output += more.output;
+        self.cached += more.cached;
+    }
+
+    fn since(self, before: Self) -> Self {
+        Self {
+            input: self.input.saturating_sub(before.input),
+            output: self.output.saturating_sub(before.output),
+            cached: self.cached.saturating_sub(before.cached),
+        }
+    }
+}
+
+/// 요금제의 사용 한도와 그것을 확인한 시각.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Limits {
+    pub at: i64,
+    pub windows: [Option<Window>; 2],
+}
+
+/// 한도 하나. 몇 분마다 새로 세는지, 몇 %를 썼는지, 언제 다시 0이 되는지.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Window {
+    pub minutes: u32,
+    pub used: u32,
+    pub resets: i64,
 }
 
 /// 기록 파일 하나를 어디까지 읽었고 그때 무엇을 하던 중이었는지. 점수와 함께 저장한다.
@@ -60,6 +106,10 @@ pub struct Reading {
     pub side: bool,
     pub streak: u32,
     pub spot: Option<Spot>,
+    /// 토큰을 마지막으로 센 응답 (Claude Code). 응답 하나가 여러 줄로 나뉘어도 한 번만 센다.
+    pub billed: u64,
+    /// 이 세션이 지금까지 쓴 토큰 (Codex). 기록에는 언제나 합계가 적힌다.
+    pub total: Tokens,
 }
 
 impl Reading {

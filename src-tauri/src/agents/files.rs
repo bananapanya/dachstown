@@ -1,6 +1,7 @@
 //! 세션과 기록 파일 찾기, 늘어난 부분만 읽기.
 
-use super::{Facts, Reading, claude, codex, hash, process, valid_id};
+use super::{Facts, Limits, Reading, claude, codex, hash, process, valid_id};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fs,
@@ -9,7 +10,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Program {
     Claude,
     Codex,
@@ -45,6 +46,8 @@ const LONGEST: u64 = 8 << 20;
 pub struct Folders {
     pub claude: PathBuf,
     pub codex: PathBuf,
+    /// Claude Code의 설정. 사용 한도를 여기에 적어 둔다.
+    settings: PathBuf,
     /// 세션 ID로 찾은 기록 파일. 세션의 기록은 한자리에 머문다.
     found: HashMap<String, PathBuf>,
 }
@@ -58,14 +61,20 @@ impl Folders {
                 .map(PathBuf::from)
                 .or_else(|| Some(home.as_ref()?.join(name)))
         };
-        Some(Self::new(
+        let mut folders = Self::new(
             folder("CLAUDE_CONFIG_DIR", ".claude")?,
             folder("CODEX_HOME", ".codex")?,
-        ))
+        );
+        // 폴더를 따로 정하지 않았으면 설정은 `.claude` 안이 아니라 옆에 있다.
+        if let (None, Some(home)) = (std::env::var_os("CLAUDE_CONFIG_DIR"), &home) {
+            folders.settings = home.join(".claude.json");
+        }
+        Some(folders)
     }
 
     pub fn new(claude: PathBuf, codex: PathBuf) -> Self {
         Self {
+            settings: claude.join(".claude.json"),
             claude,
             codex,
             found: HashMap::new(),
@@ -172,6 +181,21 @@ impl Folders {
         folders.iter().flat_map(|f| entries(f)).collect()
     }
 
+    pub fn claude_limits(&self) -> Option<Limits> {
+        claude::limits(&fs::read(&self.settings).ok()?)
+    }
+
+    /// `since` 뒤에 쓰인 서브에이전트의 기록.
+    pub fn pups(&self, since: i64) -> Vec<PathBuf> {
+        entries(&self.claude.join("projects"))
+            .iter()
+            .flat_map(|project| entries(project))
+            .filter(|path| path.extension().is_none())
+            .flat_map(|session| pup_records(&session))
+            .filter(|path| modified(path).is_some_and(|at| at >= since))
+            .collect()
+    }
+
     /// `since` 뒤에 쓰인 모든 기록 파일. 앱이 꺼져 있던 동안 끝난 세션도 들어 있다.
     pub fn records(&self, since: i64) -> Vec<(Program, PathBuf)> {
         let claude = entries(&self.claude.join("projects"))
@@ -215,9 +239,8 @@ fn modified(path: &Path) -> Option<i64> {
 }
 
 /// 직접 부른 서브에이전트는 `subagents/`에, 워크플로가 부른 것은 `subagents/workflows/<실행>/`에 있다.
-fn pups(record: &Path) -> u32 {
-    let now = SystemTime::now();
-    let folder = record.with_extension("").join("subagents");
+fn pup_records(session: &Path) -> Vec<PathBuf> {
+    let folder = session.join("subagents");
     let mut folders = entries(&folder.join("workflows"));
     folders.push(folder);
     folders
@@ -228,7 +251,14 @@ fn pups(record: &Path) -> u32 {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
             name.starts_with("agent-") && name.ends_with(".jsonl")
         })
-        .filter_map(|path| changed(&path))
+        .collect()
+}
+
+fn pups(record: &Path) -> u32 {
+    let now = SystemTime::now();
+    pup_records(&record.with_extension(""))
+        .iter()
+        .filter_map(|path| changed(path))
         .filter(|at| now.duration_since(*at).is_ok_and(|age| age < PUP_AGE))
         .count() as u32
 }
@@ -243,6 +273,17 @@ fn held(path: &Path) -> bool {
 /// 늘어난 부분을 한 줄씩 읽는다. 기록은 수십 MB까지 커져 통째로 올리지 않는다. 쓰다 만 줄은 다음에
 /// 처음부터 다시 읽으므로, 어디서 멈춰도 `reading`은 언제나 줄이 끝난 자리를 가리킨다.
 pub fn read(program: Program, path: &Path, reading: &mut Reading, facts: &mut Facts) {
+    read_until(program, path, u64::MAX, reading, facts);
+}
+
+/// `end`까지만 읽는다.
+pub fn read_until(
+    program: Program,
+    path: &Path,
+    end: u64,
+    reading: &mut Reading,
+    facts: &mut Facts,
+) {
     let Ok(file) = fs::File::open(path) else {
         return;
     };
@@ -256,7 +297,7 @@ pub fn read(program: Program, path: &Path, reading: &mut Reading, facts: &mut Fa
         return;
     }
     let mut line = Vec::new();
-    loop {
+    while reading.offset < end {
         line.clear();
         let Ok(length) = file.by_ref().take(LONGEST).read_until(b'\n', &mut line) else {
             return;

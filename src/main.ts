@@ -52,6 +52,9 @@ let shown = nowhere;
 let nextFall = 0,
   hitAt = 0;
 
+/** 사진을 찍는 동안. 띠에서도 비치지 않는 하늘을 높게 그린다. */
+let posing = false;
+
 /** 1도트가 물리 픽셀의 정수배가 되게 맞춘다. 배율 125%에서 2.5픽셀이 되면 도트 크기가 들쭉날쭉해진다. */
 function layout() {
   if (!view) return;
@@ -59,12 +62,13 @@ function layout() {
   const [wide, high] = [window.innerWidth * scale, window.innerHeight * scale];
   // 확대해도 부두와 상태판 사이에 앞쪽 항로를 확보한다.
   const fit = wide / TOWN;
-  land.solid = view.options.mode === "window";
+  land.solid = posing || view.options.mode === "window";
   // 창은 마을이 다 들어가는 가장 큰 도트로 그리고 남는 높이를 하늘로 채운다.
   const dot = land.solid ? Math.max(1, Math.floor(Math.min(fit, high / H))) : Math.min(view.dot, fit);
   const width = Math.max(1, Math.ceil(wide / dot));
   canvas.width = width;
-  if (land.solid) land.extra = Math.max(0, Math.ceil(high / dot) - H);
+  if (posing) land.extra = 88;
+  else if (land.solid) land.extra = Math.max(0, Math.ceil(high / dot) - H);
   else land.extra = view.options.size === "large" ? 88 : view.options.size === "medium" ? 44 : 0;
   canvas.height = H + land.extra;
   ctx.setTransform(1, 0, 0, 1, 0, land.extra);
@@ -381,6 +385,8 @@ function frame() {
   if (!doom.busy(now) && !hazards.storm && event !== "spring" && weather !== "snow") driftingLeaves(ctx, land, now, light.dark);
   dogs.draw(ctx, hero, scene, effects);
   if (!doom.busy(now) && !hazards.active) dogs.bubbles(ctx, scene, greeting(event, now), effects);
+  dogs.point(pointer);
+  if (!posing) dogs.card(ctx, scene);
   ctx.restore();
   statusBoard();
   if (doom.busy(now)) doom.draw(ctx, land, now);
@@ -549,6 +555,36 @@ function fireflies() {
   }
 }
 
+/** 마우스가 있는 자리(도트). 닥스가 걸어와 마우스 밑에 설 수도 있어 기억해 둔다. */
+let pointer: { x: number; y: number } | null = null;
+
+/** `at`은 화면 왼쪽 위에서 잰 CSS 픽셀이다. */
+function point(at: [number, number] | null) {
+  if (!view || !dogs) return;
+  const box = canvas.getBoundingClientRect();
+  const dot = box.width / canvas.width;
+  pointer = at && { x: (at[0] - box.left) / dot, y: (at[1] - box.top) / dot - land.extra };
+  if (dogs.point(pointer)) schedule(0);
+}
+
+/** 지금 마을을 PNG로 만든다. 한 번에 그리고 되돌려 화면에는 티가 나지 않는다. */
+function photo(): Promise<Blob | null> {
+  if (!view) return Promise.resolve(null);
+  posing = true;
+  layout();
+  frame();
+  const dot = Math.max(2, Math.round(view.dot));
+  const copy = document.createElement("canvas");
+  [copy.width, copy.height] = [canvas.width * dot, canvas.height * dot];
+  const pencil = copy.getContext("2d")!;
+  pencil.imageSmoothingEnabled = false;
+  pencil.drawImage(canvas, 0, 0, copy.width, copy.height);
+  posing = false;
+  layout();
+  frame();
+  return new Promise((done) => copy.toBlob(done, "image/png"));
+}
+
 function schedule(wait?: number) {
   clearTimeout(timer);
   if (!view?.visible) return;
@@ -574,17 +610,27 @@ function schedule(wait?: number) {
   );
 }
 
+// 띠에는 마우스가 닿지 않아 `pointer.rs`가 대신 알려 준다.
+canvas.addEventListener("pointermove", (event) => point([event.clientX, event.clientY]));
+canvas.addEventListener("pointerleave", () => point(null));
+
 window.addEventListener("resize", () => {
   layout();
   schedule(0);
 });
 
 if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
+  Object.assign(window, { photo });
   (await import("./demo")).start(receive);
 } else {
   const { invoke } = await import("@tauri-apps/api/core");
   const { listen } = await import("@tauri-apps/api/event");
   await listen<View>("town", (event) => receive(event.payload));
+  await listen<[number, number] | null>("pointer", (event) => point(event.payload));
+  await listen("photo", async () => {
+    const image = await photo();
+    if (image) await invoke("photo", await image.arrayBuffer());
+  });
   const now = await invoke<View | null>("ready");
   if (now && !latest) receive(now);
 }

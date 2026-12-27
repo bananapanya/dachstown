@@ -1,14 +1,15 @@
 //! 마을을 담는 창. 띠와 보통 창은 필요한 속성이 정반대라 하나를 바꿔 쓰지 않고 따로 만든다.
 
-use crate::{STRIP_DOTS, fullscreen, ledger, options::Options};
+use crate::{STRIP_DOTS, fullscreen, ledger, options::Options, tongue::t};
 use std::{fs, path::Path};
 use tauri::{
-    AppHandle, LogicalSize, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
 };
 
 pub const STRIP: &str = "strip";
 pub const WINDOW: &str = "window";
+pub const RECORDS: &str = "records";
 /// 산에서 항구까지 다 보이는 가장 좁은 너비(도트). 화면 쪽 `main.ts`의 `TOWN`과 같아야 한다.
 pub const TOWN_DOTS: u32 = 920;
 /// 처음 여는 창의 하늘 높이(도트).
@@ -102,6 +103,23 @@ fn open_window(app: &AppHandle, data: &Path) -> tauri::Result<WebviewWindow> {
         window.set_position(PhysicalPosition::new(x, y))?;
     }
     Ok(window)
+}
+
+/// 기록 창을 연다. 이미 열려 있으면 앞으로 가져온다. Windows에서는 메뉴를 누른 자리에서 바로 만들면
+/// 멈추므로 다른 스레드에서 불러야 한다.
+pub fn open_records(app: &AppHandle) -> tauri::Result<()> {
+    let window = match app.get_webview_window(RECORDS) {
+        Some(window) => window,
+        None => WebviewWindowBuilder::new(app, RECORDS, WebviewUrl::App("records.html".into()))
+            .title(t("DachsTown 기록", "DachsTown Records"))
+            .inner_size(760.0, 720.0)
+            .min_inner_size(520.0, 420.0)
+            .center()
+            .build()?,
+    };
+    window.unminimize()?;
+    window.show()?;
+    window.set_focus()
 }
 
 /// 처음 여는 자리. 작업 영역 너비의 7할 안에서 도트가 정수배로 떨어지는 가장 큰 크기로 가운데에 둔다.

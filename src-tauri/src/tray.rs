@@ -1,7 +1,7 @@
 //! 트레이 메뉴. 띠는 클릭이 통과하므로 창을 옮기고 닫는 것 말고는 모두 여기서 조작한다.
 
 use crate::{
-    Shared,
+    Shared, frame,
     monitors::{self, AUTO, Screen},
     options::Options,
     startup,
@@ -10,7 +10,7 @@ use crate::{
     updates::{self, Updates},
 };
 use tauri::{
-    App, AppHandle, Manager, Wry,
+    App, AppHandle, Emitter, Manager, Wry,
     image::Image,
     menu::{CheckMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu},
     tray::{TrayIcon, TrayIconBuilder},
@@ -160,6 +160,28 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         options.board,
         None::<&str>,
     )?;
+    let records = MenuItem::with_id(
+        app,
+        "records",
+        t("기록 보기", "Show records"),
+        true,
+        None::<&str>,
+    )?;
+    let photo = MenuItem::with_id(
+        app,
+        "photo",
+        t("마을 사진 저장", "Save a picture of the town"),
+        true,
+        None::<&str>,
+    )?;
+    let alert = CheckMenuItem::with_id(
+        app,
+        "alert",
+        t("승인 대기 알림", "Notify when approval is needed"),
+        true,
+        options.alert,
+        None::<&str>,
+    )?;
     let tour = CheckMenuItem::with_id(
         app,
         "tour",
@@ -207,7 +229,8 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         &[&version, &check, &install, &line, &automatic],
     )?;
     let quit = MenuItem::with_id(app, "quit", t("종료", "Quit"), true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &tour, &PredefinedMenuItem::separator(app)?])?;
+    let line = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&show, &tour, &records, &photo, &line])?;
     let mut marks: Vec<CheckMenuItem<Wry>> = Vec::new();
     let (mut size, mut eras) = (None, None);
     let screens = Submenu::new(app, t("모니터", "Display"), true)?;
@@ -236,6 +259,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
     menu.append_items(&[
         &pc,
         &board,
+        &alert,
         &PredefinedMenuItem::separator(app)?,
         &login,
         &news,
@@ -268,6 +292,21 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
                     return updates::check(app, fetch);
                 }
                 "install" => return updates::install(app),
+                // 그림은 화면이 그려 `photo` 명령으로 돌려준다.
+                "photo" => {
+                    let _ = app.emit("photo", ());
+                    return;
+                }
+                "records" => {
+                    let app = app.clone();
+                    std::thread::spawn(move || {
+                        if let Err(error) = frame::open_records(&app) {
+                            eprintln!("기록 창을 열지 못했습니다: {error}");
+                        }
+                        app.state::<Shared>().wake.notify_one();
+                    });
+                    return;
+                }
                 _ => {}
             }
             if id == "login" {
@@ -299,6 +338,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
                         app.state::<Updates>().hurry();
                     }
                 }
+                None if id == "alert" => options.alert = alert.is_checked().unwrap_or(true),
                 None if id == "board" => options.board = board.is_checked().unwrap_or(true),
                 None => options.pc = pc.is_checked().unwrap_or(true),
             }

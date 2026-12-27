@@ -36,6 +36,45 @@ const english: typeof korean = {
   commit: ["Committed!", "Commit done!", "It's in git!"],
   push: ["Pushed!", "Push done!", "It's upstream!"],
 };
+/** 마우스를 올린 닥스의 상태를 적는 말. 말풍선과 달리 꾸미지 않는다. */
+const labels = {
+  korean: {
+    work: "작업 중",
+    think: "생각 중",
+    wait: "승인 대기",
+    idle: "쉬는 중",
+    error: "오류",
+    read: "읽기",
+    edit: "편집",
+    run: "명령",
+    web: "웹",
+    play: "서브에이전트",
+    plaza: "그 밖의 도구",
+  },
+  english: {
+    work: "Working",
+    think: "Thinking",
+    wait: "Waiting for approval",
+    idle: "Resting",
+    error: "Error",
+    read: "Reading",
+    edit: "Editing",
+    run: "Running commands",
+    web: "Web",
+    play: "Subagents",
+    plaza: "Other tools",
+  },
+};
+
+/** `3분`, `2시간 5분`. */
+function lasted(ms: number) {
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  const [h, m] = [Math.floor(minutes / 60), minutes % 60];
+  if (h >= 24) return t(`${Math.floor(h / 24)}일`, `${Math.floor(h / 24)}d`);
+  if (h) return t(`${h}시간${m ? ` ${m}분` : ""}`, `${h}h${m ? ` ${m}m` : ""}`);
+  return minutes ? t(`${m}분`, `${m}m`) : t("방금", "just now");
+}
+
 const HATS = ["blue", "red", "yellow", "green", "purple", "white"];
 /** 도구가 빠르게 바뀌어도 이보다 자주 옮겨 다니지 않는다. */
 const SETTLE = 6000;
@@ -93,6 +132,50 @@ export class Dogs {
 
   get busy() {
     return this.list.some((d) => d.queue.length || d.party || d.gone || d.session.doing !== "idle" || Math.abs(d.x - d.target) > 1);
+  }
+
+  /** 마우스가 올라간 닥스. */
+  private pointed: string | null = null;
+
+  /** 마우스가 옮겨 간 자리(도트). 다시 그려야 하면 참이다. 겹쳐 있으면 앞에 선 닥스를 고른다. */
+  point(at: { x: number; y: number } | null): boolean {
+    const under = (dog: Dog) => {
+      const foot = GY + Math.round(dog.lane);
+      return at !== null && at.x >= dog.x - 3 && at.x <= dog.x + widthOf(dog.look) + 3 && at.y >= foot - 16 && at.y <= foot + 4;
+    };
+    const found = this.list.filter((d) => !d.gone && under(d)).sort((a, b) => b.lane - a.lane)[0];
+    const next = found?.session.id ?? null;
+    const changed = next !== this.pointed;
+    this.pointed = next;
+    return changed;
+  }
+
+  /** 마우스를 올린 닥스의 세션이 무엇을 얼마나 하고 있는지 적는다. */
+  card(ctx: CanvasRenderingContext2D, scene: Scene) {
+    const dog = this.list.find((d) => d.session.id === this.pointed && !d.gone);
+    if (!dog) return;
+    const { doing, spot, error, codex, pups, since } = dog.session;
+    const names = t(labels.korean, labels.english);
+    const state = [names[doing], since && lasted(Date.now() - since)].filter(Boolean).join(" · ");
+    const more = [doing === "work" && spot && names[spot], error && names.error, pups > 0 && `${names.play} ${pups}`].filter(Boolean).join(" · ");
+    const lines = [codex ? "Codex" : "Claude Code", state, more].filter(Boolean) as string[];
+    ctx.save();
+    ctx.font = 'bold 10px "Malgun Gothic", "Apple SD Gothic Neo", sans-serif';
+    const w = Math.ceil(Math.max(...lines.map((text) => ctx.measureText(text).width))) + 12;
+    const h = lines.length * 12 + 5;
+    const head = GY + Math.round(dog.lane) - 16;
+    const x = Math.round(Math.max(1, Math.min(scene.right - w - 1, dog.x + widthOf(dog.look) / 2 - w / 2)));
+    const y = Math.max(1 - scene.land.extra, head - h - 2);
+    ctx.fillStyle = "#17203bf2";
+    ctx.fillRect(x, y + 1, w, h - 2);
+    ctx.fillRect(x + 1, y, w - 2, h);
+    ctx.fillStyle = codex ? "#8edcff" : "#ffd298";
+    ctx.fillRect(x + 2, y + 3, 2, h - 6);
+    lines.forEach((text, i) => {
+      if (i) ctx.fillStyle = error && i === 2 ? "#ff9a8c" : doing === "wait" && i === 1 ? "#ffd447" : "#f1f5fc";
+      ctx.fillText(text, x + 7, y + 12 + i * 12);
+    });
+    ctx.restore();
   }
 
   private seen = new Map<string, number>();
@@ -272,7 +355,9 @@ export class Dogs {
     const urgency = (dog: Dog) => (dog.session.doing === "wait" || dog.session.error ? 2 : dog.party || dog.queue.length ? 1 : 0);
     dogs.sort((a, b) => urgency(b) - urgency(a));
     for (const dog of dogs) {
-      const { doing, spot, error, codex } = dog.session;
+      const { doing, spot, error, codex, id } = dog.session;
+      // 말풍선 대신 `card`가 나온다.
+      if (id === this.pointed) continue;
       const urgent = doing === "wait" || error;
       const tip = Math.round(dog.x) + 7;
       const head = GY + Math.round(dog.lane) - 16;

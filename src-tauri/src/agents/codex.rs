@@ -1,7 +1,9 @@
 //! Codex: `~/.codex/sessions/Y/M/D/rollout-<시각>-<세션>.jsonl`.
 //! 승인 대기를 알리는 기록은 없다.
 
-use super::{Facts, Reading, Spot, parse_time, shell, valid_id};
+use super::{
+    Fact, Facts, Limits, Reading, Spot, Tokens, Window, files::Program, parse_time, shell, valid_id,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -29,6 +31,8 @@ struct Payload {
     item: Option<Item>,
     /// 어디서 시작했는지. 다른 세션이 부른 세션은 `{"subagent": …}`다.
     source: Option<Value>,
+    info: Option<Value>,
+    rate_limits: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -59,6 +63,36 @@ fn spot(tool: &str) -> Spot {
         "spawn_agent" | "send_input" | "wait_agent" => Spot::Play,
         _ => Spot::Plaza,
     }
+}
+
+/// 입력에는 캐시에서 읽은 것도 들어 있어 뺀다.
+fn total(info: &Value) -> Option<Tokens> {
+    let total = info.get("total_token_usage")?;
+    let count = |name: &str| total.get(name).and_then(Value::as_u64).unwrap_or(0);
+    let cached = count("cached_input_tokens");
+    Some(Tokens {
+        input: count("input_tokens").saturating_sub(cached),
+        output: count("output_tokens"),
+        cached,
+    })
+}
+
+/// 모델 하나에만 걸린 한도가 따로 오기도 한다. 요금제 전체의 한도만 쓴다.
+fn limits(value: &Value, at: i64) -> Option<Limits> {
+    let name = value.get("limit_id").and_then(Value::as_str);
+    if name.is_some_and(|name| name != "codex") {
+        return None;
+    }
+    let windows = ["primary", "secondary"].map(|name| {
+        let window = value.get(name)?;
+        Some(Window {
+            minutes: window.get("window_minutes")?.as_u64()? as u32,
+            used: window.get("used_percent")?.as_f64()?.round() as u32,
+            resets: window.get("resets_at")?.as_i64()? * 1000,
+        })
+    });
+    let any = windows.iter().any(Option::is_some);
+    any.then_some(Limits { at, windows })
 }
 
 /// `exec`에 적힌 자바스크립트가 하는 일. `tools.<이름>(…)`으로 부르는 도구 가운데 읽기가 아닌 첫 일을 고른다.
@@ -123,6 +157,17 @@ pub fn line(bytes: &[u8], reading: &mut Reading, facts: &mut Facts) {
             }
         }
         ("event_msg", "turn_aborted") => reading.drop_turn(),
+        ("event_msg", "token_count") => {
+            if let Some(total) = payload.info.as_ref().and_then(total) {
+                let spent = total.since(reading.total);
+                reading.total = total;
+                if spent != Tokens::default() {
+                    facts.push((at, Fact::Spent(Program::Codex, spent)));
+                }
+            }
+            let limits = payload.rate_limits.and_then(|value| limits(&value, at));
+            facts.extend(limits.map(|limits| (at, Fact::Limits(limits))));
+        }
         ("event_msg", "item_completed") => {
             let Some(item) = payload.item else { return };
             if item.kind.as_deref() == Some("FileChange") {
@@ -200,8 +245,44 @@ pub fn line(bytes: &[u8], reading: &mut Reading, facts: &mut Facts) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Fact, Milestone, hash};
+    use super::super::{Milestone, hash};
     use super::*;
+
+    #[test]
+    fn counts_new_tokens_and_keeps_the_limits() {
+        let count = |input: u64, output: u64| {
+            format!(
+                r#"{{"type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"input_tokens":{input},"cached_input_tokens":60,"output_tokens":{output}}}}},"rate_limits":{{"limit_id":"codex","primary":{{"used_percent":12.4,"window_minutes":300,"resets_at":1790000000}},"secondary":null}}}}}}"#
+            )
+        };
+        let (reading, facts) = run(&[&count(100, 5), &count(100, 5), &count(170, 9)]);
+        let spent = |input, output, cached| {
+            let tokens = Tokens {
+                input,
+                output,
+                cached,
+            };
+            Fact::Spent(Program::Codex, tokens)
+        };
+        let limits = Fact::Limits(Limits {
+            at: 0,
+            windows: [
+                Some(Window {
+                    minutes: 300,
+                    used: 12,
+                    resets: 1_790_000_000_000,
+                }),
+                None,
+            ],
+        });
+        assert_eq!(
+            facts,
+            [spent(40, 5, 60), limits, limits, spent(70, 4, 0), limits]
+        );
+        assert_eq!(reading.total.output, 9);
+        let other = r#"{"type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"limit_id":"codex_other","primary":{"used_percent":1,"window_minutes":300,"resets_at":1}}}}"#;
+        assert!(run(&[other]).1.is_empty());
+    }
 
     fn run(lines: &[&str]) -> (Reading, Vec<Fact>) {
         let (mut reading, mut facts) = (Reading::default(), Vec::new());

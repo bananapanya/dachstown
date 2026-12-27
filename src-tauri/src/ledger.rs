@@ -1,7 +1,8 @@
 //! 점수 장부. 점수와 기록을 읽은 위치를 한 파일에 함께 저장해, 언제 꺼져도 둘이 어긋나지 않는다.
 
 use crate::{
-    agents::{Fact, Facts, Reading, Spot},
+    agents::{Fact, Facts, Limits, Reading, Spot, Tokens, files::Program},
+    clock,
     tongue::t,
 };
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,35 @@ const PATHS: [(Path, Spot, u32); 4] = [
     (Path::Web, Spot::Web, 4),
 ];
 
+/// 하루 동안 한 일. 날짜는 이 컴퓨터의 시간대로 센다.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Day {
+    pub turns: u32,
+    pub tools: BTreeMap<Spot, u32>,
+    pub claude: Tokens,
+    pub codex: Tokens,
+}
+
+/// 끝난 문명 하나.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Civ {
+    /// 언제 시작했는지 모르면 0이다.
+    pub began: i64,
+    pub ended: i64,
+    pub turns: u32,
+    /// 시대가 바뀔 때마다 고른 갈림길.
+    pub paths: Vec<Path>,
+}
+
+/// 서브에이전트의 기록을 어디까지 읽었고 어느 응답까지 토큰을 셌는지.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Pup {
+    pub offset: u64,
+    pub billed: u64,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Ledger {
@@ -72,14 +102,39 @@ pub struct Ledger {
     seen: VecDeque<u64>,
     /// 기록 파일(경로의 해시)마다 읽은 위치.
     pub files: BTreeMap<String, Reading>,
+    pub pups: BTreeMap<String, Pup>,
+    /// `2026-12-27`처럼 적은 날짜마다 한 일.
+    pub days: BTreeMap<String, Day>,
+    /// 날짜별 기록이 없던 때의 일도 `days`에 채워 넣었다.
+    pub daily: bool,
+    /// Codex가 마지막으로 알려 준 사용 한도.
+    pub codex: Option<Limits>,
+    /// 지금 문명이 시작된 시각과 지나온 갈림길.
+    pub began: i64,
+    pub paths: Vec<Path>,
+    /// 끝난 문명들. 기록이 없던 때에 끝난 것은 빠져 있어 `past`보다 적을 수 있다.
+    pub civs: Vec<Civ>,
 }
 
 impl Ledger {
     pub fn new(now: i64) -> Self {
         Self {
             since: now,
+            began: now,
+            daily: true,
             ..Self::default()
         }
+    }
+
+    /// 문명의 기록이 없던 때의 장부에서 아는 만큼 채운다.
+    fn fill_in(mut self) -> Self {
+        if self.began == 0 && self.past == 0 {
+            self.began = self.since;
+        }
+        if self.paths.is_empty() && self.era > 0 {
+            self.paths.push(self.path);
+        }
+        self
     }
 
     /// 시대가 바뀌었으면 지난 시대에 평소보다 많이 한 일로 갈림길을 정한다. 횟수만 견주면
@@ -110,12 +165,19 @@ impl Ledger {
         {
             self.path = best.0;
         }
+        self.paths.push(self.path);
         self.era = era;
         self.marks = self.tools.clone();
     }
 
     /// 세상이 끝나고 구석기로 돌아간다. 쌓은 점수는 그대로 두고 문명만 새로 센다.
-    pub fn restart(&mut self) {
+    pub fn restart(&mut self, now: i64) {
+        self.civs.push(Civ {
+            began: std::mem::replace(&mut self.began, now),
+            ended: now,
+            turns: self.points - self.base,
+            paths: std::mem::take(&mut self.paths),
+        });
         self.base = self.points;
         self.built = self.points;
         self.damage = 0;
@@ -132,14 +194,30 @@ impl Ledger {
             if *at < self.since {
                 continue;
             }
+            let day = || clock::day(*at);
             match fact {
-                Fact::Tool(spot) => *self.tools.entry(*spot).or_default() += 1,
+                Fact::Tool(spot) => {
+                    *self.tools.entry(*spot).or_default() += 1;
+                    let day = self.days.entry(day()).or_default();
+                    *day.tools.entry(*spot).or_default() += 1;
+                }
+                Fact::Spent(program, tokens) => {
+                    let day = self.days.entry(day()).or_default();
+                    match program {
+                        Program::Claude => day.claude.add(*tokens),
+                        Program::Codex => day.codex.add(*tokens),
+                    }
+                }
+                Fact::Limits(limits) if self.codex.is_none_or(|old| old.at <= limits.at) => {
+                    self.codex = Some(*limits);
+                }
                 Fact::Turn(id) if !self.seen.contains(id) => {
                     self.seen.push_back(*id);
                     if self.seen.len() > SEEN {
                         self.seen.pop_front();
                     }
                     self.points += 1;
+                    self.days.entry(day()).or_default().turns += 1;
                     self.damage = self.damage.saturating_sub(1);
                 }
                 _ => {}
@@ -167,7 +245,8 @@ impl Store {
     /// 저장 파일이 깨졌으면 바로 앞 저장본을 쓴다. 둘 다 없거나 깨졌으면 새로 시작한다.
     pub fn load(&mut self, now: i64) -> Ledger {
         let read = |path: &std::path::Path| -> Option<Ledger> {
-            serde_json::from_slice(&fs::read(path).ok()?).ok()
+            let ledger: Ledger = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+            Some(ledger.fill_in())
         };
         if let Some(ledger) = read(&self.path) {
             self.saved = Some(ledger.clone());
@@ -282,6 +361,34 @@ mod tests {
     }
 
     #[test]
+    fn writes_down_what_was_done_each_day() {
+        let mut ledger = Ledger::new(SINCE);
+        let (first, second) = (SINCE + 1_000, SINCE + 2 * 86_400_000);
+        let tokens = Tokens {
+            input: 10,
+            output: 2,
+            cached: 500,
+        };
+        ledger.count(&vec![
+            (0, Fact::Tool(Spot::Run)),
+            (first, Fact::Tool(Spot::Edit)),
+            (first, Fact::Spent(Program::Claude, tokens)),
+            (first, Fact::Spent(Program::Codex, tokens)),
+            (first, Fact::Turn(1)),
+            (second, Fact::Spent(Program::Claude, tokens)),
+            (second, Fact::Spent(Program::Claude, tokens)),
+            // 이어받은 세션이 베껴 온 턴.
+            (second, Fact::Turn(1)),
+        ]);
+        assert_eq!(ledger.days.len(), 2);
+        let day = &ledger.days[&clock::day(first)];
+        assert_eq!((day.turns, day.tools[&Spot::Edit]), (1, 1));
+        assert_eq!((day.claude, day.codex), (tokens, tokens));
+        let day = &ledger.days[&clock::day(second)];
+        assert_eq!((day.turns, day.claude.cached), (0, 1_000));
+    }
+
+    #[test]
     fn repairs_before_building() {
         let mut ledger = Ledger {
             points: 10,
@@ -340,7 +447,14 @@ mod tests {
             doom: Some(1),
             ..Ledger::default()
         };
-        ledger.restart();
+        ledger.began = 5;
+        ledger.paths = vec![Path::Edit, Path::Web];
+        ledger.restart(9);
+        assert_eq!(ledger.civs.len(), 1);
+        let civ = &ledger.civs[0];
+        assert_eq!((civ.began, civ.ended, civ.turns), (5, 9, 2_100));
+        assert_eq!(civ.paths, [Path::Edit, Path::Web]);
+        assert_eq!((ledger.began, ledger.paths.len()), (9, 0));
         assert_eq!(
             (ledger.points, ledger.base, ledger.built),
             (2_100, 2_100, 2_100)

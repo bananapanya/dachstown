@@ -10,6 +10,8 @@ export type Session = {
   doing: "work" | "think" | "wait" | "idle";
   spot: Place | null;
   error: boolean;
+  /** 지금처럼 일하거나, 기다리거나, 쉬기 시작한 시각. */
+  since?: number;
   pups: number;
   /** 오래 쉬어 집에 들어갔다. 상태판에서만 센다. */
   away?: boolean;

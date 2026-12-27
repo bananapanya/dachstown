@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agents;
+mod alert;
+mod clock;
 mod disaster;
 mod frame;
 mod fullscreen;
@@ -9,6 +11,8 @@ mod ledger;
 mod monitors;
 mod options;
 mod pc;
+mod photo;
+mod pointer;
 mod startup;
 mod themes;
 mod tongue;
@@ -26,7 +30,7 @@ use std::{
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, WindowEvent};
-use town::{Town, View};
+use town::{Report, Town, View};
 use updates::Updates;
 
 /// 띠 높이(도트). 화면 쪽 `art.ts`의 `H`와 같아야 한다.
@@ -37,6 +41,10 @@ struct Shared {
     options: Mutex<Options>,
     /// 마지막으로 보낸 모습. 화면이 뒤늦게 준비돼도 여기서 받아 간다.
     view: Mutex<Option<View>>,
+    /// 기록 창이 열려 있는 동안 마지막으로 보낸 기록.
+    report: Mutex<Option<Report>>,
+    /// 닥스가 나와 있는 띠의 자리. 띠가 안 보이거나 볼 닥스가 없으면 비어 있다.
+    strip: Mutex<Option<pointer::Area>>,
     /// 메뉴를 고르면 다음 1초를 기다리지 않고 반영한다.
     wake: Condvar,
     data: PathBuf,
@@ -45,6 +53,28 @@ struct Shared {
 #[tauri::command]
 fn ready(shared: tauri::State<Shared>) -> Option<View> {
     shared.view.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn records(shared: tauri::State<Shared>) -> Option<Report> {
+    shared.report.lock().unwrap().clone()
+}
+
+/// 화면이 그린 마을 사진(PNG)을 받아 저장한다.
+#[tauri::command(async)]
+fn photo(app: AppHandle, request: tauri::ipc::Request) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else {
+        return Err("PNG가 아닙니다".into());
+    };
+    let pictures = app
+        .path()
+        .picture_dir()
+        .map_err(|error| error.to_string())?;
+    let saved = photo::save(&pictures, png).and_then(|path| photo::reveal(&path));
+    saved.map_err(|error| {
+        eprintln!("사진을 저장하지 못했습니다: {error}");
+        error.to_string()
+    })
 }
 
 /// 1도트의 물리 픽셀 수. 배율만 보면 배율이 낮은 4K에서 띠가 얇아져, 화면 높이로도 재서 큰 쪽을 쓴다.
@@ -162,19 +192,37 @@ fn watch(app: &AppHandle, mut town: Town) {
         });
 
         let view = town.view(&options, visible, dot);
+        *shared.strip.lock().unwrap() = screen
+            .zip(last)
+            .filter(|_| visible && !windowed && !view.dogs.is_empty())
+            .map(|(screen, (at, size))| pointer::Area::new(screen, at, size));
         let mut sent = shared.view.lock().unwrap();
         if sent.as_ref() != Some(&view) {
             let _ = app.emit("town", &view);
             *sent = Some(view);
         }
         drop(sent);
+        if app.get_webview_window(frame::RECORDS).is_some() {
+            let report = town.report(&options);
+            let mut sent = shared.report.lock().unwrap();
+            if sent.as_ref() != Some(&report) {
+                let _ = app.emit_to(frame::RECORDS, "records", &report);
+                *sent = Some(report);
+            }
+        }
 
         if options.auto_update {
             updates::tick(app, || town.quiet());
         }
         let menu = app.state::<Updates>().menu();
         let call = (town.waiting() > 0, menu.badge.is_some());
+        if let Some(count) = town.call(town::now()).filter(|_| options.alert) {
+            alert::waiting(count);
+        }
         if call != called {
+            if called.0 && !call.0 {
+                alert::clear();
+            }
             called = call;
             tray::call(app, call.0, call.1);
         }
@@ -198,7 +246,7 @@ fn watch(app: &AppHandle, mut town: Town) {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![ready])
+        .invoke_handler(tauri::generate_handler![ready, records, photo])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -223,6 +271,8 @@ fn main() {
             app.manage(Shared {
                 options: Mutex::new(options),
                 view: Mutex::new(None),
+                report: Mutex::new(None),
+                strip: Mutex::new(None),
                 wake: Condvar::new(),
                 data,
             });
@@ -232,6 +282,8 @@ fn main() {
             frame::open(app.handle(), &options, &shared.data)?;
 
             let app = app.handle().clone();
+            let follower = app.clone();
+            std::thread::spawn(move || pointer::watch(&follower));
             std::thread::spawn(move || watch(&app, town));
             Ok(())
         })

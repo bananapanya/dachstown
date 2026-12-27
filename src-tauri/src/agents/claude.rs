@@ -1,6 +1,9 @@
 //! Claude Code: `~/.claude/sessions/<pid>.json`과 `~/.claude/projects/*/<세션>.jsonl`.
 
-use super::{Facts, Reading, Spot, parse_time, shell, valid_id};
+use super::{
+    Fact, Facts, Limits, Reading, Spot, Tokens, Window, files::Program, hash, parse_time, shell,
+    valid_id,
+};
 use serde::{
     Deserialize, Deserializer,
     de::{IgnoredAny, SeqAccess, Visitor},
@@ -46,6 +49,18 @@ struct Message<'a> {
     stop_reason: Option<String>,
     #[serde(borrow, default)]
     content: Content<'a>,
+    // 모양이 달라져도 줄 전체를 잃지 않게 펼치지 않고 둔다.
+    #[serde(borrow)]
+    usage: Option<&'a RawValue>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Usage {
+    input_tokens: u64,
+    output_tokens: u64,
+    cache_creation_input_tokens: u64,
+    cache_read_input_tokens: u64,
 }
 
 /// 글은 사용자가 쓴 것인지만 남기고 버린다.
@@ -186,10 +201,26 @@ pub fn line(bytes: &[u8], reading: &mut Reading, facts: &mut Facts) {
     let Ok(line) = serde_json::from_slice::<Line>(bytes) else {
         return;
     };
-    let Some(message) = line.message.filter(|_| !line.is_sidechain) else {
-        return;
-    };
+    let Some(message) = line.message else { return };
     let at = line.timestamp.as_deref().and_then(parse_time).unwrap_or(0);
+    let usage = message
+        .usage
+        .and_then(|raw| serde_json::from_str::<Usage>(raw.get()).ok());
+    if let (Some(id), Some(usage)) = (message.id.as_deref().map(hash), usage)
+        && id != reading.billed
+    {
+        reading.billed = id;
+        let tokens = Tokens {
+            input: usage.input_tokens + usage.cache_creation_input_tokens,
+            output: usage.output_tokens,
+            cached: usage.cache_read_input_tokens,
+        };
+        facts.push((at, Fact::Spent(Program::Claude, tokens)));
+    }
+    // 서브에이전트의 기록은 토큰만 센다.
+    if line.is_sidechain {
+        return;
+    }
     match line.kind.as_deref() {
         Some("assistant") => {
             reading.open = true;
@@ -255,10 +286,88 @@ pub fn line(bytes: &[u8], reading: &mut Reading, facts: &mut Facts) {
     }
 }
 
+/// Claude Code가 마지막으로 확인해 `.claude.json`에 적어 둔 사용 한도. 같은 파일에 있는 계정 정보는 읽지 않는다.
+pub fn limits(bytes: &[u8]) -> Option<Limits> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Config {
+        cached_usage_utilization: Cache,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Cache {
+        fetched_at_ms: i64,
+        utilization: Windows,
+    }
+    #[derive(Deserialize)]
+    struct Windows {
+        five_hour: Option<Used>,
+        seven_day: Option<Used>,
+    }
+    #[derive(Deserialize)]
+    struct Used {
+        utilization: Option<f64>,
+        resets_at: Option<String>,
+    }
+    let cache = serde_json::from_slice::<Config>(bytes)
+        .ok()?
+        .cached_usage_utilization;
+    let window = |minutes, used: Option<Used>| {
+        let used = used?;
+        let resets = used.resets_at?.replace("+00:00", "Z");
+        Some(Window {
+            minutes,
+            used: used.utilization?.round() as u32,
+            resets: parse_time(&resets)?,
+        })
+    };
+    let windows = [
+        window(300, cache.utilization.five_hour),
+        window(10_080, cache.utilization.seven_day),
+    ];
+    windows.iter().any(Option::is_some).then_some(Limits {
+        at: cache.fetched_at_ms,
+        windows,
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::super::Fact;
     use super::*;
+
+    #[test]
+    fn counts_the_tokens_of_a_response_once() {
+        let part = |side: bool| {
+            format!(
+                r#"{{"type":"assistant","isSidechain":{side},"message":{{"id":"m9","content":[],"usage":{{"input_tokens":3,"cache_creation_input_tokens":40,"cache_read_input_tokens":900,"output_tokens":5}}}}}}"#
+            )
+        };
+        let spent = Fact::Spent(
+            Program::Claude,
+            Tokens {
+                input: 43,
+                output: 5,
+                cached: 900,
+            },
+        );
+        for side in [false, true] {
+            let mut reading = Reading::default();
+            assert_eq!(run(&mut reading, &[&part(side), &part(side)]), [spent]);
+            assert_eq!(reading.open, !side);
+        }
+    }
+
+    #[test]
+    fn reads_only_the_limits_from_the_settings() {
+        let text = br#"{"oauthAccount":{"x":1},"cachedUsageUtilization":{"fetchedAtMs":7,"utilization":{
+            "five_hour":null,"seven_day":{"utilization":41.6,"resets_at":"2026-12-31T05:00:00.123456+00:00"}}}}"#;
+        let limits = limits(text).unwrap();
+        assert_eq!((limits.at, limits.windows[0]), (7, None));
+        let week = limits.windows[1].unwrap();
+        assert_eq!((week.minutes, week.used), (10_080, 42));
+        assert_eq!(Some(week.resets), parse_time("2026-12-31T05:00:00.123Z"));
+        assert!(super::limits(b"{}").is_none());
+    }
 
     fn run(reading: &mut Reading, lines: &[&str]) -> Vec<Fact> {
         let mut facts = Vec::new();
