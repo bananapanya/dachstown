@@ -15,6 +15,11 @@ export type Session = {
   pups: number;
   /** 오래 쉬어 집에 들어갔다. 상태판에서만 센다. */
   away?: boolean;
+  /** 프로그램에 보이는 세션 이름과 프로젝트 이름. 모르면 없다. */
+  name?: string | null;
+  project?: string | null;
+  /** 승인을 기다리고 있고, 누르면 그 세션을 열 수 있다. */
+  opens?: boolean;
 };
 export type Disaster = { kind: "fire" | "hurricane"; id: number; level: number; phase: "active" | "resolved" | "expired" };
 /** 0~3단계. `now`는 CPU %, 메모리 %, GPU %, 초당 받은 양과 보낸 양(0.1MB)이다. */

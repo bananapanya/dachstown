@@ -1,8 +1,8 @@
 //! Claude Code: `~/.claude/sessions/<pid>.json`과 `~/.claude/projects/*/<세션>.jsonl`.
 
 use super::{
-    Fact, Facts, Limits, Reading, Spot, Tokens, Window, files::Program, hash, parse_time, shell,
-    valid_id,
+    Fact, Facts, Limits, Reading, Spot, Tokens, Window, files::Program, hash, parse_time, project,
+    shell, title, valid_id,
 };
 use serde::{
     Deserialize, Deserializer,
@@ -20,6 +20,51 @@ pub struct Session {
     pub started_at: Option<i64>,
     /// `busy`, `idle`, `waiting`. 옛 버전은 쓰지 않는다.
     pub status: Option<String>,
+    // 아래는 없거나 모양이 달라져도 세션을 잃지 않게 읽는다.
+    #[serde(default, deserialize_with = "text")]
+    name: Option<String>,
+    #[serde(default, deserialize_with = "text")]
+    cwd: Option<String>,
+    /// 세션이 도는 곳. `claude-desktop`, `claude-vscode`, `cli` 등.
+    #[serde(default, deserialize_with = "text")]
+    entrypoint: Option<String>,
+    /// Claude 앱이 이 세션을 부르는 이름. `local_<UUID>`.
+    #[serde(default, deserialize_with = "text")]
+    host_session_id: Option<String>,
+}
+
+fn text<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::String(text) => Some(text),
+        _ => None,
+    })
+}
+
+impl Session {
+    pub fn name(&self) -> Option<String> {
+        title(self.name.as_deref()?)
+    }
+
+    pub fn project(&self) -> Option<String> {
+        project(self.cwd.as_deref()?)
+    }
+
+    /// 이 세션을 여는 주소. 터미널에서 도는 세션은 여는 방법이 없다.
+    pub fn link(&self) -> Option<String> {
+        match self.entrypoint.as_deref()? {
+            // Claude 앱이 세션 목록에서 알려 주는 주소다. 문서에는 없어 바뀔 수 있다.
+            "claude-desktop" => {
+                let id = self.host_session_id.as_deref()?.strip_prefix("local_")?;
+                valid_id(id).then(|| format!("claude://claude.ai/epitaxy/local_{id}"))
+            }
+            // https://code.claude.com/docs/en/vs-code-settings#launch-a-vs-code-tab-from-other-tools
+            "claude-vscode" => Some(format!(
+                "vscode://anthropic.claude-code/open?session={}",
+                self.session_id
+            )),
+            _ => None,
+        }
+    }
 }
 
 pub fn session(bytes: &[u8]) -> Option<Session> {
@@ -480,5 +525,32 @@ mod tests {
         let now = br#"{"pid":7,"sessionId":"fb0e2867","cwd":"e:\\Work","startedAt":1,"status":"waiting"}"#;
         assert_eq!(session(now).unwrap().status.as_deref(), Some("waiting"));
         assert!(session(br#"{"pid":1,"sessionId":"../x"}"#).is_none());
+    }
+
+    #[test]
+    fn names_a_session_and_finds_its_door() {
+        let read = |more: &str| {
+            session(format!(r#"{{"pid":1,"sessionId":"s-1",{more}}}"#).as_bytes()).unwrap()
+        };
+        let app = read(
+            r#""name":"알림 기능","cwd":"/w/town","entrypoint":"claude-desktop","hostSessionId":"local_a-1""#,
+        );
+        assert_eq!(app.name().as_deref(), Some("알림 기능"));
+        assert_eq!(app.project().as_deref(), Some("town"));
+        let door = "claude://claude.ai/epitaxy/local_a-1";
+        assert_eq!(app.link().as_deref(), Some(door));
+        let code = read(r#""entrypoint":"claude-vscode""#);
+        let door = "vscode://anthropic.claude-code/open?session=s-1";
+        assert_eq!(code.link().as_deref(), Some(door));
+        // 터미널, 옛 버전, 주소를 벗어나는 ID, 모양이 달라진 값.
+        for more in [
+            r#""entrypoint":"cli""#,
+            r#""status":"idle""#,
+            r#""entrypoint":"claude-desktop","hostSessionId":"local_a/../b?c""#,
+            r#""entrypoint":"claude-desktop","hostSessionId":7,"name":{"a":1},"cwd":[]"#,
+        ] {
+            let session = read(more);
+            assert_eq!((session.link(), session.name()), (None, None), "{more}");
+        }
     }
 }

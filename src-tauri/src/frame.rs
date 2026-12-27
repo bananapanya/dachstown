@@ -50,6 +50,8 @@ fn open_strip(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .skip_taskbar(true)
         .focusable(false)
         .focused(false)
+        // 포커스를 받지 않는 창이라 이것이 없으면 닥스를 눌러도 모른다.
+        .accept_first_mouse(true)
         .visible(false)
         .build()?;
     strip.set_ignore_cursor_events(true)?;

@@ -1,5 +1,6 @@
 //! Claude Code와 Codex가 남기는 파일을 읽어 마을이 쓰는 사실만 뽑는다.
-//! 기록은 읽기만 하고, 프롬프트·코드·명령·폴더 이름은 자료형에 담지 않는다.
+//! 기록은 읽기만 하고, 프롬프트·코드·명령은 자료형에 담지 않는다. 세션과 프로젝트의 이름은 화면에 보여
+//! 주기만 하고 저장하지 않는다.
 //! 파일 형식 해석은 DachsTerm의 `crates/agent-monitor`(Apache-2.0)를 줄여 옮겼다.
 
 pub mod claude;
@@ -187,6 +188,28 @@ pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
+/// 말풍선에 다 들어가지 않는 긴 이름은 여기서 자른다.
+const NAME: usize = 80;
+
+/// 화면에 한 줄로 적을 이름. 빈 이름은 없는 것으로 친다.
+fn title(name: &str) -> Option<String> {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!name.is_empty()).then(|| name.chars().take(NAME).collect())
+}
+
+/// 작업 폴더로 짐작한 프로젝트 이름. Claude Code가 만든 작업 트리면 원래 저장소의 이름이다.
+fn project(folder: &str) -> Option<String> {
+    let parts: Vec<&str> = folder
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty())
+        .collect();
+    let end = parts
+        .windows(2)
+        .position(|pair| pair == [".claude", "worktrees"])
+        .unwrap_or(parts.len());
+    title(parts[..end].last()?)
+}
+
 /// `2026-12-03T12:34:56.789Z`를 밀리초로. 기록은 언제나 UTC로 쓴다.
 pub fn parse_time(text: &str) -> Option<i64> {
     let b = text.as_bytes();
@@ -228,6 +251,18 @@ mod tests {
         assert_eq!(parse_time("2026-12-03T12:34:56Z"), Some(1_796_301_296_000));
         assert_eq!(parse_time("2026-12-03 12:34:56"), None);
         assert_eq!(parse_time("한글이 섞인 이상한 시각 값Z"), None);
+    }
+
+    #[test]
+    fn names_the_project_after_its_folder() {
+        let named = |folder| project(folder);
+        assert_eq!(named("/Users/me/Work/town/").as_deref(), Some("town"));
+        assert_eq!(named(r"C:\Work\my town").as_deref(), Some("my town"));
+        let tree = "/Users/me/town/.claude/worktrees/brave-fox";
+        assert_eq!(named(tree).as_deref(), Some("town"));
+        assert_eq!(named("/"), None);
+        assert_eq!(title(" 알림\n 기능 ").as_deref(), Some("알림 기능"));
+        assert_eq!(title(&"가".repeat(200)).unwrap().chars().count(), NAME);
     }
 
     #[test]

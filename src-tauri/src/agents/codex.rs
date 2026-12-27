@@ -2,10 +2,12 @@
 //! 승인 대기를 알리는 기록은 없다.
 
 use super::{
-    Fact, Facts, Limits, Reading, Spot, Tokens, Window, files::Program, parse_time, shell, valid_id,
+    Fact, Facts, Limits, Reading, Spot, Tokens, Window, files::Program, parse_time, project, shell,
+    title, valid_id,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 #[derive(Deserialize)]
 struct Line {
@@ -45,6 +47,33 @@ struct Item {
     command: Option<Value>,
     exit_code: Option<Value>,
     aggregated_output: Option<Value>,
+}
+
+/// `session_index.jsonl`에 적힌 세션들의 이름. 이름을 바꾸면 아래에 다시 적힌다.
+pub fn names(index: &str) -> HashMap<String, String> {
+    #[derive(Deserialize)]
+    struct Entry {
+        id: String,
+        thread_name: String,
+    }
+    index
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Entry>(line).ok())
+        .filter_map(|entry| Some((entry.id, title(&entry.thread_name)?)))
+        .collect()
+}
+
+/// 기록 첫 줄의 `session_meta`에 적힌 작업 폴더로 안 프로젝트 이름.
+pub fn project_of(line: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct First {
+        payload: Meta,
+    }
+    #[derive(Deserialize)]
+    struct Meta {
+        cwd: String,
+    }
+    project(&serde_json::from_str::<First>(line).ok()?.payload.cwd)
 }
 
 /// `rollout-<시각>-<UUID>.jsonl`에서 세션 ID.

@@ -44,6 +44,7 @@ const labels = {
     wait: "승인 대기",
     idle: "쉬는 중",
     error: "오류",
+    open: "누르면 열기",
     read: "읽기",
     edit: "편집",
     run: "명령",
@@ -57,6 +58,7 @@ const labels = {
     wait: "Waiting for approval",
     idle: "Resting",
     error: "Error",
+    open: "Click to open",
     read: "Reading",
     edit: "Editing",
     run: "Running commands",
@@ -75,10 +77,20 @@ function lasted(ms: number) {
   return minutes ? t(`${m}분`, `${m}m`) : t("방금", "just now");
 }
 
+/** 폭을 넘는 글은 끝을 줄인다. */
+function fit(ctx: CanvasRenderingContext2D, text: string, width: number) {
+  if (ctx.measureText(text).width <= width) return text;
+  const letters = [...text];
+  while (letters.length && ctx.measureText(letters.join("") + "…").width > width) letters.pop();
+  return letters.join("").trimEnd() + "…";
+}
+
 const HATS = ["blue", "red", "yellow", "green", "purple", "white"];
 /** 도구가 빠르게 바뀌어도 이보다 자주 옮겨 다니지 않는다. */
 const SETTLE = 6000;
 const NAP = 25_000;
+/** 마우스를 올렸을 때 나오는 글의 폭(도트). */
+const CARD = 240;
 /** 쉬는 닥스가 많아도 한 번에 이만큼만 말한다. */
 const CHATTER = 2;
 const enum Pose {
@@ -150,18 +162,29 @@ export class Dogs {
     return changed;
   }
 
-  /** 마우스를 올린 닥스의 세션이 무엇을 얼마나 하고 있는지 적는다. */
+  /** 누르면 열 수 있는 닥스에 마우스가 올라와 있으면 그 세션. */
+  get door(): string | null {
+    const dog = this.list.find((d) => d.session.id === this.pointed && !d.gone);
+    return dog?.session.opens ? dog.session.id : null;
+  }
+
+  /** 마우스를 올린 닥스가 어느 세션이고 무엇을 얼마나 하고 있는지 적는다. */
   card(ctx: CanvasRenderingContext2D, scene: Scene) {
     const dog = this.list.find((d) => d.session.id === this.pointed && !d.gone);
     if (!dog) return;
-    const { doing, spot, error, codex, pups, since } = dog.session;
+    const { doing, spot, error, codex, pups, since, name, project, opens } = dog.session;
     const names = t(labels.korean, labels.english);
-    const state = [names[doing], since && lasted(Date.now() - since)].filter(Boolean).join(" · ");
-    const more = [doing === "work" && spot && names[spot], error && names.error, pups > 0 && `${names.play} ${pups}`].filter(Boolean).join(" · ");
-    const lines = [codex ? "Codex" : "Claude Code", state, more].filter(Boolean) as string[];
+    const join = (...parts: unknown[]) => parts.filter(Boolean).join(" · ");
+    const more = join(opens && names.open, doing === "work" && spot && names[spot], error && names.error, pups > 0 && `${names.play} ${pups}`);
+    const rows: [string, string][] = [
+      [join(project, name), codex ? "#8edcff" : "#ffd298"],
+      [join(codex ? "Codex" : "Claude Code", names[doing], since && lasted(Date.now() - since)), doing === "wait" ? "#ffd447" : "#f1f5fc"],
+      [more, error ? "#ff9a8c" : "#f1f5fc"],
+    ];
     ctx.save();
     ctx.font = 'bold 10px "Malgun Gothic", "Apple SD Gothic Neo", sans-serif';
-    const w = Math.ceil(Math.max(...lines.map((text) => ctx.measureText(text).width))) + 12;
+    const lines = rows.filter(([text]) => text).map(([text, color]) => [fit(ctx, text, Math.min(CARD, scene.right - 14)), color]);
+    const w = Math.ceil(Math.max(...lines.map(([text]) => ctx.measureText(text).width))) + 12;
     const h = lines.length * 12 + 5;
     const head = GY + Math.round(dog.lane) - 16;
     const x = Math.round(Math.max(1, Math.min(scene.right - w - 1, dog.x + widthOf(dog.look) / 2 - w / 2)));
@@ -171,8 +194,8 @@ export class Dogs {
     ctx.fillRect(x + 1, y, w - 2, h);
     ctx.fillStyle = codex ? "#8edcff" : "#ffd298";
     ctx.fillRect(x + 2, y + 3, 2, h - 6);
-    lines.forEach((text, i) => {
-      if (i) ctx.fillStyle = error && i === 2 ? "#ff9a8c" : doing === "wait" && i === 1 ? "#ffd447" : "#f1f5fc";
+    lines.forEach(([text, color], i) => {
+      ctx.fillStyle = color;
       ctx.fillText(text, x + 7, y + 12 + i * 12);
     });
     ctx.restore();

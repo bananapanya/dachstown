@@ -354,6 +354,7 @@ function frame() {
   life.floor(ctx, scene);
   // 충돌 뒤에는 폐허와 먼지층만 그린다. 통신량과 상관없이 모든 운항을 중단한다.
   if (scene.over) {
+    aim(null);
     ctx.drawImage(land.front, 0, 0);
     ctx.drawImage(land.canopy, 0, 0);
     doom.draw(ctx, land, now);
@@ -386,6 +387,7 @@ function frame() {
   dogs.draw(ctx, hero, scene, effects);
   if (!doom.busy(now) && !hazards.active) dogs.bubbles(ctx, scene, greeting(event, now), effects);
   dogs.point(pointer);
+  aim(dogs.door);
   if (!posing) dogs.card(ctx, scene);
   ctx.restore();
   statusBoard();
@@ -565,6 +567,20 @@ function point(at: [number, number] | null) {
   const dot = box.width / canvas.width;
   pointer = at && { x: (at[0] - box.left) / dot, y: (at[1] - box.top) / dot - land.extra };
   if (dogs.point(pointer)) schedule(0);
+  aim(dogs.door);
+}
+
+/** 앱의 명령(`door.rs`). 브라우저 미리보기에는 열 세션이 없다. */
+let tell: ((command: "aim" | "visit", args: { id: string | null }) => Promise<unknown>) | undefined;
+let aimed: string | null = null;
+
+/** 누르면 열리는 닥스 위에서만 클릭을 받는다. 그동안은 창도 끌리지 않는다. */
+function aim(id: string | null) {
+  if (id === aimed) return;
+  aimed = id;
+  canvas.style.cursor = id ? "pointer" : "";
+  canvas.toggleAttribute("data-tauri-drag-region", !id);
+  void tell?.("aim", { id });
 }
 
 /** 지금 마을을 PNG로 만든다. 한 번에 그리고 되돌려 화면에는 티가 나지 않는다. */
@@ -613,6 +629,7 @@ function schedule(wait?: number) {
 // 띠에는 마우스가 닿지 않아 `pointer.rs`가 대신 알려 준다.
 canvas.addEventListener("pointermove", (event) => point([event.clientX, event.clientY]));
 canvas.addEventListener("pointerleave", () => point(null));
+canvas.addEventListener("click", () => aimed && void tell?.("visit", { id: aimed }));
 
 window.addEventListener("resize", () => {
   layout();
@@ -625,6 +642,7 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
 } else {
   const { invoke } = await import("@tauri-apps/api/core");
   const { listen } = await import("@tauri-apps/api/event");
+  tell = invoke;
   await listen<View>("town", (event) => receive(event.payload));
   await listen<[number, number] | null>("pointer", (event) => point(event.payload));
   await listen("photo", async () => {

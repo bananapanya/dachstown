@@ -45,8 +45,8 @@ function show({ english, mac, key }: Welcome, close: () => void) {
         [tray],
         mac ? t("메뉴는 위쪽 메뉴 막대에", "The menu is up in the menu bar") : t("메뉴는 작업 표시줄 오른쪽에", "The menu is by the clock"),
         mac
-          ? t("마을은 눌러도 반응하지 않습니다. 위치나 알림을 바꿀 때, 앱을 끌 때 이 아이콘을 누르세요.", "The town ignores clicks. Click this icon to move it, change notifications or quit.")
-          : t("마을은 눌러도 반응하지 않습니다. 설정을 바꾸거나 앱을 끌 때 이 아이콘을 누르세요. 안 보이면 ^ 안에 있습니다.", "The town ignores clicks. Click this icon for settings or to quit. If it's missing, look under ^."),
+          ? t("설정은 마을이 아니라 여기에 있습니다. 위치나 알림을 바꿀 때, 앱을 끌 때 이 아이콘을 누르세요.", "Settings aren't in the town. Click this icon to move it, change notifications or quit.")
+          : t("설정은 마을이 아니라 여기에 있습니다. 바꾸거나 앱을 끌 때 이 아이콘을 누르세요. 안 보이면 ^ 안에 있습니다.", "Settings aren't in the town. Click this icon to change them or to quit. If it's missing, look under ^."),
         "picture sky",
       ),
       ...(key

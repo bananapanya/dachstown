@@ -6,6 +6,7 @@
  * 콘솔에서 `demo({ points: 201 })`로 바꿀 수 있다. 배포본에는 들어가지 않는다.
  */
 import type { Notice, Path, Place, Session, View } from "./state";
+import { speak, t } from "./tongue";
 
 export function start(receive: (view: View) => void) {
   const query = new URLSearchParams(location.search);
@@ -14,9 +15,11 @@ export function start(receive: (view: View) => void) {
   const level = number("disaster");
   const dogs = (query.get("dogs") ?? "work:edit,work:run,think").split(",").filter(Boolean);
   const kind = query.get("scene") === "hurricane" ? "hurricane" : "fire";
+  const english = !(query.get("lang") ?? navigator.language).startsWith("ko");
+  speak(english);
   let view: View = {
     visible: true,
-    english: !(query.get("lang") ?? navigator.language).startsWith("ko"),
+    english,
     dot: number("dot", Math.round(2 * devicePixelRatio)),
     points,
     built: points,
@@ -34,6 +37,9 @@ export function start(receive: (view: View) => void) {
         error: query.has("error") && i === 0,
         since: Date.now() - [200_000, 45_000, 9_000_000][i % 3],
         pups: i === 0 ? number("pups", 2) : 0,
+        project: ["dachstown", "bananapanya.com", "dachsrun"][i % 3],
+        name: [t("알림 및 단축키 기능", "Alerts and shortcuts"), t("소개 페이지 문구 다듬기", "Polish the landing page"), null][i % 3],
+        opens: doing === "wait" && i % 2 === 0,
       };
     }),
     event: level ? { kind, id: 1, level, phase: "active" } : null,

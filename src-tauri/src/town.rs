@@ -14,7 +14,7 @@ use crate::{
     themes::{self, Theme},
     tongue::{self, t},
 };
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -69,9 +69,18 @@ pub struct Dog {
     /// 오래 쉬어 집에 들어갔다. 상태판에서만 센다.
     pub away: bool,
     pub notices: Vec<Notice>,
+    pub name: Option<String>,
+    pub project: Option<String>,
+    /// 승인을 기다리는 세션을 여는 주소. 화면에는 열 수 있는지만 알린다.
+    #[serde(rename = "opens", serialize_with = "whether")]
+    pub link: Option<String>,
     /// 턴을 마지막으로 제대로 끝낸 시각.
     #[serde(skip)]
     ended: i64,
+}
+
+fn whether<S: Serializer>(link: &Option<String>, to: S) -> Result<S::Ok, S::Error> {
+    to.serialize_bool(link.is_some())
 }
 
 /// 오래 걸린 작업을 끝낸 세션.
@@ -543,6 +552,9 @@ fn dog(live: &Live, ledger: &Ledger, since: i64) -> Dog {
             .filter(|n| n.at >= since)
             .cloned()
             .collect(),
+        name: live.name.clone(),
+        project: live.project.clone(),
+        link: live.link.clone().filter(|_| live.status == Status::Waiting),
         ended: reading.ended,
     }
 }
@@ -601,7 +613,23 @@ mod tests {
             record: None,
             touched: None,
             pups: 0,
+            name: Some("알림".into()),
+            project: Some("town".into()),
+            link: Some("claude://x".into()),
         };
+        let seen = |live: &Live| serde_json::to_value(dog(live, &Ledger::default(), 0)).unwrap();
+        let shown = seen(&waiting);
+        assert_eq!(
+            (&shown["name"], &shown["opens"]),
+            (&"알림".into(), &true.into())
+        );
+        assert!(!shown.to_string().contains("claude://"));
+        // 승인을 기다리지 않는 세션은 눌러도 열지 않는다.
+        let resting = Live {
+            status: Status::Idle,
+            ..waiting.clone()
+        };
+        assert_eq!(seen(&resting)["opens"], false);
         town.dogs = vec![dog(&waiting, &town.ledger, 0); 12];
         assert_eq!(town.waiting(), 12);
         assert!(!town.quiet());
@@ -627,6 +655,9 @@ mod tests {
             record: None,
             touched: Some(SystemTime::now() - Duration::from_secs(hours * 3600 + 60)),
             pups: 0,
+            name: None,
+            project: None,
+            link: None,
         };
         let ledger = Ledger::default();
         let away = |live: &[Live]| {
@@ -715,6 +746,9 @@ mod tests {
             pups: 0,
             away: false,
             notices: Vec::new(),
+            name: None,
+            project: None,
+            link: None,
             ended: 0,
         };
         town.dogs = vec![waiting("a", 0), waiting("b", 8_000)];
@@ -751,6 +785,9 @@ mod tests {
                 pups: 0,
                 away: false,
                 notices: Vec::new(),
+                name: None,
+                project: None,
+                link: None,
                 ended: ended * 60_000,
             }];
             town.go_on(&before, at);

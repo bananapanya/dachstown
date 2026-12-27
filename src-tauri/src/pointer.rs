@@ -1,7 +1,8 @@
 //! 띠는 클릭을 통과시키느라 마우스가 올라와도 모른다. 마우스가 띠 위에 있는 동안만 자리를 화면에 알려
-//! 준다. 클릭은 그대로 뒤의 창으로 간다. 보통 창은 화면이 스스로 안다(`main.ts`).
+//! 준다. 클릭은 열 수 있는 닥스 위가 아니면 그대로 뒤의 창으로 간다(`door.rs`). 보통 창은 화면이 스스로
+//! 안다(`main.ts`).
 
-use crate::{Shared, frame, monitors::Screen};
+use crate::{Shared, door, frame, monitors::Screen};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
 
@@ -53,6 +54,10 @@ pub fn watch(app: &AppHandle) {
         let now = area.and_then(|area| area.inside(os::cursor()?));
         if now != last {
             let _ = app.emit_to(frame::STRIP, "pointer", now);
+            // 화면이 멈췄더라도 띠가 클릭을 계속 가로막지 않게 한다.
+            if now.is_none() {
+                door::catch(app, false);
+            }
             last = now;
         }
         std::thread::sleep(if area.is_some() { FOLLOW } else { REST });

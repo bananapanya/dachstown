@@ -36,6 +36,11 @@ pub struct Live {
     pub touched: Option<SystemTime>,
     /// 방금까지 기록이 늘어난 서브에이전트 수.
     pub pups: u32,
+    /// 프로그램에 보이는 세션 이름.
+    pub name: Option<String>,
+    pub project: Option<String>,
+    /// 이 세션을 여는 주소.
+    pub link: Option<String>,
 }
 
 /// 서브에이전트에는 살아 있다는 표시가 없어 최근에 기록이 늘었는지로 본다.
@@ -50,6 +55,10 @@ pub struct Folders {
     settings: PathBuf,
     /// 세션 ID로 찾은 기록 파일. 세션의 기록은 한자리에 머문다.
     found: HashMap<String, PathBuf>,
+    /// Codex 세션의 이름과 그것을 적은 파일이 바뀐 시각.
+    names: (Option<SystemTime>, HashMap<String, String>),
+    /// Codex 세션의 프로젝트. 기록 첫 줄에 있어 한 번만 읽는다.
+    projects: HashMap<String, String>,
 }
 
 impl Folders {
@@ -78,6 +87,8 @@ impl Folders {
             claude,
             codex,
             found: HashMap::new(),
+            names: (None, HashMap::new()),
+            projects: HashMap::new(),
         }
     }
 
@@ -119,6 +130,9 @@ impl Folders {
                 pups: record.as_deref().map_or(0, pups),
                 record,
                 touched,
+                name: session.name(),
+                project: session.project(),
+                link: session.link(),
                 id: session.session_id,
             });
         }
@@ -158,19 +172,40 @@ impl Folders {
                 }
             }
         }
+        if !held.is_empty() {
+            self.read_names();
+        }
         held.into_iter()
             .filter_map(|id| {
                 let record = self.found.get(&id)?.clone();
+                if !self.projects.contains_key(&id)
+                    && let Some(project) = first_line(&record).and_then(|l| codex::project_of(&l))
+                {
+                    self.projects.insert(id.clone(), project);
+                }
                 Some(Live {
                     program: Program::Codex,
                     status: Status::Unknown,
                     touched: changed(&record),
                     record: Some(record),
                     pups: 0,
+                    name: self.names.1.get(&id).cloned(),
+                    project: self.projects.get(&id).cloned(),
+                    // Codex는 승인을 기다리는지 알 수 없어 열 일이 없다.
+                    link: None,
                     id,
                 })
             })
             .collect()
+    }
+
+    fn read_names(&mut self) {
+        let path = self.codex.join("session_index.jsonl");
+        let at = changed(&path);
+        if at != self.names.0 {
+            let index = fs::read_to_string(&path).unwrap_or_default();
+            self.names = (at, codex::names(&index));
+        }
     }
 
     fn codex_records(&self) -> Vec<PathBuf> {
@@ -236,6 +271,15 @@ fn changed(path: &Path) -> Option<SystemTime> {
 fn modified(path: &Path) -> Option<i64> {
     let at = changed(path)?.duration_since(UNIX_EPOCH).ok()?;
     Some(at.as_millis() as i64)
+}
+
+fn first_line(path: &Path) -> Option<String> {
+    let file = fs::File::open(path).ok()?;
+    let mut line = String::new();
+    BufReader::new(file.take(LONGEST))
+        .read_line(&mut line)
+        .ok()?;
+    Some(line)
 }
 
 /// 직접 부른 서브에이전트는 `subagents/`에, 워크플로가 부른 것은 `subagents/workflows/<실행>/`에 있다.
@@ -392,7 +436,7 @@ mod tests {
         let me = std::process::id();
         temp.put(
             "claude/sessions/1.json",
-            &format!(r#"{{"pid":{me},"sessionId":"live-1","status":"busy"}}"#),
+            &format!(r#"{{"pid":{me},"sessionId":"live-1","status":"busy","name":"할 일"}}"#),
         );
         temp.put(
             "claude/sessions/2.json",
@@ -410,17 +454,26 @@ mod tests {
         let lock = temp.put(&format!("codex/thread-writer-locks/{id}.lock"), "");
         temp.put(
             &format!("codex/sessions/2026/12/26/rollout-2026-12-26T10-00-00-{id}.jsonl"),
-            "{}\n",
+            r#"{"type":"session_meta","payload":{"cwd":"/w/town"}}"#,
+        );
+        let named = |name: &str| format!(r#"{{"id":"{id}","thread_name":"{name}"}}"#);
+        temp.put(
+            "codex/session_index.jsonl",
+            &format!("{}\nbroken\n{}\n", named("처음"), named("나중")),
         );
         let mut folders = Folders::new(temp.0.join("claude"), temp.0.join("codex"));
         let live = folders.live();
         assert_eq!(live.len(), 1);
         assert_eq!((live[0].status, live[0].pups), (Status::Busy, 3));
         assert!(live[0].record.is_some());
+        assert_eq!(live[0].name.as_deref(), Some("할 일"));
 
         let writer = fs::File::open(&lock).unwrap();
         writer.lock().unwrap();
-        assert_eq!(folders.live()[1].program, Program::Codex);
+        let codex = &folders.live()[1];
+        assert_eq!(codex.program, Program::Codex);
+        assert_eq!(codex.name.as_deref(), Some("나중"));
+        assert_eq!(codex.project.as_deref(), Some("town"));
         assert_eq!(folders.records(0).len(), 2);
         assert!(folders.records(i64::MAX).is_empty());
     }

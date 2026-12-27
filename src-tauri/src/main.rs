@@ -4,6 +4,7 @@ mod agents;
 mod alert;
 mod clock;
 mod disaster;
+mod door;
 mod frame;
 mod fullscreen;
 mod gpu;
@@ -286,7 +287,14 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![ready, records, welcome, photo])
+        .invoke_handler(tauri::generate_handler![
+            ready,
+            records,
+            welcome,
+            photo,
+            door::aim,
+            door::visit
+        ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
