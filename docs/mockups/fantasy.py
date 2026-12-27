@@ -418,7 +418,7 @@ def common():
     sprites = {}
     for name, (w, boxes) in source.items():
         if not (name.startswith(('dog/', 'pup/', 'kid/', 'man/medieval/', 'glow/fire/')) or
-                name in ('crate','relic','horse','deer','rabbit','wolf','knight','cannon','giant','sheep')):
+                name in ('crate','relic','horse','deer','rabbit','wolf','cannon','giant','sheep')):
             continue
         frames = []
         for x,y,a,b,left,top in boxes:
@@ -451,6 +451,38 @@ def hats():
             sprites[f'dog/{kind}/{hat}'] = [12,frames]
 
 
+def cavalry():
+    # 앞뒤 발굽이 번갈아 땅을 디딘다. 창을 겨누어도 몸통의 중심은 제자리다.
+    frames = []
+    for k in range(7):
+        start(29,22)
+        y = 12 + int(k in (1,3,6))
+        for i,x in enumerate((5,8,13,15)):
+            stride = (-3,0,3,1)[(k+i*2+(i>1))%4] if k<4 else (-1 if i<2 else 1)
+            hoof = 21-int((k+i)%4==1 and k<4)*2
+            line(bronze[0],(x,y+3),(x+stride,hoof-2),(x+stride*2,hoof))
+            rect(x+stride*2,hoof,2,1,ink)
+        poly(bronze[0],(0,y+4),(4,y),(13,y),(16,y-5),(20,y-2),(19,y+1),
+             (17,y),(15,y+5),(4,y+5),(3,y+2))
+        poly(bronze[2],(4,y),(13,y),(16,y-4),(19,y-2),(16,y-1),(14,y+3),(5,y+3))
+        rect(17,y-3,1,1,ivory)
+        rect(6,y,7,4,blue[1])
+        rect(7,y+3,6,1,gold)
+        x = 8+(k==4)-(k==6)
+        poly(blue[2],(1,y-2),(x+1,y-7),(x+4,y-6),(x+3,y))
+        rect(x,y-10,5,5,stone[2])
+        rect(x+2,y-8,3,1,ink)
+        rect(x-2,y-11,5,2,blue[3])
+        tip = (28,y-4) if k==4 else (14,y-11) if k==5 else (22,y-9)
+        line(gold,(x+1,y-3),tip)
+        rect(tip[0]-2,tip[1],3,1,ivory)
+        rect(x+1,y-5,5,6,gold)
+        rect(x+2,y-4,3,4,blue[2])
+        rect(x+3,y-4,1,3,ivory)
+        frames.append(frame())
+    sprites['knight'] = [19,frames]
+
+
 def troops():
     # 정면의 실루엣과 망토, 무기로 아군을 구별한다.
     for name,colors in [('guard',blue),('archer',jade),('axe',bronze),('mage',jade),
@@ -462,10 +494,12 @@ def troops():
         skin = 'ffd29c' if ally else 'b4bd55' if name in ('goblin','king') else ivory if name in ('lich','skeleton') else '7c653e'
         w = 10 if boss else 6 if name in ('axe','orc','demon') else 4
         h = 17 if boss else 9 if name in ('axe','goblin') else 12
-        for j in (0,1):
-            start(w+9,h+5)
-            x,y = 3,5
-            for k in (x+j,x+w-2-j):
+        # 걷기 두 장, 준비, 공격, 방어, 피격. 무기의 여백은 좌우 반전 축에서 제외한다.
+        for pose in range(2 if boss else 6):
+            ready, strike, block, hurt = (pose==i for i in range(2,6))
+            start(w+9 if boss else w+16,h+5)
+            x,y = 3+strike-ready-hurt,5+block+hurt
+            for k in (3+(pose==1)-strike,3+w-2-(pose==1)+strike+block):
                 rect(k,h+2,2,3,ink)
             poly(colors[0], (0,h+2),(x,y+3),(x+w,y+3),(x+w+1,h+2))
             rect(x,y+4,w,h-7,colors[2])
@@ -475,27 +509,42 @@ def troops():
             rect(x+w-2,y+2,2,1,ink if ally else 'ff3735')
             if name in ('mage','lich'):
                 roof(x+2,y+1,4,6,colors)
-                rect(x+w+2,y,1,h,bronze[1])
-                rect(x+w+1,y-2,3,3,'68ffef' if ally else 'ef6bff')
+                tip = (x+w+2+strike*5,y-ready*2+strike*3)
+                line(bronze[1],(x+w+2,h+4),tip)
+                rect(tip[0]-1,tip[1]-2,3,3,'68ffef' if ally else 'ef6bff')
             elif name in ('guard','axe','archer'):
                 rect(x-1,y-1,w+1,3,colors[2] if name=='archer' else stone[2])
                 rect(x,y-1,w,1,ivory)
                 rect(x-2,y,w+1,1,colors[2])
                 if name=='axe':
                     rect(x,y+3,4,3,bronze[2])
-                    line(bronze[0], (x+w,y+6),(x+w+3,y-1))
-                    rect(x+w+1,y,5,3,stone[2])
+                    tip = (x-1,1) if ready else (x+w+7,y+4) if strike else (x+w+3,y-1)
+                    line(bronze[0],(x+w-1,y+6),tip)
+                    rect(tip[0]-1,tip[1],4,3,stone[2])
+                    rect(tip[0]-1,tip[1],4,1,ivory)
                 elif name=='archer':
-                    line(gold,(x+w,y+2),(x+w+3,y+5),(x+w,y+8))
-                    rect(x+w,y+3,1,5,ivory)
+                    bow = x+w+2*(ready or strike)
+                    line(gold,(bow,y+1),(bow+3,y+5),(bow,y+9))
+                    line(ivory,(bow,y+1),(bow-4*ready,y+5),(bow,y+9))
+                    if ready:
+                        rect(bow-4,y+5,9,1,stone[3])
                 else:
-                    rect(x+w,y,1,9,ivory)
-                    rect(x+w-3,y+4,5,6,gold)
-                    rect(x+w-2,y+5,3,4,blue[2])
+                    tip = (x,1) if ready else (x+w+8,y+4) if strike else (x+w+2,y)
+                    line(ivory,(x+w,y+6),tip)
+                    bx,by = x+w-3+block*3,y+4-block*3
+                    rect(bx,by,5,6,gold)
+                    rect(bx+1,by+1,3,4,blue[2])
+                    rect(bx+2,by+1,1,3,blue[3])
             else:
                 poly(skin,(0,y),(x+1,y+1),(x,y+4))
-                rect(x+w,y+7,4,1,bronze[2])
-                rect(x+w+2,y+2,2,7,stone[2])
+                if ready or strike:
+                    tip = (x,1) if ready else (x+w+7,y+5)
+                    line(bronze[2],(x+w-1,y+6),tip)
+                    rect(tip[0]-1,tip[1]-1,3,4,stone[1])
+                    rect(tip[0]+1,tip[1]-1,1,4,stone[3])
+                else:
+                    rect(x+w,y+7,4,1,bronze[2])
+                    rect(x+w+2,y+2,2,7,stone[2])
                 if name in ('orc','chief','demon'):
                     for k in (x,x+w-2):
                         rect(k,y-2,2,3,ivory)
@@ -513,8 +562,9 @@ def troops():
                 line(ink,(x+1,y+6),(x+w-1,y+h-4))
                 rect(x,y+6,2,3,skin)
                 poly(red[0],(x-1,y+4),(x+4,y+5),(x-2,y+7))
-                rect(x+w+1,y+1,3,4,stone[1])
-                rect(x+w+3,y+1,1,4,stone[3])
+                if not (ready or strike):
+                    rect(x+w+1,y+1,3,4,stone[1])
+                    rect(x+w+3,y+1,1,4,stone[3])
             if name=='king':
                 rect(x-1,y-1,w+2,2,gold)
                 for k in (x-1,x+w//2,x+w):
@@ -702,6 +752,7 @@ if __name__ == '__main__':
     sprites = common()
     hats()
     troops()
+    cavalry()
     flight()
     demon_lord()
     raiders()

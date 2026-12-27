@@ -34,7 +34,10 @@ export function orders(sessions: readonly Session[]) {
 export function clash(seconds: number, lane: number, pressure: number, sinceVictory: number) {
   const phase = (seconds / 6 + lane * 0.31) % 1;
   const siege = 0.5 - 0.5 * Math.cos(phase * 2 * Math.PI);
-  const counter = sinceVictory >= 0 && sinceVictory < 5 ? Math.min(1, sinceVictory / 0.85, (5 - sinceVictory) / 1.5) : 0;
+  // 다리에서 시작한 반격이 양쪽 측면으로 번진다.
+  const delay = [0.24, 0, 0.48][lane];
+  const push = Math.max(0, Math.min(1, (sinceVictory - delay) / 1.25, (5 - sinceVictory) / 1.85));
+  const counter = push * push * (3 - 2 * push);
   const line = -(8 + pressure * 2 + siege * 15) * (1 - counter) + counter * 18;
   return { line, phase, counter, siege };
 }
