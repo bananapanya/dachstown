@@ -159,7 +159,7 @@ macOS 앱 아이콘(`icon.icns`)은 `xcrun swift scripts/icon.swift`로 만듭�
 bash scripts/release.sh notes.md
 ```
 
-릴리스에 쓰는 macOS 앱은 CI의 `macos-26` 이미지에서 만듭니다. 같은 확인을 macOS 27(`xcode-27`)에서도 돌리며, 여기서 실패해도 릴리스는 막지 않습니다. 이미지를 올릴 때는 새 SDK로 만든 앱을 Mac에서 열어 본 뒤 `.github/workflows/build.yml`을 고칩니다.
+릴리스에 쓰는 macOS 앱은 CI의 `macos-26` 이미지에서 만듭니다. 같은 확인을 `next-macos.yml`이 macOS 27(`xcode-27`)에서도 따로 돌리며, 여기서 실패해도 릴리스는 막지 않습니다. 이미지를 올릴 때는 새 SDK로 만든 앱을 Mac에서 열어 본 뒤 `.github/workflows/build.yml`을 고칩니다.
 
 CI가 그 커밋으로 만든 설치 파일을 받아 앱과 DMG는 Apple 공증을 받고, 업데이트 파일에는 업데이트 키로 서명해 릴리스 노트와 함께 `latest.json`에 적습니다. 마지막에 나오는 `gh release create` 명령을 실행하면 공개되고, 켜져 있는 앱들이 업데이트를 받기 시작합니다.
 

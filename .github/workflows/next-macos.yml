@@ -1,0 +1,18 @@
+# 다음에 옮겨 갈 macOS와 SDK에서도 되는지 미리 본다. release.sh는 build.yml의 결과만 보므로,
+# 여기서 실패하거나 러너를 얻지 못해도 릴리스를 막지 않는다.
+name: next-macos
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', '**/*.md']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  macos:
+    uses: ./.github/workflows/macos.yml
+    with: { image: xcode-27 }
