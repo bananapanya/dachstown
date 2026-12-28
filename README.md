@@ -147,6 +147,8 @@ npx tauri build --bundles nsis
 
 유럽 문명의 그림과 `art.json`은 `docs/mockups/export.py`가 만듭니다. 건물의 입체 구조와 야간 조명은 `docs/mockups/architecture.py`에서 그립니다.
 
+macOS 앱 아이콘(`icon.icns`)은 `xcrun swift scripts/icon.swift`로 만듭니다. Windows와 함께 쓰는 닥스 그림(`icon.png`) 뒤에 하늘과 풀밭을 깝니다.
+
 `node docs/mockups/preview.mjs`를 실행하면 서버 없이 열 수 있는 `src-tauri/target/DachsTown-preview.html`이 생깁니다. 개발 서버에서는 `/?points=310&festival=seollal`처럼 행사만 지정해도 됩니다. 행사 값은 `seollal`, `chuseok`, `christmas`, `newyear`, `valentine`, `spring`, `summer`, `halloween`, `fireworks`입니다.
 
 ### 릴리스
