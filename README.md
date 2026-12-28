@@ -159,6 +159,8 @@ bash scripts/release.sh notes.md
 
 CI가 그 커밋으로 만든 설치 파일을 받아 앱과 DMG는 Apple 공증을 받고, 업데이트 파일에는 업데이트 키로 서명해 릴리스 노트와 함께 `latest.json`에 적습니다. 마지막에 나오는 `gh release create` 명령을 실행하면 공개되고, 켜져 있는 앱들이 업데이트를 받기 시작합니다.
 
+DMG 창의 배경과 아이콘 자리는 `scripts/dmg/`에 있습니다. `bash scripts/dmg.sh <DachsTown.app> <만들 DMG>`를 실행하면 공증 없이 창만 확인할 수 있습니다.
+
 인증서, 공증 로그인, 업데이트 키는 모두 로그인 키체인에서 읽습니다. 업데이트 키는 `dachstown-update`라는 이름으로 넣어 둡니다. 두 번째 명령은 키의 암호를 묻습니다.
 
 ```

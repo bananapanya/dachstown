@@ -52,13 +52,11 @@ gh run download "$run" -R $repo --name DachsTown-macos --dir "$work/ci"
 [ -f "$setup" ] || fail "CI가 만든 Windows 설치 파일의 버전이 $version이 아닙니다."
 sign "$setup"
 
-# CI가 만든 DMG를 고쳐 쓸 수 있게 바꿔, 창 모양은 두고 앱만 서명한 것으로 갈아 끼운다.
-hdiutil convert -quiet "$work/ci/${dmg##*/}" -format UDRW -o "$work/edit.dmg"
-hdiutil resize -size 100m "$work/edit.dmg" 2> /dev/null
 trap 'hdiutil detach -quiet "$work/disk" 2>/dev/null || true' EXIT
-hdiutil attach -quiet -nobrowse -noautoopen -mountpoint "$work/disk" "$work/edit.dmg"
+hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$work/disk" "$work/ci/${dmg##*/}"
 app="$work/DachsTown.app"
 ditto "$work/disk/DachsTown.app" "$app"
+hdiutil detach -quiet "$work/disk"
 [ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version" ] || fail "CI가 만든 앱의 버전이 $version이 아닙니다."
 archs="$(xcrun lipo -archs "$app/Contents/MacOS/dachstown")"
 [[ "$archs" == *arm64* && "$archs" == *x86_64* ]] || fail "두 가지 Mac에서 모두 도는 앱이 아닙니다."
@@ -73,10 +71,10 @@ spctl --assess --type execute "$app"
 # 공증 결과를 붙인 앱으로 업데이트 파일과 DMG를 만든다.
 COPYFILE_DISABLE=1 tar --no-xattrs -czf "$bundle" -C "$work" DachsTown.app
 sign "$bundle"
-ditto "$app" "$work/disk/DachsTown.app"
+bash scripts/dmg.sh "$app" "$dmg"
+hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$work/disk" "$dmg"
 codesign --verify --deep --strict "$work/disk/DachsTown.app"
 hdiutil detach -quiet "$work/disk"
-hdiutil convert -quiet "$work/edit.dmg" -format UDZO -imagekey zlib-level=9 -o "$dmg"
 codesign --sign "$identity" --timestamp "$dmg"
 notarize "$dmg"
 xcrun stapler staple -q "$dmg"
