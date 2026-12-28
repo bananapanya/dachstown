@@ -3,7 +3,7 @@ import { GY, H, Sheet, bellLane, clamp, noise, pen, type Rgb } from "./art";
 import { drawMoon, upperSky, skyMotion, driftingLeaves } from "./atmosphere";
 import { Hazards } from "./disaster";
 import { celebrate, festivalAt, greeting } from "./festival";
-import { drawBoard, BOARD_SPACE } from "./board";
+import { boardSize, boardSpace, drawBoard } from "./board";
 import { addButtons } from "./buttons";
 import { Dogs } from "./dogs";
 import { Doom } from "./doom";
@@ -56,6 +56,9 @@ let shown = nowhere;
 let nextFall = 0,
   hitAt = 0;
 
+/** 상태판의 크기. 도트가 작은 화면에서는 글자가 큰 판을 세운다. */
+let board = boardSize(2, 0);
+
 /** 사진을 찍는 동안. 띠에서도 비치지 않는 하늘을 높게 그린다. */
 let posing = false;
 
@@ -73,6 +76,7 @@ function layout() {
   const dot = windowed ? Math.max(1, Math.floor(Math.min(fit, high / H))) : Math.min(view.dot, fit);
   const width = Math.max(1, Math.ceil(wide / dot));
   canvas.width = width;
+  board = boardSize(dot / scale, width);
   const steps = (value: string) => value === "large" ? 2 : value === "medium" ? 1 : 0;
   const spare = Math.max(0, Math.ceil(high / dot) - H);
   // 띠의 하늘과 지형은 따로 고른다. 창에서는 지형을 먼저 펼친 뒤 남는 자리를 하늘로 채운다.
@@ -303,7 +307,7 @@ function compose(now: number) {
 }
 
 function statusBoard() {
-  if (view!.options.board) drawBoard(ctx, land.width, shown.era, view!.pc, view!.dogs);
+  if (view!.options.board) drawBoard(ctx, board, land.width, shown.era, view!.pc, view!.dogs);
   if (tour) {
     ctx.save();
     ctx.font = 'bold 10px "Malgun Gothic", sans-serif';
@@ -335,7 +339,7 @@ function frame() {
   const fleeing = hazards.active || doom.active;
   const scene: Frame = {
     sessions: view!.dogs,
-    right: Math.max(24, land.width - (options.board ? BOARD_SPACE : 0)),
+    right: Math.max(24, land.width - (options.board ? boardSpace(board) : 0)),
     land,
     now,
     dt,
