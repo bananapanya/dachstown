@@ -68,16 +68,15 @@ function layout() {
   const fit = wide / TOWN;
   const windowed = view.options.mode === "window";
   land.solid = posing || windowed;
-  // 창은 마을이 다 들어가는 가장 큰 도트로 그리고 남는 높이를 하늘로 채운다. 띠는 사진을 찍는 동안에도
+  // 창은 마을이 다 들어가는 가장 큰 도트로 그리고 남는 높이는 지형과 하늘에 쓴다. 띠는 사진을 찍는 동안에도
   // 도트를 바꾸지 않는다. 너비가 달라지면 배와 주민이 처음부터 다시 나온다.
   const dot = windowed ? Math.max(1, Math.floor(Math.min(fit, high / H))) : Math.min(view.dot, fit);
   const width = Math.max(1, Math.ceil(wide / dot));
   canvas.width = width;
-  const fantasy = theme.id === "fantasy";
   const steps = (value: string) => value === "large" ? 2 : value === "medium" ? 1 : 0;
   const spare = Math.max(0, Math.ceil(high / dot) - H);
   // 띠의 하늘과 지형은 따로 고른다. 창에서는 지형을 먼저 펼친 뒤 남는 자리를 하늘로 채운다.
-  const ground = fantasy ? (windowed ? Math.min(spare, H) : steps(view.options.depth) * H / 2) : 0;
+  const ground = windowed ? Math.min(spare, H) : steps(view.options.depth) * H / 2;
   land.extra = posing ? 88 : windowed ? spare - ground : steps(view.options.size) * 44;
   canvas.height = H + ground + land.extra;
   ctx.setTransform(1, 0, 0, 1, 0, land.extra);

@@ -1,7 +1,9 @@
 import { clamp, GY, type Sheet } from "../../art";
+import { blue, copper, ice, slate, thatch, tile } from "./style";
+import { season } from "../../season";
 import { theme } from "../../theme";
 import { RAIL, type EuropeLand } from "./land";
-import { freight, railStart, railOpen, exchange, pickup as pick, release as drop, depart } from "./freight";
+import { freight, railStart, portEquipment, exchange, pickup as pick, release as drop, depart } from "./freight";
 
 const ease = (v: number) => {
   const p = clamp(v);
@@ -11,10 +13,12 @@ const mix = (a: number, b: number, p: number) => a + (b - a) * p;
 type Point = { x: number; y: number };
 const lerp = (a: Point, b: Point, p: number) => ({ x: mix(a.x, b.x, p), y: mix(a.y, b.y, p) });
 
+// 건물과 같은 지붕 색을 캔버스용 문자열로 한 번만 만든다.
+const roofs = [thatch, thatch, tile, blue, slate, ice, copper].map((ramp) => ramp.map((c) => "rgb(" + c.join(",") + ")"));
+
 // 부두 좌표계. 물가가 x=0, 앞쪽 접안면이 x=46이다.
 const floor = GY + 15;
 const berth = 52;
-const upgrades = [4, 46, 214, 485, railOpen, 1300, 1740];
 
 export function voyage(t: number, right: number, shore: number) {
   // 부두를 향해 접안하고, 밧줄과 발판이 걷히면 바다 쪽으로 돌아선다.
@@ -40,7 +44,7 @@ export function drawPort(
   resting: boolean,
 ) {
   const age = theme.eras.findIndex((e) => e.id === era);
-  const tier = age > 0 && points < upgrades[age] ? age - 1 : age;
+  const { tier, lift } = portEquipment(age, points);
   const camp = tier === 0,
     wood = tier < 2,
     steam = tier === 4,
@@ -48,11 +52,25 @@ export function drawPort(
     auto = tier === 6;
   const width = industrial ? 10 : 7;
   const night = dark > 0.55;
-  const iron = night ? "#1c233c" : "#384354",
+  const iron = night ? "#1c233c" : "#344460",
     gold = night ? "#c18a3d" : "#ffb735";
   const glow = auto ? "#68ffff" : "#ffed93";
-  const beam = auto ? "#94cfe2" : steam ? "#379084" : industrial ? gold : "#995128";
-  const lift = tier >= 3;
+  const beam = auto
+    ? night
+      ? "#507199"
+      : "#adcedd"
+    : steam
+      ? night
+        ? "#285462"
+        : "#449a91"
+      : industrial
+        ? gold
+        : night
+          ? "#553743"
+          : "#774137";
+  const timber = night ? "#39293e" : "#774137",
+    plank = night ? "#805046" : "#b97449";
+  const trim = night ? "#938890" : "#ffe6bb";
   ctx.save();
   ctx.translate(land.shore, 0);
   const r = (x: number, y: number, w: number, h: number, c: string) => {
@@ -78,18 +96,35 @@ export function drawPort(
   const cargo = (p: Point, incoming: boolean) => {
     const x = p.x - Math.floor(width / 2),
       y = p.y - 6;
+    if (camp) {
+      // 나뭇가지와 짚 다발은 가죽끈으로 묶어 나른다.
+      r(x, y + 3, 7, 3, timber);
+      r(x, y + 2, 7, 2, incoming ? plank : night ? "#97724a" : "#e7ac48");
+      r(x + 1, y + 1, 5, 1, trim);
+      for (const at of [1, 5]) r(x + at, y + 1, 1, 5, timber);
+      return;
+    }
     const side = incoming ? "#206079" : "#933e2c",
       face = incoming ? "#38a7aa" : "#df6631",
       top = incoming ? "#91ece1" : "#ffbc62";
-    r(x, y, width, 6, "#382536");
+    if (!industrial) {
+      r(x, y, width, 6, timber);
+      r(x + 1, y + 1, width - 2, 4, plank);
+      r(x + 1, y - 1, width, 2, trim);
+      r(x + width - 1, y, 1, 5, timber);
+      if (incoming) {
+        for (const dy of [1, 4]) r(x, y + dy, width, 1, iron);
+      } else {
+        line(x + 1, y + 1, x + width - 2, y + 4, trim);
+        line(x + 1, y + 4, x + width - 2, y + 1, timber);
+      }
+      return;
+    }
+    r(x, y, width, 6, "#30273a");
     r(x + 1, y + 1, width - 2, 4, face);
     r(x + 1, y - 1, width, 2, top);
     r(x + width - 1, y, width > 7 ? 2 : 1, 5, side);
-    if (industrial) for (let i = 2; i < width - 1; i += 2) r(x + i, y + 1, 1, 4, side);
-    else {
-      line(x + 1, y + 1, x + width - 2, y + 4, "#ffdb8b");
-      line(x + 1, y + 4, x + width - 2, y + 1, "#7d543c");
-    }
+    for (let i = 2; i < width - 1; i += 2) r(x + i, y + 1, 1, 4, side);
   };
 
   // 부두 상판, 말뚝, 계선주와 방충재.
@@ -98,17 +133,23 @@ export function drawPort(
   for (let x = 4; x <= edge; x += 10) {
     r(x, floor, 4, 9, "#452f37");
     r(x + 1, floor, 1, 8, wood ? "#946341" : "#808895");
-    r(x - 2, floor + 8, 8, 1, "#7cd3ed");
+    r(x - 2, floor + 8, 8, 1, night ? "#44668a" : "#89c9dc");
   }
   for (let i = 0; i < 7; i++) r(-21 + i, floor + 2 - i, edge + 19, 1, boards);
-  for (let u = -18; u < edge - 5; u += wood ? 4 : 9) line(u, floor + 2, u + 6, floor - 4, wood ? "#774832" : "#66637a");
-  r(-20, floor + 3, edge + 18, 4, wood ? "#73402c" : iron);
-  r(-20, floor + 3, edge + 18, 1, wood ? "#f9c879" : "#cad0d7");
+  if (camp) {
+    for (let u = -20; u < edge - 2; u += 4) {
+      const start = floor + 2 + (u % 3);
+      for (let j = 0; j < 3; j++) line(u + j, start, u + j + 4, floor - 4, j === 0 ? timber : j === 1 ? trim : plank);
+    }
+  } else
+    for (let u = -18; u < edge - 5; u += wood ? 4 : 9) line(u, floor + 2, u + 6, floor - 4, wood ? timber : night ? "#343553" : "#88899b");
+  r(-20, floor + 3, edge + 18, 4, wood ? timber : iron);
+  r(-20, floor + 3, edge + 18, 1, wood ? trim : night ? "#677694" : "#cad0d7");
   if (industrial) for (let u = -17; u < edge - 6; u += 6) line(u, floor + 6, u + 3, floor + 3, auto ? glow : gold);
   for (const u of [5, edge - 4]) {
     r(u, floor - 4, 3, 6, iron);
-    r(u - 1, floor - 4, 5, 2, wood ? "#efb676" : gold);
-    if (!wood) {
+    r(u - 1, floor - 4, 5, 2, lift ? gold : "#efb676");
+    if (lift) {
       r(u - 1, floor + 4, 5, 5, "#192037");
       r(u, floor + 5, 3, 2, "#565973");
     }
@@ -117,17 +158,52 @@ export function drawPort(
     ctx.restore();
     return;
   }
-  // 창고의 지붕, 옆벽과 미닫이문. 초기에는 야적장만 둔다.
+  // 창고는 마을과 같은 2:1 옆벽을 갖는다. 판문은 양옆으로, 철제 셔터는 위로 열린다.
   if (!camp) {
-    const wall = steam ? "#a84f39" : industrial ? "#728ca0" : wood ? "#bf7a42" : "#a87959";
-    const roof = auto ? "#357ba7" : industrial ? "#305278" : wood ? "#ad532c" : "#9c3f3e";
-    r(-27, floor - 17, 21, 15, wall);
-    for (let j = 0; j < 6; j++) r(-6 + j, floor - 17 - j, 1, 15, iron);
-    for (let j = 0; j < 8; j++) r(-29 + j, floor - 17 - j, 24, 1, j % 3 ? roof : industrial ? "#527899" : "#e98249");
-    r(-22, floor - 25, 24, 1, auto ? glow : night ? "#9e8872" : "#f8cc94");
-    r(-22, floor - 13, 12, 12, iron);
+    const historic = tier < 4;
+    const wall = night ? (historic ? "#776073" : "#495171") : steam ? "#b45d42" : industrial ? "#adcedd" : wood ? "#f4d693" : "#ffe6bb";
+    const [, shade, face, shine] = roofs[tier];
+    const roof = night ? "#383756" : face;
+    const seam = night ? "#252644" : shade;
+    const ridge = season === "winter" ? (night ? "#92aac5" : "#e8f5fa") : night ? trim : shine;
+    r(-28, floor - 18, 22, 17, iron);
+    r(-27, floor - 17, 20, 15, wall);
+    for (let j = 0; j < 6; j++) r(-7 + j, floor - 17 - ((j + 1) >> 1), 1, 15, iron);
+    for (let j = 0; j < 8; j++) {
+      const cut = industrial ? 0 : Math.floor(j / 2);
+      const a = -29 + cut + (j >> 2),
+        b = -6 - cut + (j >> 2);
+      r(a, floor - 17 - j, b - a + 1, 1, j === 0 ? iron : j % 3 ? roof : seam);
+      r(a, floor - 17 - j, 1, 1, ridge);
+      const end = j <= 3 ? -6 + j * 2 : -Math.round(((j - 3) * (6 + cut)) / 4);
+      if (end > b) r(b + 1, floor - 17 - j, end - b, 1, j <= 3 ? iron : seam);
+      if (j === 7 || (j === 1 && season === "winter")) r(a, floor - 17 - j, b - a + 1, 1, auto ? glow : ridge);
+      else if (j > 1 && !industrial) for (let i = a + 4 + (j % 2); i < b; i += 7) r(i, floor - 17 - j, 1, 1, j % 3 ? trim : roof);
+    }
+    for (const u of [-27, -9]) r(u, floor - 16, 2, 14, historic ? timber : iron);
+    r(-23, floor - 14, 13, 13, iron);
     const open = closed ? 0 : Math.min(ease(t - 3.5), ease((36 - t) * 2));
-    for (let j = 0; j < 5 - Math.round(open * 4); j++) r(-21, floor - 13 + j * 2, 10, 1, night ? "#644e4d" : "#ad906e");
+    if (historic) {
+      for (const sign of [-1, 1]) {
+        const x = -17 + (sign < 0 ? -5 : 0) + sign * Math.round(5 * open);
+        r(x, floor - 13, 5, 12, timber);
+        for (const dx of [0, 2]) r(x + dx, floor - 12, 1, 10, plank);
+        line(x, floor - 12, x + 4, floor - 3, trim);
+        for (const dy of [-11, -4]) r(x, floor + dy, 5, 1, iron);
+      }
+      if (!wood)
+        for (let j = 0; j < 6; j++) {
+          r(-24 + j, floor - 17 - j, 15 - 2 * j, 1, wall);
+          r(-24 + j, floor - 17 - j, 1, 1, timber);
+          r(-10 - j, floor - 17 - j, 1, 1, timber);
+        }
+      r(-20, floor - 18, 6, 4, timber);
+      r(-19, floor - 17, 4, 2, night ? glow : "#89c9dc");
+      r(-17, floor - 17, 1, 2, timber);
+    } else {
+      for (let j = 0; j < 6 - Math.round(open * 5); j++) r(-22, floor - 13 + j * 2, 11, 1, night ? "#606585" : "#adcedd");
+      for (let i = 0; i < 4; i++) r(-26 + i * 5, floor - 16, 4, 2, night ? glow : "#517491");
+    }
     if (open > 0.8) {
       r(-21, floor - 9, 9, 7, night ? "#f09a41" : "#553a38");
       r(-21, floor - 5, 4, 3, "#e2a154");
@@ -145,17 +221,29 @@ export function drawPort(
     r(38, floor - 19, 6, 2, beam);
     light(40, floor - 17);
   }
-  // 왕도는 도르래와 목재 트러스, 산업 시대부터는 레일과 운전실이 있는 크레인.
-  const rail = auto ? 12 : steam ? 18 : industrial ? 15 : 23;
-  const reach = steam ? 85 : industrial ? 105 : 81;
-  if (era === "capital" && !lift && points >= 415) {
-    const height = Math.round(((floor - rail) * (points - 415)) / 70);
-    for (const x of [15, 32]) {
-      r(x, floor - height, 4, height, iron);
-      r(x, floor - height, 2, height, beam);
+  // 왕도의 세관은 돛천 차양 아래에서 짐을 검수한다. 부두 앞쪽은 인부가 오가도록 비운다.
+  if (tier === 3) {
+    const canvas = night ? "#a68a78" : "#fff1c1";
+    const stripe = night ? "#653746" : "#b73939";
+    for (const x of [12, 33]) {
+      r(x, floor - 19, 2, 17, "#623a2b");
+      r(x, floor - 19, 1, 17, "#bd7947");
+      line(x + 1, floor - 12, x === 12 ? 18 : 29, floor - 17, "#67362d");
     }
-    for (let j = 10; j <= height; j += 10) line(17, floor - j, 32, floor - j + 9, beam);
+    r(10, floor - 18, 27, 2, "#653127");
+    for (let i = 0; i < 7; i++) {
+      const cloth = i % 2 ? canvas : stripe;
+      for (let j = 0; j < 7; j++) r(12 + 4 * i - Math.floor(j / 2), floor - 24 + j, 4, 1, cloth);
+      r(9 + 4 * i, floor - 17, 4, 1, cloth);
+      r(10 + 4 * i, floor - 16, 2, 1, cloth);
+    }
+    r(12, floor - 25, 28, 1, canvas);
+    light(14, floor - 15);
+    light(31, floor - 15);
   }
+  // 화물 철도가 개통되면 증기 권양기를 가동한다.
+  const rail = auto ? 12 : steam ? 18 : 15;
+  const reach = steam && era === "industrial" ? 85 : 105;
   if (lift) {
     const steel = auto ? "#425586" : industrial ? "#945327" : "#60342b";
     for (const x of [15, 32]) {
@@ -163,26 +251,47 @@ export function drawPort(
       r(x, rail, 2, floor - rail - 4, beam);
       r(x - 2, floor - 7, 8, 4, iron);
     }
-    for (let y = rail + 4; y < floor - 14; y += 10) {
-      line(17, y, 32, y + 9, steel);
-      line(32, y, 17, y + 9, beam);
+    if (auto) {
+      for (const x of [16, 33]) {
+        r(x, rail + 4, 1, floor - rail - 15, glow);
+        for (let y = rail + 10; y < floor - 14; y += 9) r(x - 1, y, 4, 2, steel);
+      }
+    } else
+      for (let y = rail + 4; y < floor - 14; y += 10) {
+        line(17, y, 32, y + 9, steel);
+        line(32, y, 17, y + 9, beam);
+      }
+    if (!auto) {
+      line(16, rail - 10, reach - 2, rail, iron);
+      line(16, rail - 10, -8, rail, iron);
+      r(15, rail - 10, 3, 11, beam);
+      light(15, rail - 11);
+    } else {
+      r(12, rail - 4, 27, 4, steel);
+      r(15, rail - 6, 21, 3, beam);
+      r(17, rail - 5, 17, 1, glow);
     }
-    line(16, rail - 10, reach - 2, rail, iron);
-    line(16, rail - 10, -8, rail, iron);
-    r(15, rail - 10, 3, 11, beam);
-    light(15, rail - 11);
     r(-9, rail, reach + 9, 5, iron);
-    for (let i = -8; i < reach - 6; i += 7) {
-      line(i, rail + 4, i + 3, rail, beam);
-      line(i + 3, rail, i + 6, rail + 4, beam);
-    }
+    if (auto) {
+      r(-8, rail + 1, reach + 6, 2, beam);
+      for (let i = 1; i < reach - 4; i += 12) r(i, rail + 4, 5, 1, glow);
+    } else
+      for (let i = -8; i < reach - 6; i += 7) {
+        line(i, rail + 4, i + 3, rail, beam);
+        line(i + 3, rail, i + 6, rail + 4, beam);
+      }
     r(-10, rail, reach + 11, 1, auto ? glow : gold);
     r(-10, rail + 5, reach + 11, 1, beam);
     r(-8, rail + 6, 14, 6, steel);
-    r(30, rail + 7, 11, 11, iron);
-    r(31, rail + 8, 9, 6, night ? glow : "#93cfe1");
-    r(35, rail + 8, 1, 6, iron);
-    r(30, rail + 15, 11, 2, beam);
+    if (auto) {
+      r(32, rail + 6, 10, 4, steel);
+      light(37, rail + 9);
+    } else {
+      r(30, rail + 7, 11, 11, iron);
+      r(31, rail + 8, 9, 6, night ? glow : "#93cfe1");
+      r(35, rail + 8, 1, 6, iron);
+      r(30, rail + 15, 11, 2, beam);
+    }
     if (steam) {
       // 권양기의 플라이휠과 석탄 더미
       r(-8, rail - 7, 12, 7, iron);
@@ -199,7 +308,7 @@ export function drawPort(
     light(reach - 2, rail + 1);
   }
   const wagons =
-    points >= railStart && land.standing.some((s) => s.piece.name === "tunnel" && s.up === 1 && !s.ruined)
+    age >= 4 && points >= railStart && land.standing.some((s) => s.piece.name === "tunnel" && s.up === 1 && !s.ruined)
       ? freight(ctx, sheet, RAIL, GY, land.shore, era, points, t, dark, closed || !dispatch, resting)
       : null;
   if (closed) {
@@ -219,7 +328,9 @@ export function drawPort(
   // 한 번에 두 묶음을 내리고 두 묶음을 싣는다. 운송 중엔 출발지와 도착지 양쪽에서 뺀다.
   const slots = [-5, 7, 20, 32];
   const vessel = (i: number) => {
-    const slot = (era === "modern" ? 33 : era === "future" ? 9 : age === 0 ? 6 : 8) + i * (industrial ? 11 : 8);
+    // 인양기의 레일 끝을 넘지 않도록 외륜선과 여객선은 부두 쪽 갑판을 쓴다.
+    const first = era === "modern" ? 33 : era === "future" || era === "industrial" ? ship.width - 24 : age === 0 ? 6 : 8;
+    const slot = first + i * (industrial ? 11 : 8);
     return { x: ship.x + (ship.inbound ? ship.width - slot : slot), y: deck };
   };
   const legs = [27, 29, 31, 33.5];

@@ -160,11 +160,7 @@ impl Options {
             _ => 0,
         };
         let sky = 44 * steps(&self.size);
-        if self.theme == "fantasy" {
-            sky + crate::STRIP_DOTS / 2 * steps(&self.depth)
-        } else {
-            sky
-        }
+        sky + crate::STRIP_DOTS / 2 * steps(&self.depth)
     }
 
     pub fn chosen(&self, group: &str) -> &str {
@@ -223,6 +219,8 @@ mod tests {
             }
         }
         options.choose("theme", "europe");
+        assert_eq!(options.extra_rows(), 172);
+        options.choose("depth", "small");
         assert_eq!(options.extra_rows(), 88);
         let old: Options = serde_json::from_str(r#"{"board":false,"war":"off"}"#).unwrap();
         assert_eq!(old.depth, "small");

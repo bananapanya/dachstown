@@ -1,6 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { trainX, wagons, exchange, pickup, release, depart, harborClock, voyageTime } from "../src/themes/europe/freight.ts";
+import { portEquipment, railOpen, trainX, wagons, exchange, pickup, release, depart, harborClock, voyageTime } from "../src/themes/europe/freight.ts";
+
+test("왕도는 인부가 짐을 나르고 산업시대 철도가 개통되면 크레인을 쓴다", () => {
+  for (const points of [330, 415, 484, 485, 839, 2100]) assert.equal(portEquipment(3, points).lift, false);
+  assert.equal(portEquipment(3, 485).tier, 3);
+  assert.equal(portEquipment(4, railOpen - 1).lift, false);
+  assert.deepEqual(portEquipment(4, railOpen), { tier: 4, lift: true });
+  for (const age of [5, 6]) assert.equal(portEquipment(age, 1600).lift, true);
+});
 
 for (const shore of [687, 727, 1147]) {
   test("항구 접안과 두 차례 선적, 역 정차 및 터널 복귀 · 해안 " + shore, () => {
