@@ -22,6 +22,11 @@ type Choices = Vec<(String, String)>;
 /// 고른 값에 따라 표시가 바뀌는 항목.
 struct Marks {
     choices: Vec<CheckMenuItem<Wry>>,
+    town: Submenu<Wry>,
+    scenery: Vec<Submenu<Wry>>,
+    tour: CheckMenuItem<Wry>,
+    pc: CheckMenuItem<Wry>,
+    board: CheckMenuItem<Wry>,
     show: MenuItem<Wry>,
     size: Submenu<Wry>,
     depth: Submenu<Wry>,
@@ -293,6 +298,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         ],
     )?;
     let mut marks: Vec<CheckMenuItem<Wry>> = Vec::new();
+    let mut scenery = Vec::new();
     let (mut size, mut depth, mut eras) = (None, None, None);
     let screens = Submenu::new(app, t("모니터", "Display"), true)?;
     let zoom = Submenu::new(app, t("마을 크기", "Town size"), true)?;
@@ -311,6 +317,9 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
             "mode" => display.append_items(&[&submenu, &screens, &zoom])?,
             SIZE | DEPTH => display.append(&submenu)?,
             _ => town.append(&submenu)?,
+        }
+        if matches!(group, ERA | "time" | "weather" | "disaster") {
+            scenery.push(submenu.clone());
         }
         match group {
             SIZE => size = Some(submenu),
@@ -337,6 +346,11 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
     )?;
     app.manage(Marks {
         choices: marks,
+        town: town.clone(),
+        scenery,
+        tour: tour.clone(),
+        pc: pc.clone(),
+        board: board.clone(),
         show,
         size: size.expect("크기 메뉴"),
         depth: depth.expect("지형 깊이 메뉴"),
@@ -569,6 +583,20 @@ pub fn mark(app: &AppHandle, options: &Options) {
             let _ = item.set_checked(i == chosen);
         }
     }
+    let harbor = options.harbor();
+    let items = marks.town.items().unwrap_or_default();
+    for (i, submenu) in marks.scenery.iter().enumerate() {
+        let present = items.iter().any(|item| item.id() == submenu.id());
+        if harbor && present {
+            let _ = marks.town.remove(submenu);
+        }
+        if !harbor && !present {
+            let _ = marks.town.insert(submenu, 1 + i);
+        }
+    }
+    let _ = marks.tour.set_enabled(!harbor);
+    let _ = marks.pc.set_enabled(!harbor);
+    let _ = marks.board.set_enabled(!harbor);
     let _ = marks.show.set_text(visibility_action(options.show));
     // 창의 자리와 크기는 끌어서 바꾼다.
     let _ = marks.monitors.set_enabled(!options.windowed());
@@ -576,7 +604,7 @@ pub fn mark(app: &AppHandle, options: &Options) {
         .zoom
         .set_enabled(!options.windowed() && zooms.len() > 1);
     let _ = marks.size.set_enabled(!options.windowed());
-    let _ = marks.depth.set_enabled(!options.windowed());
+    let _ = marks.depth.set_enabled(!options.windowed() && !harbor);
     let _ = marks.behind.set_enabled(options.windowed());
 }
 

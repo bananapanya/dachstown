@@ -133,8 +133,17 @@ fn place(screen: &Screen, options: &Options) -> (u32, Spot) {
     let dots = dots(screen);
     let dot = dots[options.zoom_step().min(dots.len() - 1)];
     let fit = f64::from(size.width) / f64::from(frame::TOWN_DOTS);
-    let height =
-        (f64::from(STRIP_DOTS + options.extra_rows()) * f64::from(dot).min(fit)).ceil() as u32;
+    let height = if options.harbor() {
+        let ratio = match options.size.as_str() {
+            "medium" => 3.5,
+            "large" => 3.0,
+            _ => 4.0,
+        };
+        let zoom = 1.0 + 0.12 * options.zoom_step() as f64;
+        ((size.width as f64 / ratio * zoom).round() as u32).min(size.height * 2 / 3)
+    } else {
+        (f64::from(STRIP_DOTS + options.extra_rows()) * f64::from(dot).min(fit)).ceil() as u32
+    };
     let below = if options.mode == "top" {
         0
     } else {
@@ -237,9 +246,11 @@ fn watch(app: &AppHandle, mut town: Town) {
         let view = town.view(&options, visible, dot);
         *shared.strip.lock().unwrap() = screen
             .zip(last)
-            // macOS는 닥스가 없어도 바탕화면으로 갈 클릭을 막아야 한다.
+            // macOS는 닥스가 없어도 바탕화면으로 갈 클릭을 막아야 한다. 항구는 마우스로 걷는다.
             .filter(|_| {
-                visible && !windowed && (cfg!(target_os = "macos") || !view.dogs.is_empty())
+                visible
+                    && !windowed
+                    && (cfg!(target_os = "macos") || options.harbor() || !view.dogs.is_empty())
             })
             .map(|(screen, (at, size))| pointer::Area::new(screen, at, size, options.sky_share()));
         let mut sent = shared.view.lock().unwrap();

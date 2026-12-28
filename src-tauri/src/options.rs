@@ -135,6 +135,10 @@ impl Options {
         }
     }
 
+    pub fn harbor(&self) -> bool {
+        self.theme == "windport"
+    }
+
     pub fn windowed(&self) -> bool {
         self.mode == "window"
     }
@@ -155,6 +159,10 @@ impl Options {
 
     /// 띠에서 하늘만 있는 위쪽의 비율.
     pub fn sky_share(&self) -> f64 {
+        // 항구는 하늘까지 그림으로 채운다.
+        if self.harbor() {
+            return 0.0;
+        }
         let ground = Self {
             size: "small".into(),
             ..self.clone()

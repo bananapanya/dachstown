@@ -14,6 +14,7 @@ import { setSeason } from "./season";
 import { daylight, lightAt, type Light, type Weather } from "./sky";
 import type { View } from "./state";
 import { eraOf, nextEra, theme, wear, type Frame, type Life, type Theme } from "./theme";
+import { Harbor, loadHarbor } from "./themes/windport";
 import { known, load } from "./themes/load";
 import { speak, t } from "./tongue";
 import { tourFrame } from "./tour";
@@ -40,6 +41,7 @@ let effects: Effects;
 /** 밤에 어두워지는 벌, 닥스가 묻히지 않게 덜 어두워지는 벌, 늘 밝은 벌. */
 let sheet: Sheet, hero: Sheet, glow: Sheet;
 
+let harbor: Harbor | null = null;
 let view: View | null = null;
 let light: Light;
 let weather: Weather = "clear";
@@ -65,13 +67,14 @@ let posing = false;
 /** 1도트가 물리 픽셀의 정수배가 되게 맞춘다. 배율 125%에서 2.5픽셀이 되면 도트 크기가 들쭉날쭉해진다. */
 function layout() {
   if (!view) return;
+  const windowed = view.options.mode === "window";
+  canvas.toggleAttribute("data-tauri-drag-region", windowed && !aimed);
+  if (harbor) { harbor.resize(view); return; }
   const scale = window.devicePixelRatio;
   const [wide, high] = [window.innerWidth * scale, window.innerHeight * scale];
   // 확대해도 부두와 상태판 사이에 앞쪽 항로를 확보한다.
   const fit = wide / TOWN;
-  const windowed = view.options.mode === "window";
   land.solid = posing || windowed;
-  canvas.toggleAttribute("data-tauri-drag-region", windowed && !aimed);
   // 창은 마을이 다 들어가는 가장 큰 도트로 그리고 남는 높이는 지형과 하늘에 쓴다. 띠는 사진을 찍는 동안에도
   // 도트를 바꾸지 않는다. 너비가 달라지면 배와 주민이 처음부터 다시 나온다.
   const dot = windowed ? Math.max(1, Math.floor(Math.min(fit, high / H))) : Math.min(view.dot, fit);
@@ -234,6 +237,24 @@ let latest: View | null = null;
 function receive(next: View) {
   latest = next;
   const id = known(next.options.theme);
+  if (id === "windport") {
+    if (harbor) showHarbor(next);
+    else void loadHarbor().then(() => {
+      if (latest !== next) return;
+      harbor = new Harbor(canvas);
+      aim(null);
+      tour = null;
+      view = null;
+      showHarbor(next);
+    });
+    return;
+  }
+  if (harbor) {
+    harbor = null;
+    aim(null);
+    view = null;
+    if (theme?.id === id) dress(theme);
+  }
   if (id === theme?.id) show(next);
   else
     void load(id).then((ready) => {
@@ -241,6 +262,15 @@ function receive(next: View) {
       dress(ready);
       show(next);
     });
+}
+
+function showHarbor(next: View) {
+  const resized = !view || view.options.size !== next.options.size || view.options.mode !== next.options.mode;
+  view = next;
+  harbor!.sync(next.dogs);
+  if (!next.visible) harbor!.rest();
+  if (resized) layout();
+  wake();
 }
 
 function show(next: View) {
@@ -326,6 +356,7 @@ function statusBoard() {
 
 function frame() {
   const now = performance.now();
+  if (harbor) { aim(harbor.draw(view!, now)); return; }
   if (tour && Math.floor((now - tourStart) / 500) !== tourTick) advanceTour(now);
   const dt = Math.min(0.6, (now - last) / 1000);
   last = now;
@@ -584,6 +615,7 @@ let pointer: { x: number; y: number } | null = null;
 
 /** `at`은 화면 왼쪽 위에서 잰 CSS 픽셀이다. */
 function point(at: [number, number] | null) {
+  if (harbor) { harbor.point(at); return; }
   if (!view || !dogs) return;
   const box = canvas.getBoundingClientRect();
   const dot = box.width / canvas.width;
@@ -608,6 +640,10 @@ function aim(id: string | null) {
 /** 지금 마을을 PNG로 만든다. 한 번에 그리고 되돌려 화면에는 티가 나지 않는다. */
 function photo(): Promise<Blob | null> {
   if (!view) return Promise.resolve(null);
+  if (harbor) {
+    frame();
+    return new Promise((done) => canvas.toBlob(done, "image/png"));
+  }
   posing = true;
   layout();
   frame();
@@ -624,6 +660,7 @@ function photo(): Promise<Blob | null> {
 }
 
 function frameInterval(now: number, view: View) {
+  if (harbor) return MOTION_MS;
   const pace = life.pace(shown.points);
   const lively =
     (pace === "busy" && !hazards.storm) ||
@@ -679,6 +716,12 @@ canvas.addEventListener("click", (event) => {
   if (aimed) void tell?.("visit", { id: aimed });
 });
 canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+
+for (const type of ["keydown", "keyup"] as const)
+  window.addEventListener(type, event => {
+    if (harbor?.key(event.code, type === "keydown")) event.preventDefault();
+  });
+window.addEventListener("blur", () => harbor?.rest());
 
 window.addEventListener("resize", () => {
   layout();

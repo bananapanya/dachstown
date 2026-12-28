@@ -8,6 +8,8 @@ A pixel town on a strip above your taskbar or Dock. It grows while you work with
 
 Choose **Customize town → Theme → Fantasy · Crown of Ash** in the tray for a five-stage campaign. Defend three fronts and reclaim ground with each completed tool-using turn. Both themes share your score and sessions.
 
+**바람빛 항구 · 봄**에서는 흰 모자 마법사가 골목과 성문 밖 다리를 오갑니다. 띠의 왼쪽이나 오른쪽 가장자리에 마우스를 두면 걷고, 창에서는 방향키나 A/D로도 움직입니다. 세션마다 판타지 동료 한 명이 나타납니다. 동료 위에 마우스를 올리면 세션 이름과 작업 상태가 보입니다. 이 테마에서는 점수와 문명 성장이 멈춥니다.
+
 띠 전체가 길 하나로 이어진 한 동네입니다. 왼쪽 **산**에서 재료를 캐고(읽기, 명령), 가운데 **마을**에서 물건을 만들고(편집), 오른쪽 **항구**에서 바깥세상과 주고받습니다(웹). 뒷줄 집은 작고 흐리게, 앞줄 집은 크고 또렷하게 그려 깊이를 냅니다.
 
 - **닥스훈트 한 마리가 켜진 세션 하나**입니다. 크림색은 Claude Code, 검정·황갈색은 Codex이고, 서브에이전트는 따라다니는 강아지입니다. 읽기, 편집, 명령, 웹에 따라 일터가 다릅니다. `cat`이나 `git log`처럼 보기만 하는 명령은 읽기로 칩니다. 한 시간 넘게 쉰 세션은 집에 들어가 상태판에서만 세고, 가장 최근에 쉰 세 마리는 밖에 남습니다.

@@ -218,7 +218,7 @@ impl Town {
 
     /// 읽을 때가 됐으면 읽는다. 자주 불러도 된다. `seen`은 마을이 정말 눈에 보이는지 묻는다.
     pub fn update(&mut self, options: &Options, visible: bool, seen: impl FnOnce() -> bool) {
-        if visible && (options.pc || options.board) {
+        if visible && !options.harbor() && (options.pc || options.board) {
             self.pc.refresh();
         }
         let every = match (visible, self.dogs.is_empty()) {
@@ -232,6 +232,9 @@ impl Town {
             self.read_sessions(options);
             // 저장하지 못해도 메모리의 마을은 계속된다. 다음 읽기에서 다시 저장한다.
             let _ = self.store.save(&self.ledger);
+        }
+        if options.harbor() {
+            return;
         }
         if self.disaster.tick(now()) {
             self.ledger.trophies += 1;
@@ -289,8 +292,10 @@ impl Town {
             drop_copies(&mut facts, whole, self.ledger.scanned, &mut self.billed);
             self.counted |= !facts.is_empty();
             self.ledger.files.insert(files::key(&path), reading);
-            self.ledger.count(&facts);
-            self.handle_hazards(hash(&files::key(&path)), &facts, options, now);
+            self.ledger.record(&facts, !options.harbor());
+            if !options.harbor() {
+                self.handle_hazards(hash(&files::key(&path)), &facts, options, now);
+            }
         }
         if scan && let Some(folders) = &self.folders {
             let unfilled = self.ledger.scanned == 0;
@@ -314,7 +319,7 @@ impl Town {
         send_home(&mut self.dogs, &live);
         self.dogs.sort_by(|a, b| a.id.cmp(&b.id));
         let working = self.dogs.iter().any(|dog| dog.doing == Doing::Work);
-        if working && now >= self.ledger.raid && self.ledger.doom.is_none() {
+        if !options.harbor() && working && now >= self.ledger.raid && self.ledger.doom.is_none() {
             self.ledger.raid = next_raid(now);
             if options.disaster != crate::disaster::Often::Off {
                 let level = 2 + u32::from(hash(&now.to_string()).is_multiple_of(3));
@@ -410,7 +415,11 @@ impl Town {
                 turns,
                 paths: ledger.paths.clone(),
             },
-            era: theme.eras[theme.era_at(turns)].name().into(),
+            era: theme
+                .eras
+                .get(theme.era_at(turns))
+                .map_or(theme.name(), |era| era.name())
+                .into(),
             claude: self.limits.and_then(|(_, limits)| limits),
             codex: ledger.codex,
         }
@@ -485,6 +494,21 @@ impl Town {
 
     /// 트레이 아이콘 설명. Windows는 127자까지만 보여 준다. `news`는 새 버전의 표시다.
     pub fn summary(&self, options: &Options, news: Option<&str>) -> String {
+        if options.harbor() {
+            let mut text = format!(
+                "{} · {} {}",
+                themes::find(&options.theme).name(),
+                t("세션", "Sessions"),
+                self.dogs.len()
+            );
+            if self.waiting() > 0 {
+                text += &format!("\n{} {}", t("승인 대기", "Waiting:"), self.waiting());
+            }
+            if let Some(news) = news {
+                text += &format!("\n{news}");
+            }
+            return text;
+        }
         let points = self.ledger.points - self.ledger.base;
         let theme = themes::find(&options.theme);
         let (era, end) = (theme.era_at(points), theme.end);
