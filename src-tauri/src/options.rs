@@ -153,6 +153,17 @@ impl Options {
         }
     }
 
+    /// 띠에서 하늘만 있는 위쪽의 비율.
+    pub fn sky_share(&self) -> f64 {
+        let ground = Self {
+            size: "small".into(),
+            ..self.clone()
+        }
+        .extra_rows();
+        let extra = self.extra_rows();
+        f64::from(extra - ground) / f64::from(crate::STRIP_DOTS + extra)
+    }
+
     pub fn extra_rows(&self) -> u32 {
         let steps = |value: &str| match value {
             "medium" => 1,
@@ -216,6 +227,8 @@ mod tests {
             for (depth, ground) in [("small", 0), ("medium", 42), ("large", 84)] {
                 options.choose("depth", depth);
                 assert_eq!(options.extra_rows(), sky + ground);
+                let rows = f64::from(84 + sky + ground);
+                assert_eq!(options.sky_share(), f64::from(sky) / rows);
             }
         }
         options.choose("theme", "europe");

@@ -14,10 +14,10 @@ const [camp, village, medieval, capital, industrial, modern, future]: Frontage["
 export const board: Record<string, Frontage> = {
   camp: {
     colors: camp,
-    trim(rect, w) {
+    trim(rect, w, h) {
       const [frame, edge] = camp;
-      for (let i = 0; i < 7; i++) rect(i * 11 + 1, -1 - (i % 3), 10, 2 + (i % 3), i % 2 ? frame : edge);
-      for (const a of [-1, w - 2]) for (let j = 0; j < 5; j++) rect(a, j * 8, 3, 7, j % 2 ? frame : edge);
+      for (let i = 0; i * 11 < w; i++) rect(i * 11 + 1, -1 - (i % 3), 10, 2 + (i % 3), i % 2 ? frame : edge);
+      for (const a of [-1, w - 2]) for (let j = 0; j * 8 + 7 <= h; j++) rect(a, j * 8, 3, 7, j % 2 ? frame : edge);
     },
   },
   village: {
@@ -47,7 +47,7 @@ export const board: Record<string, Frontage> = {
     trim(rect, w, h) {
       const [frame, edge] = capital;
       for (let i = 0; i < 6; i++) rect(8 + i * 5, -i - 1, w - 16 - i * 10, 1, i % 2 ? frame : edge);
-      for (const i of [35, 38, 41]) rect(i, -8, 2, 5, edge);
+      for (const i of [-3, 0, 3]) rect((w >> 1) + i, -8, 2, 5, edge);
       for (const a of [0, w - 2]) rect(a, 0, 2, h, edge);
     },
   },
@@ -69,7 +69,7 @@ export const board: Record<string, Frontage> = {
     colors: modern,
     trim(rect, w) {
       rect(0, -2, w, 2, modern[0]);
-      for (let i = 0; i < 4; i++) rect(58 + i * 4, -3 - i, 2, i + 2, "#92fbb8");
+      for (let i = 0; i < 4; i++) rect(w - 19 + i * 4, -3 - i, 2, i + 2, "#92fbb8");
     },
   },
   future: {

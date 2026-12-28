@@ -29,7 +29,7 @@ use serde::Serialize;
 use std::{
     fs,
     path::PathBuf,
-    sync::{Condvar, Mutex},
+    sync::{Condvar, Mutex, atomic::AtomicBool},
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, WindowEvent};
@@ -46,8 +46,12 @@ struct Shared {
     view: Mutex<Option<View>>,
     /// 기록 창이 열려 있는 동안 마지막으로 보낸 기록.
     report: Mutex<Option<Report>>,
-    /// 닥스가 나와 있는 띠의 자리. 띠가 안 보이거나 볼 닥스가 없으면 비어 있다.
+    /// 마우스를 따라갈 띠의 자리. 띠가 안 보이거나 따라갈 까닭이 없으면 비어 있다.
     strip: Mutex<Option<pointer::Area>>,
+    /// 마우스가 있는 땅 뒤에 바탕화면뿐인지. macOS에서만 참이 된다.
+    bare: AtomicBool,
+    /// 마우스가 열 수 있는 닥스 위에 있는지.
+    open: AtomicBool,
     /// 메뉴를 고르면 다음 1초를 기다리지 않고 반영한다.
     wake: Condvar,
     data: PathBuf,
@@ -233,8 +237,11 @@ fn watch(app: &AppHandle, mut town: Town) {
         let view = town.view(&options, visible, dot);
         *shared.strip.lock().unwrap() = screen
             .zip(last)
-            .filter(|_| visible && !windowed && !view.dogs.is_empty())
-            .map(|(screen, (at, size))| pointer::Area::new(screen, at, size));
+            // macOS는 닥스가 없어도 바탕화면으로 갈 클릭을 막아야 한다.
+            .filter(|_| {
+                visible && !windowed && (cfg!(target_os = "macos") || !view.dogs.is_empty())
+            })
+            .map(|(screen, (at, size))| pointer::Area::new(screen, at, size, options.sky_share()));
         let mut sent = shared.view.lock().unwrap();
         if sent.as_ref() != Some(&view) {
             let _ = app.emit("town", &view);
@@ -329,6 +336,8 @@ fn main() {
                 view: Mutex::new(None),
                 report: Mutex::new(None),
                 strip: Mutex::new(None),
+                bare: AtomicBool::new(false),
+                open: AtomicBool::new(false),
                 wake: Condvar::new(),
                 data,
             });
