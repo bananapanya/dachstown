@@ -1,5 +1,5 @@
 /** 한 문명의 끝. 유성우가 쏟아지고 거대 운석이 충돌한 뒤, 재가 걷히면 구석기다. 언제 시작하고 끝나는지는 Rust가 정한다. */
-import { GY, H, clamp, noise } from "./art";
+import { GY, clamp, noise } from "./art";
 import type { Effects } from "./effects";
 import { IMPACT_RUIN, FRAGMENTS, SHOCK_SPEED, type Land } from "./land";
 
@@ -89,7 +89,7 @@ export class Doom {
     const center = land.impactCenter();
     if (t >= 0 && t < HIT) {
       ctx.fillStyle = "rgba(115,42,28," + 0.23 * clamp(t / HIT) + ")";
-      ctx.fillRect(0, -land.extra, land.width, H + land.extra);
+      ctx.fillRect(0, -land.extra, land.width, land.height + land.extra);
       for (let i = 0; i < COUNT; i++) {
         const p = (t - FIRST - i * EVERY) / FLIGHT;
         if (p >= 0 && p < 1) this.rock(ctx, land.fragment(i) + 125 * (1 - p), (GY - 8) * p - land.extra * (1 - p), 3, t + i);
@@ -132,7 +132,7 @@ export class Doom {
       const flash = clamp(1 - elapsed / 0.85);
       if (flash > 0 && !calm.matches) {
         ctx.fillStyle = "rgba(255,225,165," + flash + ")";
-        ctx.fillRect(0, -land.extra, land.width, H + land.extra);
+        ctx.fillRect(0, -land.extra, land.width, land.height + land.extra);
       }
     }
     if (this.gloom(now) > 0.5 && (t < 0 || t > HIT + 2)) this.ash(ctx, land, now);
@@ -252,7 +252,7 @@ export class Doom {
       const x = noise(i, 3, 477) * land.width + Math.sin(now / 1700 + i) * 6;
       const ember = i % 6 === 0;
       ctx.fillStyle = ember ? "#ff8a3a" : i % 2 ? "#a39a96" : "#77706f";
-      ctx.fillRect(Math.round(x), Math.round(ember ? H - p * 60 : 16 - land.extra + p * (H + land.extra - 16)), 1, 1);
+      ctx.fillRect(Math.round(x), Math.round(ember ? land.height - p * 60 : 16 - land.extra + p * (land.height + land.extra - 16)), 1, 1);
     }
   }
 }

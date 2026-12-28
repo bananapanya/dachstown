@@ -14,7 +14,7 @@ const enemies = [
   ["bat", "skeleton", "spider"],
   ["giant", "demon", "demon"],
 ];
-const troopScale = [0.6, 0.78, 0.94];
+const troopScale = [0.6, 0.78, 0.94, 1, 1.09];
 
 function soldier(ctx: Ctx, f: Frame, name: string, frame: number, x: number, y: number, size: number, left: boolean, lift = 0) {
   const w = widthOf(name);
@@ -42,7 +42,9 @@ export class Company implements Life {
   private lastVolley = -1;
   private fired = -1e6;
   private fireball: { start: number; x: number; y: number; target: number; floor: number } | null = null;
-  private duels = [0, 1, 2, 3].map((id) => new Duel(id));
+  // 3번은 다리 뒤편 교전이 쓰던 박자를 유지한다.
+  private rearDuel = new Duel(3);
+  private duels = [0, 1, 2, 4, 5].map((id) => new Duel(id));
   private rally = new Rally();
   private time = 0;
   private march = [0, 0, 0, 0];
@@ -109,7 +111,8 @@ export class Company implements Life {
     // 증원군은 집결지까지 행군한다. 전선이 밀리거나 길이가 바뀌어도 지난 거리를 되감지 않는다.
     const durations = [7.6, 5.9, 4.6, Math.max(7, this.land.tracks.reserves.length / 28)];
     for (let i = 0; i < durations.length; i++) this.march[i] = (this.march[i] + dt / durations[i]) % 1;
-    const supports = [this.task.pass, this.task.road, this.task.grove, this.task.road];
+    this.rearDuel.update(dt, counter, this.task.road);
+    const supports = [this.task.pass, this.task.road, this.task.grove, this.task.grove, this.task.road];
     this.duels.forEach((duel, i) => duel.update(dt, counter, supports[i]));
     if (this.fireball && now - this.fireball.start >= 1050) {
       effects.add("blast", this.fireball.target, this.fireball.floor - 2, 390, now);
@@ -155,10 +158,11 @@ export class Company implements Life {
       const p = (f.now / 1250 + i * 0.13) % 1;
       dot(ctx, land.crossing + 25 + (i % 2 ? -1 : 1) * p * 12, 46 - 14 * p * (1 - p) + (i % 3), "#bbecff", 2);
     }
-    for (let y = 46; y < 84; y++) {
+    for (let y = 46; y < land.height; y++) {
       const { middle, radius } = land.river(y);
       const x = middle - radius + 1 + ((Math.floor(200 * noise(y, 7)) + Math.floor(f.tick / 2)) % (2 * radius - 5));
       if (y > land.roadY(x) - 5 && y < land.roadY(x) + 10) continue;
+      if (y >= H && land.lanes.some(({ foot }) => Math.abs(y - foot(x)) < 4)) continue;
       dot(ctx, x, y, "#7bb6d4", 3);
     }
     if (f.ending) return;
@@ -286,8 +290,12 @@ export class Company implements Life {
 
   among(ctx: Ctx, f: Frame) {
     if (f.fleeing || f.ending) return;
+    // 돔과 행군하는 병사들 뒤로만 후광이 비친다.
+    const { chapel } = this.land;
+    if (chapel && !chapel.dark) this.halo(ctx, f, this.land.x(chapel.u) + 0.5, chapel.y - 32 + 0.5);
     this.advance(ctx, f, 2);
     this.fight(ctx, f, 2);
+    this.flanks(ctx, f);
   }
 
   /** 반격 때 뒤쪽 성문에서 나와 방패병을 지나쳐 달리는 기병대. */
@@ -359,20 +367,265 @@ export class Company implements Life {
     }
   }
 
+  /** 일륜 바깥의 얇은 빛 고리. 낮에는 풀밭에 번지고 밤에는 광량을 낮춘다. */
+  private halo(ctx: Ctx, f: Frame, x: number, y: number) {
+    const pulse = 0.5 + 0.5 * Math.sin(f.now / 1250);
+    const r = 13 + pulse;
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    ctx.globalAlpha = (0.85 + 0.15 * pulse) * (1 - 0.42 * f.light.dark) * (1 - f.light.gloom);
+    const light = ctx.createRadialGradient(x, y, 0, x, y, r);
+    light.addColorStop(0, "#ffefb23a");
+    light.addColorStop(0.35, "#ffe69450");
+    light.addColorStop(0.48, "#ffdf842d");
+    light.addColorStop(0.53, "#fff0b580");
+    light.addColorStop(0.59, "#ffdf8428");
+    light.addColorStop(1, "#ffd16b00");
+    ctx.fillStyle = light;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    ctx.restore();
+  }
+
+  /** 등불의 번짐은 작은 광원 부근에만 겹쳐 도트의 윤곽을 살린다. */
   near(ctx: Ctx, f: Frame) {
-    if (this.land.height <= H || f.fleeing || f.ending) return;
-    const walk = (name: string, from: number, to: number, phase: number, platform?: number) => {
-      const t = (this.time / 17 + phase) % 2;
-      const step = t < 1 ? t : 2 - t;
-      const x = this.land.x(from + (to - from) * step);
-      const foot = platform === undefined ? this.land.kingRoad(x) + 2 : platform + Math.round(3 * Math.sin(Math.PI * step));
-      soldier(ctx, f, name, Math.floor(this.time * 4) % 2, x, foot, 0.94, t >= 1);
+    const land = this.land;
+    if (land.height <= H || f.ending || f.fleeing || f.plan.damage >= 3 || f.light.dark < 0.18) return;
+    const { chapel } = land;
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    const lamp = (u: number, y: number, size: number, hue: string) => {
+      if (y - size > land.height) return;
+      const x = land.x(u);
+      const r = size * (1 + 0.04 * Math.sin(f.now / 204 + x));
+      const pool = ctx.createRadialGradient(x, y, 0, x, y, r);
+      pool.addColorStop(0, hue + "72");
+      pool.addColorStop(0.28, hue + "32");
+      pool.addColorStop(1, hue + "00");
+      ctx.fillStyle = pool;
+      ctx.fillRect(x - r, y - r, r * 2, r * 2);
     };
-    walk(`man/${f.plan.era}/0`, 482, 546, 0.2);
-    walk(`man/${f.plan.era}/1`, 548, 602, 1.1);
-    if (this.land.height > H * 1.5) {
-      walk("goblin", 608, 633, 0.7, 151);
-      walk("orc", 704, 735, 1.4, 155);
+    ctx.globalAlpha = f.light.dark * 0.45;
+    if (land.marketOpen) {
+      lamp(348, 103, 26, "#ff9a39");
+      lamp(409, 103, 25, "#ff9a39");
+      lamp(385, 124, 24, "#ff8027");
+    }
+    if (chapel) lamp(chapel.u, chapel.y - 7, 15, chapel.dark ? "#ff4722" : "#81bdff");
+    if (Math.abs(land.frontDistance(480, 144)) > 56) lamp(480, 128, 14, "#ff9a39");
+    if (land.imperialCity) {
+      lamp(815, 83, 22, "#ff4822");
+      lamp(840, 109, 19, "#c65aff");
+      lamp(840, 131, 12, "#bd64ff");
+      lamp(920, 129, 22, "#ff5822");
+      lamp(895, 101, 14, "#ff6a32");
+    }
+    ctx.restore();
+  }
+
+  private trades(ctx: Ctx, f: Frame) {
+    const night = f.light.dark > 0.5;
+    for (const { kind, x, y } of this.land.workplaces) {
+      if (kind === "mill") {
+        // 천은 살대의 한쪽에만 걸어 네 날개의 회전 방향을 드러낸다.
+        const hub = y - 15;
+        for (let arm = 0; arm < 4; arm++) {
+          const a = this.time * 0.51 + arm * Math.PI / 2 + 0.48;
+          const dx = Math.cos(a), dy = Math.sin(a);
+          for (let i = 1; i <= 11; i++) {
+            dot(ctx, x + i * dx, hub + i * dy, night ? "#392d3d" : "#694744");
+            if (i < 5) continue;
+            for (let j = 1; j <= 2; j++) {
+              const cloth = i % 3 ? (night ? "#908a87" : "#ddc59a") : (night ? "#716d77" : "#b49472");
+              dot(ctx, x + dx * i - dy * j, hub + dy * i + dx * j, cloth);
+            }
+          }
+        }
+        dot(ctx, x - 1, hub - 1, "#563948", 3, 3);
+        dot(ctx, x, hub, night ? "#9a745a" : "#e6b976");
+        continue;
+      }
+      if (y >= this.land.height) continue;
+      if (kind === "barn") {
+        for (const i of [0, 1]) {
+          const t = this.time * 0.42 + i * 2;
+          soldier(ctx, f, "sheep", 0, x - 6 + 13 * i + 3 * Math.sin(t), y + 6 + i * 4, 1, Math.cos(t) < 0);
+        }
+        continue;
+      }
+      if (kind === "smithy") {
+        const beat = this.time % 1.6;
+        const swing = clamp((beat - 0.3) * 3) - clamp((beat - 0.67) * 10);
+        soldier(ctx, f, `man/${f.plan.era}/2`, 0, x + 5, y + 1, 1, true);
+        for (let k = 0; k < 4; k++) dot(ctx, x + 3 - k, y - 5 - k * swing, "#985f42");
+        dot(ctx, x - 1, y - 6 - 4 * swing, night ? "#88818b" : "#b9b1a4", 3, 2);
+        dot(ctx, x - 1, y - 5, "#db8342", 3);
+        if (beat > 0.74 && beat < 1.04) {
+          const t = (beat - 0.74) / 0.3;
+          for (const k of [-4, -2, 3]) dot(ctx, x + k * t, y - 5 - Math.sin(t * 3) * Math.abs(k), "#ffd071");
+        }
+        dot(ctx, x - 11, y - 7, "#ed8541", 3, 2);
+        dot(ctx, x - 10, y - 7 - (f.tick % 2), "#ffd87b", 1, 2);
+        ctx.save();
+        for (let i = 0; i < 4; i++) {
+          const t = (this.time * 0.37 + i / 4) % 1;
+          ctx.globalAlpha = 0.5 * (1 - t);
+          dot(ctx, x - 11 + t * 6, y - 23 - 10 * t, "#bab1a3", 3 + i % 2, 2);
+        }
+        ctx.restore();
+        continue;
+      }
+      // 사격은 병영 마당 안에서만 반복한다.
+      const t = this.time % 3.1;
+      const start = x - this.land.x(27);
+      soldier(ctx, f, "archer", t < 1 ? 2 : t < 1.45 ? 3 : 0, start, y - 3, 0.78, false);
+      if (t >= 1 && t < 1.45) {
+        const u = (t - 1) / 0.45;
+        const tip = start + 6 + (x - start - 6) * u;
+        const h = y - 10 + 3 * u - Math.sin(u * Math.PI);
+        dot(ctx, tip - 5, h, "#614237", 5);
+        dot(ctx, tip, h, "#c7bcab");
+      }
+    }
+  }
+
+  /** 신전 순례와 제련소 일꾼은 성 안의 돌길을 따른다. */
+  private citadel(ctx: Ctx, f: Frame) {
+    const land = this.land;
+    const lift = land.x(927) + 9;
+    const cable = Math.round(6 + 5 * Math.cos(this.time * 1.46));
+    dot(ctx, lift, 87, "#412a37", 1, cable);
+    f.sheet.draw(ctx, "crate", 0, lift - 2, 92 + cable - GY);
+    for (let k = 0; k < 2; k++) {
+      const t = (this.time / 5.2 + k + 0.15) % 2;
+      const loaded = t > 1;
+      const u = loaded ? 2 - t : t;
+      const x = land.x(898 + 35 * u);
+      const y = 107 - Math.floor(u * 4) + (loaded ? 2 : -1);
+      const pose = Math.floor(this.time * 4 + k) % 2;
+      soldier(ctx, f, "goblin", pose, x, y, 0.65, loaded);
+      if (loaded) f.sheet.draw(ctx, "crate", 0, x - 6, y - 2 - GY - pose);
+    }
+    // 수문에서 떨어지는 용암과 용광로의 불티.
+    for (let i = 0; i < 7; i++) {
+      const t = (this.time + i * 0.37) % 1;
+      dot(ctx, land.x(895) - 6 + 4 * t + (i % 3), 88 - 10 * t, t < 0.5 ? "#ee9955" : "#a85950");
+      if (i < 4) dot(ctx, land.x(920) + i - 2 - t, 125 + 7 * t, "#fbb463", 1, 2);
+    }
+    const shrine = land.x(840);
+    for (let i = 0; i < 6; i++) {
+      const a = this.time * 0.78 + i * Math.PI / 3;
+      dot(ctx, shrine + 6 * Math.cos(a), 109 + 2 * Math.sin(a), i % 2 ? "#dda4e8" : "#a573bd");
+    }
+    if (land.height <= 140) return;
+    const dark = f.light.dark > 0.5;
+    const robe = dark ? "#45325b" : "#765286";
+    const trim = dark ? "#ac8164" : "#dfb47c";
+    for (let i = 0; i < 2; i++) {
+      const t = (this.time / 9 + i) % 2;
+      const u = clamp((t < 1 ? t : 2 - t) * 1.25);
+      const x = land.x(832 + 8 * u) + (i ? -3 : 3);
+      const y = Math.round(157 - 15 * u);
+      const hand = t < 1 ? 1 : -1;
+      const step = u < 1 ? Math.floor(this.time * 3 + i) % 2 : 0;
+      shadow(ctx, x - 4, 8, y - GY);
+      dot(ctx, x - 3, y - 2, "#30223d", 7, 2);
+      dot(ctx, x - 2, y - 7, robe, 5, 6);
+      dot(ctx, x - 2, y - 2, trim, 5);
+      dot(ctx, x, y - 6, trim, 1, 4);
+      dot(ctx, x - 2, y - 9 + step, "#352238", 5, 3);
+      dot(ctx, x - 1, y - 10 + step, robe, 3, 2);
+      dot(ctx, x + hand, y - 8 + step, "#e5a4e8");
+      dot(ctx, x + hand * 3, y - 7, trim, 1, 7);
+      dot(ctx, x + hand * 3, y - 9, "#d29fdd", 1, 2);
+    }
+  }
+
+  /** 여울 양쪽에서 증원군이 합류한다. 진격 중에도 공방과 보급은 같은 길 위에서 이어진다. */
+  private flanks(ctx: Ctx, f: Frame) {
+    const { land } = this;
+    if (land.height <= H) return;
+    const glint = f.light.dark > 0.5 ? "#486477" : "#94bbaf";
+    for (let i = 0; i < 5; i++) {
+      const d = (f.tick + i * 8) % 13;
+      dot(ctx, land.springX - 2 + i - Math.floor(d / 5), 113 + d, glint, 1, 2);
+      const t = (this.time * 0.6 + i * 0.37) % 1;
+      dot(ctx, land.springX - 10 + i * 5 + 3 * t, 128 + i, glint, Math.round(4 * Math.sin(Math.PI * t)));
+    }
+    if (land.imperialCity) this.citadel(ctx, f);
+    if (f.plan.damage < 3) this.trades(ctx, f);
+    for (const [u, y] of [
+      [855, 98],
+      [756, 139],
+      [827, 146],
+      [853, 146],
+    ]) {
+      const x = land.x(u);
+      if (y - 9 > land.height || x < land.fronts[2] + 50) continue;
+      dot(ctx, x - 2, y + 1, "#483243", 5, 3);
+      dot(ctx, x - 4, y, "#432034", 9, 2);
+      dot(ctx, x - 3, y, "#af7b5a", 7);
+      for (let i = -3; i <= 3; i++) {
+        const h = 3 + Math.floor(4 * noise(i, f.tick, u)) - Math.abs(i);
+        dot(ctx, x + i, y - h, "#ff5626", 1, h);
+        dot(ctx, x + i, y - h * 0.5, "#ffdc65", 1, Math.ceil(h * 0.5));
+      }
+    }
+    if (land.marketOpen && f.plan.damage < 3) {
+      // 광장에 장을 보러 오는 주민은 좌판의 앞쪽을 돌고, 등불은 해 질 무렵 켜진다.
+      for (let k = 0; k < 6; k++) {
+        const t = (this.time / (6 + k) + 0.41 * k) % 2;
+        const x = land.x(339 + (t < 1 ? t : 2 - t) * 70);
+        const y = 132 + Math.round(4 * Math.cos(t * Math.PI) + (k % 3) * 2);
+        soldier(ctx, f, k === 2 ? "kid/1" : `man/${f.plan.era}/${k}`, Math.floor(this.time * 4 + k) % 2, x, y, 1, t >= 1);
+      }
+      for (const u of [348, 409]) {
+        dot(ctx, land.x(u) - 1, 101, "#662c33", 3, 5);
+        dot(ctx, land.x(u) - 1, 102, f.light.dark > 0.28 ? "#ffec8a" : "#ee9150", 3, 3);
+      }
+    }
+    // 사선 길은 윗마을과 여울을 잇는다. 원경에서 내려오며 조금씩 커진다.
+    for (const [i, route] of land.links.entries()) {
+      const t = (this.time / (14 + i) + i * 0.39) % 2;
+      const p = along(route, t < 1 ? t : 2 - t);
+      // 성문 안쪽은 방벽에 가려졌다가 계단부터 보인다.
+      if ((i === 1 && p.y < 99 && Math.abs(land.frontDistance(371, 92)) > 64) || (i === 2 && p.y < 88)) continue;
+      const enemy = i === 2 || (i === 1 && land.frontDistance(371, 92) < 0);
+      const name = enemy ? "orc" : i === 1 ? "guard" : `man/${f.plan.era}/0`;
+      soldier(ctx, f, name, Math.floor(this.time * 5) % 2, p.x, p.y, 0.7 + p.y / 440, p.left !== t > 1);
+    }
+    for (const [index, { center, foot }] of land.lanes.entries()) {
+      if (index === 1 && land.height <= H + H / 2) continue;
+      const lane = index + 3;
+      const since = (f.now - this.rally.start) / 1000;
+      const { line } = clash(this.time, lane, this.task.pressure, since);
+      const contact = center + line;
+      const enemy = index ? ["goblin", "orc", "giant", "skeleton", "demon"][land.stage] : enemies[land.stage][1];
+      // 주민과 짐말은 후방에서만 왕래한다.
+      for (let k = 0; k < 7; k++) {
+        const t = (this.time / (10 + k) + 0.23 * k) % 2;
+        const x = land.x(40 + k * 78 + 62 * (t < 1 ? t : 2 - t));
+        if (x > center - 102) continue;
+        const name = k === 3 ? "horse" : k === 1 && index ? "sheep" : `man/${f.plan.era}/${k % 3}`;
+        soldier(ctx, f, name, Math.floor(this.time * 4 + k) % 2, x, foot(x) + (k % 3), 1, t >= 1);
+      }
+      for (const side of [-1, 1]) {
+        const ally = side < 0;
+        const span = Math.min(154, (ally ? center : land.width - center) - 15);
+        for (let k = 0; k < 5; k++) {
+          const t = (this.time * (index ? 0.096 : 0.081) + k * 0.2 + noise(k, side, index) * 0.105 + side * 0.13 + 1) % 1;
+          const x = center + side * span * (1 - t) + (line + side * 23) * t;
+          const y = foot(x) - 4 + (k % 3) * 3;
+          const mounted = land.stage >= 2 && k % 3 === 0;
+          const name = ally ? (mounted ? "knight" : "guard") : k === 2 ? "standard" : mounted ? "raider" : enemy;
+          const pose = Math.floor(this.time * 6 + k) % (mounted || name === "standard" ? 4 : 2);
+          ctx.save();
+          ctx.globalAlpha = clamp(Math.min(t * 10, (1 - t) * 9));
+          soldier(ctx, f, name, pose, x, y, 0.9 + index * 0.1, !ally, Math.abs(Math.sin(t * 55)));
+          ctx.restore();
+        }
+      }
+      const lead = index ? (land.stage >= 2 ? "knight" : "guard") : "archer";
+      this.pair(ctx, f, lane, contact, lead, enemy, false);
     }
   }
 
@@ -504,7 +757,7 @@ export class Company implements Life {
 
   /** 같은 접점에서 겨누고, 내딛고, 무기가 닿은 뒤에만 상대가 물러선다. */
   private pair(ctx: Ctx, f: Frame, lane: number, center: number, ally: string, foe: string, rear: boolean) {
-    const { age, blocked, ally: attacking } = this.duels[rear ? 3 : lane];
+    const { age, blocked, ally: attacking } = rear ? this.rearDuel : this.duels[lane];
     const bow = ally === "archer";
     const shot = bow && attacking;
     const m = motion(age, blocked, shot);

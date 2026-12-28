@@ -19,6 +19,8 @@ pub struct Options {
     pub zoom: String,
     /// 하늘 높이. `small`, `medium`, `large`.
     pub size: String,
+    /// 판타지에서 보이는 지형 깊이. 하늘과 도트 배율에 영향이 없다.
+    pub depth: String,
     pub tour: bool,
     /// `themes.json`에 있는 테마의 이름표.
     pub theme: String,
@@ -52,6 +54,7 @@ impl Default for Options {
             behind: false,
             zoom: "small".into(),
             size: "small".into(),
+            depth: "small".into(),
             tour: false,
             theme: themes::THEMES[0].id.clone(),
             era: auto(),
@@ -106,6 +109,7 @@ impl Options {
             "monitor" => self.monitor = value.into(),
             "zoom" => self.zoom = value.into(),
             "size" => self.size = value.into(),
+            "depth" => self.depth = value.into(),
             "theme" => self.wear(value),
             "era" => self.era = value.into(),
             "time" => self.time = value.into(),
@@ -150,15 +154,16 @@ impl Options {
     }
 
     pub fn extra_rows(&self) -> u32 {
-        let step = if self.theme == "fantasy" {
-            crate::STRIP_DOTS / 2
-        } else {
-            44
-        };
-        match self.size.as_str() {
-            "medium" => step,
-            "large" => 2 * step,
+        let steps = |value: &str| match value {
+            "medium" => 1,
+            "large" => 2,
             _ => 0,
+        };
+        let sky = 44 * steps(&self.size);
+        if self.theme == "fantasy" {
+            sky + crate::STRIP_DOTS / 2 * steps(&self.depth)
+        } else {
+            sky
         }
     }
 
@@ -168,6 +173,7 @@ impl Options {
             "monitor" => &self.monitor,
             "zoom" => &self.zoom,
             "size" => &self.size,
+            "depth" => &self.depth,
             "theme" => &self.theme,
             "era" => &self.era,
             "time" => &self.time,
@@ -209,11 +215,17 @@ mod tests {
             assert_eq!((options.extra_rows(), options.zoom_step()), (88, step));
         }
         options.choose("theme", "fantasy");
-        for (size, expected) in [("small", 0), ("medium", 42), ("large", 84)] {
+        for (size, sky) in [("small", 0), ("medium", 44), ("large", 88)] {
             options.choose("size", size);
-            assert_eq!(options.extra_rows(), expected);
+            for (depth, ground) in [("small", 0), ("medium", 42), ("large", 84)] {
+                options.choose("depth", depth);
+                assert_eq!(options.extra_rows(), sky + ground);
+            }
         }
+        options.choose("theme", "europe");
+        assert_eq!(options.extra_rows(), 88);
         let old: Options = serde_json::from_str(r#"{"board":false,"war":"off"}"#).unwrap();
+        assert_eq!(old.depth, "small");
         assert!(!old.tour && !old.board);
         assert_eq!(old.chosen("monitor"), monitors::AUTO);
         assert_eq!(old.zoom_step(), 0);

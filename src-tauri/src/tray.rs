@@ -24,6 +24,7 @@ struct Marks {
     choices: Vec<CheckMenuItem<Wry>>,
     show: MenuItem<Wry>,
     size: Submenu<Wry>,
+    depth: Submenu<Wry>,
     behind: CheckMenuItem<Wry>,
     updates: Submenu<Wry>,
     version: MenuItem<Wry>,
@@ -39,6 +40,7 @@ struct Marks {
 }
 
 const SIZE: &str = "size";
+const DEPTH: &str = "depth";
 const ERA: &str = "era";
 const TRAY_ICON: Image<'static> = tauri::include_image!("icons/tray.png");
 
@@ -93,11 +95,20 @@ fn groups(options: &Options) -> Vec<(&'static str, &'static str, Choices)> {
         ),
         (
             SIZE,
-            t("풍경 높이", "Landscape height"),
+            t("하늘 높이", "Sky height"),
             list(&[
                 ("small", t("낮게", "Low")),
                 ("medium", t("중간", "Medium")),
                 ("large", t("높게", "High")),
+            ]),
+        ),
+        (
+            DEPTH,
+            t("지형 깊이 (판타지)", "Terrain depth (Fantasy)"),
+            list(&[
+                ("small", t("기본", "Standard")),
+                ("medium", t("중간 (1.5배)", "Medium (1.5×)")),
+                ("large", t("크게 (2배)", "Large (2×)")),
             ]),
         ),
         ("theme", t("테마", "Theme"), themes),
@@ -282,7 +293,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         ],
     )?;
     let mut marks: Vec<CheckMenuItem<Wry>> = Vec::new();
-    let (mut size, mut eras) = (None, None);
+    let (mut size, mut depth, mut eras) = (None, None, None);
     let screens = Submenu::new(app, t("모니터", "Display"), true)?;
     let zoom = Submenu::new(app, t("마을 크기", "Town size"), true)?;
     for (group, title, choices) in groups(options) {
@@ -298,11 +309,12 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         }
         match group {
             "mode" => display.append_items(&[&submenu, &screens, &zoom])?,
-            SIZE => display.append(&submenu)?,
+            SIZE | DEPTH => display.append(&submenu)?,
             _ => town.append(&submenu)?,
         }
         match group {
             SIZE => size = Some(submenu),
+            DEPTH => depth = Some(submenu),
             ERA => eras = Some(submenu),
             _ => {}
         }
@@ -327,6 +339,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         choices: marks,
         show,
         size: size.expect("크기 메뉴"),
+        depth: depth.expect("지형 깊이 메뉴"),
         behind: behind.clone(),
         updates: news,
         version,
@@ -563,6 +576,9 @@ pub fn mark(app: &AppHandle, options: &Options) {
         .zoom
         .set_enabled(!options.windowed() && zooms.len() > 1);
     let _ = marks.size.set_enabled(!options.windowed());
+    let _ = marks
+        .depth
+        .set_enabled(!options.windowed() && options.theme == "fantasy");
     let _ = marks.behind.set_enabled(options.windowed());
 }
 

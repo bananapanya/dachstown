@@ -4,10 +4,22 @@ import { readFileSync } from "node:fs";
 import themes from "../src/themes.json" with { type: "json" };
 import art from "../src/themes/fantasy/art.json" with { type: "json" };
 import { Rally, campaign, orders, bosses, clash } from "../src/themes/fantasy/campaign.ts";
-import { along, routes } from "../src/themes/fantasy/routes.ts";
+import { along, dogRoad, lowlandFront, lowlandLanes, routes } from "../src/themes/fantasy/routes.ts";
 import { Duel, motion } from "../src/themes/fantasy/combat.ts";
+import { facades } from "../src/themes/fantasy/facades.ts";
 
 const { eras, end } = themes.find((t) => t.id === "fantasy");
+
+test("계곡 시설은 왕성 절반보다 낮고 색을 빼도 서로 다른 윤곽을 가진다", () => {
+  const silhouettes = new Set();
+  for (const [name, rows] of Object.entries(facades)) {
+    assert.ok(rows.length > 0 && rows.length < art.buildings.castle.h / 2, name);
+    for (const row of rows) assert.match(row, /^[.1-5#=+*abcdeorR!gGBvV-]+$/, name);
+    const outline = rows.map((row) => row.replace(/[^.]/g, "#").replace(/\.+$/, "")).join("\n");
+    assert.ok(!silhouettes.has(outline), name);
+    silhouettes.add(outline);
+  }
+});
 
 test("유럽을 기본으로 유지하고, 같은 점수에서 문명이 끝난다", () => {
   assert.equal(themes[0].id, "europe");
@@ -176,4 +188,77 @@ test("건물과 밤 조명, 전투 동작, 닥스 복장이 도트 시트 안에
       assert.equal(art.sprites[`dog/${coat}/${hat}`][1].length, 11);
     }
   for (const era of eras) for (let i = 0; i < 7; i++) assert.ok(art.sprites[`man/${era.id}/${i}`]);
+});
+
+test("숲에서 여울까지 영토가 이어지고 두 교전 지점은 한 턴도 뒤로 튀지 않는다", () => {
+  for (const width of [920, 960, 1440, 2560]) {
+    let previous = [0, 0];
+    for (let p = 0; p <= end; p++) {
+      const forest = (campaign(eras, end, p).fronts[2] * width) / 960;
+      assert.equal(lowlandFront(forest, width, 77), forest);
+      const lanes = lowlandLanes(forest, width);
+      lanes.forEach(({ center, foot }, i) => {
+        const y = foot(center);
+        assert.ok(center >= previous[i] && center < width);
+        assert.ok(Math.abs(lowlandFront(forest, width, y) - center) < (1.2 * width) / 960);
+        assert.ok(i === 0 ? y > 84 && y < 126 : y > 126 && y < 168);
+        previous[i] = center;
+      });
+    }
+  }
+});
+
+test("가까운 두 전장도 평시 공세와 반격에 참여하고 각자 공방을 이어간다", () => {
+  for (const lane of [3, 4]) {
+    const duel = new Duel(lane + 1);
+    let hits = 0;
+    for (let tick = 0; tick < 360; tick++) {
+      const t = tick / 30;
+      const normal = clash(t, lane, 0, 60);
+      assert.ok(normal.line < 0);
+      assert.ok(clash(t, lane, 3, 60).line < normal.line);
+      assert.equal(clash(t, lane, 0, 2.5).line, 18);
+      duel.update(1 / 30, false, false);
+      if (motion(duel.age, duel.blocked, false).impact) hits++;
+    }
+    assert.ok(hits > 0);
+  }
+});
+
+test("닥스는 펼쳐진 길에 나뉘어 서고 여울과 전선 앞에서 멈춘다", () => {
+  for (const width of [920, 960, 1440]) {
+    for (const points of [0, 60, 800, 1950, end - 1]) {
+      const forest = campaign(eras, end, points).fronts[2] * width / 960;
+      const lanes = lowlandLanes(forest, width);
+      const crossing = Math.round(601 * width / 960);
+      const road = (height, index, count) => dogRoad(lanes, height, crossing, index, count);
+      assert.equal(road(84, 0, 1), undefined);
+      assert.equal(road(125, 1, 2), undefined);
+      assert.equal(road(167, 0, 1).foot, lanes[0].foot);
+      for (const [height, deepest] of [[126, 0], [168, 1]]) {
+        assert.equal(road(height, 0, 2), undefined);
+        const solo = road(height, 0, 1);
+        assert.equal(solo.foot, lanes[deepest].foot);
+        assert.equal(road(height, 1, 2).foot, solo.foot);
+        assert.ok(solo.right >= 20 && solo.right <= Math.min(crossing - 45, lanes[deepest].center - 58));
+        for (let x = 0; x < solo.right; x++) assert.ok(solo.foot(x) > height - 42 && solo.foot(x) <= height - 4);
+      }
+      assert.equal(road(168, 2, 3).foot, lanes[0].foot);
+      assert.equal(road(168, 3, 4), undefined);
+    }
+  }
+});
+
+test("아래 두 길은 서로 다른 높이에서 고지를 돌고, 경사에서도 병력이 한 걸음씩 움직인다", () => {
+  for (const width of [920, 960, 1440, 2560]) {
+    const [upper, lower] = lowlandLanes(width / 2, width);
+    const heights = [upper, lower].map(({ foot }) => Array.from({ length: width }, (_, x) => foot(x)));
+    for (const road of heights) {
+      assert.ok(Math.max(...road) - Math.min(...road) >= 25);
+      assert.ok(road.every((y, x) => x === 0 || Math.abs(road[x - 1] - y) <= 1));
+    }
+    const separation = heights[1].map((y, x) => y - heights[0][x]);
+    assert.ok(Math.min(...separation) >= 20);
+    assert.ok(Math.max(...separation) - Math.min(...separation) >= 25);
+  }
 });

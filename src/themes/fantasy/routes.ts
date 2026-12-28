@@ -76,3 +76,83 @@ export function routes(stage: number, fronts: number[], width: number, road: (x:
   }
   return { ridge, gorge, woods, reserves: route(march) };
 }
+
+/** 숲 전선이 구릉을 돌아 강가까지 이어진다. 별도 점수 없이 같은 영토를 따라간다. */
+export function lowlandFront(forest: number, width: number, y: number) {
+  const t = Math.max(0, y - 77);
+  return forest + (width / 960) * (31 * Math.sin(t / 17) - 0.12 * t);
+}
+
+// 성벽을 따라 비탈을 내려가고 강을 건넌 뒤 다시 고지로 오른다.
+const slopes: Point[][] = [
+  [
+    [0, 114],
+    [68, 119],
+    [140, 96],
+    [199, 101],
+    [255, 119],
+    [327, 122],
+    [402, 100],
+    [451, 94],
+    [531, 121],
+    [604, 99],
+    [660, 107],
+    [720, 121],
+    [812, 95],
+    [903, 117],
+    [960, 101],
+  ],
+  [
+    [0, 143],
+    [84, 160],
+    [156, 140],
+    [217, 144],
+    [282, 163],
+    [347, 149],
+    [412, 135],
+    [501, 162],
+    [562, 143],
+    [613, 156],
+    [676, 162],
+    [742, 142],
+    [821, 164],
+    [917, 139],
+    [960, 153],
+  ],
+];
+
+/** 보급로, 징검돌, 병력의 발이 같은 지형을 따른다. u는 960도트 시안의 가로 좌표. */
+export function lowlandY(u: number, lower: boolean) {
+  const path = slopes[Number(lower)];
+  let i = 1;
+  while (i < path.length - 1 && u > path[i][0]) i++;
+  const [x, y] = path[i - 1],
+    [end, level] = path[i];
+  const t = Math.max(0, Math.min(1, (u - x) / (end - x)));
+  return y + (level - y) * t * (1 + 0.55 * (1 - t) * (2 * t - 1));
+}
+
+export function lowlandLanes(forest: number, width: number) {
+  return [false, true].map((lower) => {
+    const line = (x: number) => lowlandY((x * 960) / width, lower);
+    // 급경사에서도 전선과 길의 교점이 흔들리지 않도록 경계 양편에서 좁힌다.
+    let left = forest - width / 16,
+      right = forest + width / 16;
+    for (let i = 0; i < 18; i++) {
+      const x = (left + right) / 2;
+      if (x < lowlandFront(forest, width, line(x))) left = x;
+      else right = x;
+    }
+    return { center: (left + right) / 2, foot: (x: number) => Math.round(line(x)) };
+  });
+}
+
+/** 두 마리면 맨 위와 맨 아래, 세 마리부터는 가운데 골목까지 쓴다. */
+export function dogRoad(lanes: ReturnType<typeof lowlandLanes>, height: number, crossing: number, index: number, count: number) {
+  const floors = height >= 168 ? 3 : height >= 126 ? 2 : 1;
+  const slot = count === 1 ? 1 : index % floors;
+  if (floors === 1 || slot === 0) return;
+  const lane = lanes[floors - slot - 1];
+  const right = Math.floor(Math.min(lane.center - 58, crossing - 45));
+  if (right >= 20) return { foot: lane.foot, right };
+}

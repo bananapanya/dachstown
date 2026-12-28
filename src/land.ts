@@ -15,9 +15,12 @@ export const SHOCK_SPEED = 185;
 export const SEA = 6;
 /** 하늘과 먼 풍경은 이 줄까지 옅어진다. 위쪽은 다른 창을 가리므로 마을의 윤곽만 남긴다. */
 const FADE = GY - 8;
+const rime = rgb("e5f1ff");
 /** 앞쪽 땅의 깊이. */
 export const NEAR = H - GY;
 
+/** 닥스가 걸을 수 있는 길. 발밑 높이와 안전하게 설 수 있는 오른쪽 끝. */
+export type DogRoad = { foot: (x: number) => number; right: number };
 export type Standing = { piece: Piece; x: number; /** 서 있는 비율. 1이면 다 지어졌다. */ up: number; ruined: boolean };
 /** 화면에 세울 마을. `points`와 `damage`는 보여 주는 값이라 실제와 다를 수 있다. */
 export type Plan = { era: string; points: number; damage: number; path: Path; /** 세상이 끝나며 무너진 비율. */ ruin: number };
@@ -54,6 +57,8 @@ export abstract class Land<A extends Art = Art> {
   front = surface(1, H);
   canopy = surface(1, H);
   protected ruin = 0;
+  /** 눈이 그친 뒤에도 지붕과 나뭇가지에 남는 눈. */
+  protected snowCaps = false;
   private color = new Uint8ClampedArray(0);
   private depth = new Uint8Array(0);
   protected lit = new Uint8ClampedArray(0);
@@ -62,6 +67,7 @@ export abstract class Land<A extends Art = Art> {
   private glow = new Float32Array(0);
   private sky = new Float32Array(0);
   private shade = new Float32Array(0);
+  private silhouettes: [number, number, number, number][] = [];
   /** 다 그린 배경과, 거기서 떼어 낸 한 겹. 장면마다 새로 잡지 않고 다시 쓴다. */
   private image = new ImageData(1, H);
   private layer = new ImageData(1, H);
@@ -72,6 +78,8 @@ export abstract class Land<A extends Art = Art> {
 
   /** 먼 산부터 맨 앞 나무까지 지형을 그린다. `layers`는 세울 건물이며 뒷줄부터 놓여 있다. */
   protected abstract paint(plan: Plan, layers: Standing[]): void;
+  dogRoad?(index: number, count: number): DogRoad | undefined;
+
   protected beach() {
     return this.width;
   }
@@ -158,6 +166,7 @@ export abstract class Land<A extends Art = Art> {
     this.depth.fill(0);
     this.when.fill(0);
     this.glow.fill(0);
+    this.silhouettes.length = 0;
     // 짓는 중인 건물도 앞뒤 순서는 다 지어졌을 때와 같다. 멀리 있는 줄부터 그린다.
     this.paint(plan, [...older, ...this.standing, ...sites].sort((a, b) => (a.piece.lane ?? 0) - (b.piece.lane ?? 0)));
   }
@@ -171,6 +180,11 @@ export abstract class Land<A extends Art = Art> {
     this.color[i * 3 + 2] = color[2];
     this.depth[i] = depth;
     this.when[i] = 0;
+  }
+
+  /** 돌출 지형과 건물의 발치. 빛을 합칠 때 해의 방향으로 그림자를 기울인다. */
+  protected groundShadow(x: number, y: number, w: number, length: number) {
+    if (y < this.height) this.silhouettes.push([x, y, w, length]);
   }
 
   /** 그림 한 조각. `keep`이 거짓인 도트는 비운다. */
@@ -190,18 +204,22 @@ export abstract class Land<A extends Art = Art> {
         if (!data[s + 3] || (keep && !keep(i, j))) continue;
         for (let k = 0; k < 3; k++) c[k] = data[s + k];
         if (shade) for (let k = 0; k < 3; k++) c[k] += (shade[k] - c[k]) * much;
+        // 절벽과 같은 깊이에서도 지붕의 윗선을 따라 눈이 쌓인다.
+        if (this.snowCaps && !keep && (j < 2 || !data[s - width * 8 + 3])) {
+          for (let k = 0; k < 3; k++) c[k] += (rime[k] - c[k]) * 0.86;
+        }
         this.put(x + i, p.y + j, c, depth);
       }
   }
 
-  protected piece({ piece: p, x, up, ruined }: Standing) {
+  protected piece({ piece: p, x, up, ruined }: Standing, tint?: { color: Rgb; amount: number }) {
     const lane = p.lane ?? 0;
     const foot = GY + lane;
     const depth = p.back ? Kind.Far : p.name === "bell" ? Kind.Bell : lane > 0 ? Kind.Front : Kind.Thing;
     const tall = foot - p.y;
     // 뒷줄은 공기에 묻혀 옅다.
-    const haze = lane < 0 ? rgb("b2cbd8") : undefined;
-    const much = lane <= -9 ? 0.37 : lane < 0 ? 0.08 : 0;
+    const haze = tint?.color ?? (lane < 0 ? rgb("b2cbd8") : undefined);
+    const much = tint?.amount ?? (lane <= -9 ? 0.37 : lane < 0 ? 0.08 : 0);
     if (ruined || up < 1) {
       const built = up * tall;
       if (ruined) this.blit(p, x, depth, (i, j) => tall - j <= tall * (0.12 + 0.34 * noise(Math.floor((p.x + i) / 3), 1, 410)), rgb("3b3034"));
@@ -260,6 +278,18 @@ export abstract class Land<A extends Art = Art> {
     const low = light.sun ? clamp(1 - (GY - 11 - light.sun.y) / 30) : 0;
     const clear = light.sun && weather === "clear" ? 1 - light.gloom : 0;
     const dark = 0.86 - 0.16 * clear;
+    for (const [x, y, w, length] of this.silhouettes) {
+      const slant = light.sun ? clamp((x - light.sun.x) / 160, -1, 1) * (0.45 + low) : 0.2;
+      const reach = Math.ceil(length * (0.5 + clear * (0.45 + low)));
+      for (let j = 0; j < reach && y + j < this.height; j++) {
+        const left = x + Math.round(slant * j);
+        const value = 1 - (0.14 + clear * 0.16) * (1 - j / reach);
+        for (let i = Math.max(0, left); i < Math.min(left + w, width); i++) {
+          const at = (y + j) * width + i;
+          shade[at] = Math.min(shade[at], value);
+        }
+      }
+    }
     for (const { piece: p, x, up } of this.standing) {
       const pier = this.shore < this.width && this.x(p.x) >= this.shore - 27;
       if (p.back || up <= 0 || pier || p.y + p.h < GY + (p.lane ?? 0)) continue;
@@ -314,7 +344,7 @@ export abstract class Land<A extends Art = Art> {
             solid(d) &&
             y > 1 &&
             (!solid(depth[i - width]) || depth[i - width] < d || !solid(depth[i - width * 2]) || (y > 2 && !solid(depth[i - width * 3])));
-          if (snow && x < this.shore + 20) {
+          if ((snow || (this.snowCaps && top)) && x < this.shore + 20) {
             // 들판에는 두껍게, 지붕과 나뭇가지에는 두 줄, 다니는 길에는 드문드문 쌓인다.
             const drifted = 0.9 + 0.1 * noise(x >> 3, y >> 1, 414);
             const deep =

@@ -1,4 +1,4 @@
-import { clamp, noise, pen, surface } from "./art";
+import { H, clamp, noise, pen, surface } from "./art";
 import type { Land } from "./land";
 import { paintOrb, type Light, type Weather } from "./sky";
 import { season } from "./season";
@@ -97,10 +97,10 @@ export function driftingLeaves(ctx: CanvasRenderingContext2D, land: Land, now: n
   const palette = spring ? ["#ff99b7", "#ffd8de", "#fff0ec"] : ["#df542f", "#ee9037", "#f8c444", "#ac3425"];
   ctx.save();
   ctx.globalAlpha = 1 - dark * 0.44;
-  for (let i = 0; i < land.shore / 18; i++) {
+  for (let i = 0; i < (land.shore / 18) * (land.height / H); i++) {
     const p = (now / (7200 + noise(i, 1, 902) * 4600) + noise(i, 2, 904)) % 1;
     const x = Math.round(noise(i, 3, 902) * (land.shore - 40) + p * 42 + Math.sin(p * 14 + i) * 6);
-    const y = Math.round(17 + 64 * p + Math.cos(p * 21 + i) * 2);
+    const y = Math.round(17 + (land.height - 20) * p + Math.cos(p * 21 + i) * 2);
     ctx.fillStyle = palette[i % palette.length];
     ctx.fillRect(x, y, 2, 1);
     if (Math.cos(i + p * 22) > 0) ctx.fillRect(x + 1, y - 1, spring ? 1 : 2, 1);

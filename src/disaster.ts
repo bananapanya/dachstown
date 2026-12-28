@@ -51,7 +51,7 @@ export class Hazards {
     if (this.fire) {
       drawFire(ctx, dot, sheet, era, fireSites(land, this.event!.level), t);
     } else {
-      const height = H + land.extra;
+      const height = land.height + land.extra;
       dot(0, -land.extra, land.width, height, "#142d5366");
       // 수평으로 빠르게 흐르는 구름 띠와 바다에서 밀려오는 포말.
       for (let i = 0; i < land.width / 6; i++) {

@@ -74,18 +74,24 @@ function layout() {
   const width = Math.max(1, Math.ceil(wide / dot));
   canvas.width = width;
   const fantasy = theme.id === "fantasy";
-  const step = fantasy ? H / 2 : 44;
-  const rows = posing ? step * 2 : windowed ? Math.max(0, Math.ceil(high / dot) - H)
-    : view.options.size === "large" ? step * 2 : view.options.size === "medium" ? step : 0;
-  const ground = fantasy ? Math.min(rows, H) : 0;
-  land.extra = rows - ground;
-  canvas.height = H + rows;
+  const steps = (value: string) => value === "large" ? 2 : value === "medium" ? 1 : 0;
+  const spare = Math.max(0, Math.ceil(high / dot) - H);
+  // 띠의 하늘과 지형은 따로 고른다. 창에서는 지형을 먼저 펼친 뒤 남는 자리를 하늘로 채운다.
+  const ground = fantasy ? (windowed ? Math.min(spare, H) : steps(view.options.depth) * H / 2) : 0;
+  land.extra = posing ? 88 : windowed ? spare - ground : steps(view.options.size) * 44;
+  canvas.height = H + ground + land.extra;
   ctx.setTransform(1, 0, 0, 1, 0, land.extra);
   composed = -1e9;
   canvas.style.width = `${(width * dot) / scale}px`;
   canvas.style.height = `${(canvas.height * dot) / scale}px`;
   if (width === land.width && H + ground === land.height) return;
+  const sameWidth = width === land.width;
   land.resize(width, H + ground);
+  if (sameWidth && shown.era) {
+    // 시야만 바뀌면 이동 중인 주민, 전투와 복구 진행을 그대로 둔다.
+    land.build(shown);
+    return;
+  }
   shown = { ...shown, era: "" };
   folk.clear();
   life.clear();
@@ -259,7 +265,8 @@ function applyView(next: View) {
   const first = view === null;
   const gained = view !== null && next.points > view.points;
   const wasVisible = view?.visible ?? false;
-  const resized = next.dot !== view?.dot || next.options.size !== view?.options.size || next.options.mode !== view?.options.mode;
+  const resized = next.dot !== view?.dot || next.options.size !== view?.options.size ||
+    next.options.depth !== view?.options.depth || next.options.mode !== view?.options.mode;
   view = next;
   doom.sync(next.doom, now);
   if (resized) layout();
