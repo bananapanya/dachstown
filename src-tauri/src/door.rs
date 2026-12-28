@@ -1,13 +1,15 @@
 //! 닥스를 누르면 그 세션이 도는 프로그램을 연다. 승인은 거기서 사람이 한다.
 
 use crate::{Shared, frame};
-use std::{io, process::Command};
+use std::{io, process::Command, sync::atomic::Ordering};
 use tauri::{AppHandle, Manager, State};
 
-/// 열 수 있는 닥스에 마우스가 올라온 동안만 띠가 클릭을 받는다.
+/// 열 수 있는 닥스에 마우스가 올라왔거나 벗어났다. 뒤에 바탕화면뿐이면 벗어나도 클릭을 계속 받는다.
 #[tauri::command]
 pub fn aim(app: AppHandle, shared: State<Shared>, id: Option<String>) {
-    catch(&app, id.is_some_and(|id| link(&shared, &id).is_some()));
+    let open = id.is_some_and(|id| link(&shared, &id).is_some());
+    shared.open.store(open, Ordering::Relaxed);
+    catch(&app, open || shared.bare.load(Ordering::Relaxed));
 }
 
 #[tauri::command(async)]

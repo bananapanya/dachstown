@@ -71,6 +71,7 @@ function layout() {
   const fit = wide / TOWN;
   const windowed = view.options.mode === "window";
   land.solid = posing || windowed;
+  canvas.toggleAttribute("data-tauri-drag-region", windowed && !aimed);
   // 창은 마을이 다 들어가는 가장 큰 도트로 그리고 남는 높이는 지형과 하늘에 쓴다. 띠는 사진을 찍는 동안에도
   // 도트를 바꾸지 않는다. 너비가 달라지면 배와 주민이 처음부터 다시 나온다.
   const dot = windowed ? Math.max(1, Math.floor(Math.min(fit, high / H))) : Math.min(view.dot, fit);
@@ -600,7 +601,7 @@ function aim(id: string | null) {
   if (id === aimed) return;
   aimed = id;
   canvas.style.cursor = id ? "pointer" : "";
-  canvas.toggleAttribute("data-tauri-drag-region", !id);
+  canvas.toggleAttribute("data-tauri-drag-region", !id && view?.options.mode === "window");
   void tell?.("aim", { id });
 }
 
@@ -672,7 +673,12 @@ function wake() {
 // 띠에는 마우스가 닿지 않아 `pointer.rs`가 대신 알려 준다.
 canvas.addEventListener("pointermove", (event) => point([event.clientX, event.clientY]));
 canvas.addEventListener("pointerleave", () => point(null));
-canvas.addEventListener("click", () => aimed && void tell?.("visit", { id: aimed }));
+canvas.addEventListener("click", (event) => {
+  // 띠가 자리를 전해 듣기 전에 눌렀을 수 있다.
+  point([event.clientX, event.clientY]);
+  if (aimed) void tell?.("visit", { id: aimed });
+});
+canvas.addEventListener("contextmenu", (event) => event.preventDefault());
 
 window.addEventListener("resize", () => {
   layout();
