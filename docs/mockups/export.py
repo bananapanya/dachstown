@@ -641,8 +641,5 @@ if __name__ == '__main__':
     for i, r in enumerate((5, 6, 7)): b, _, x, y, _, _ = capture(lambda: tree(X0, r)); trees[f'tree{i}'] = [*town.add(b), b.shape[1], b.shape[0], x - X0, y]
     art = dict(eras=eras, mountain=mountain, ridges=ridges(), trees=trees, sprites=sprites(things))
     town.save(PICTURES / 'town.png'); things.save(PICTURES / 'sprites.png')
-    # 앱 아이콘의 원본: 파란 모자를 쓴 크림색 닥스
-    m.L = Layer(); moving_dog((2, False, 0), CREAM, 'blue', y=0); a = np.dstack([m.L.c, m.L.a * 255]).astype(np.uint8)[GY - 14:GY, :16]
-    icon = Image.new('RGBA', (16, 16)); icon.paste(Image.fromarray(a, 'RGBA'), (0, 1)); icon.resize((1024, 1024), Image.NEAREST).save(OUT / 'icon.png')
     DATA.write_text(json.dumps(art, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8', newline='\n')
     print({k: len(v['pieces']) for k, v in eras.items()}, len(art['sprites']), town.y + town.h, things.y + things.h, DATA.stat().st_size)

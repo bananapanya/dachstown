@@ -36,7 +36,7 @@ section{margin:0 0 20px;overflow-x:auto}b{color:#ffdc94}strong{color:#8edcff}spa
 </style>
 <main><h1>DachsTown${fantasy?" · 잿빛 왕관":""}</h1><p>${fantasy?"마왕군이 세 길로 밀려옵니다. 일상에서 ‘한 턴 완료’를 눌러 연합의 반격을 보세요. 실제 점수에는 영향이 없습니다.":"도트 마을 미리보기 · 가상 세션과 예시 PC 수치를 사용해요."}</p>
 <nav>
-<label>시대<select id="age">${eras.map((e,i)=>'<option'+(i===Math.min(2,eras.length-1)?" selected":"")+'>'+e.name+'</option>').join("")}</select></label>
+<label>시대<select id="age">${eras.map((e,i)=>'<option'+(i===(fantasy?eras.length-1:Math.min(2,eras.length-1))?" selected":"")+'>'+e.name+'</option>').join("")}</select></label>
 <label>행사<select id="festival"><option value="none">평소</option><option value="seollal">설날</option><option value="fireworks">불꽃축제</option><option value="christmas">크리스마스</option><option value="newyear">새해</option><option value="chuseok">추석</option><option value="spring">봄꽃</option><option value="summer">여름 풍선 축제</option><option value="halloween">할로윈</option><option value="valentine">밸런타인데이</option><option value="">오늘</option></select></label>
 <label>시간<select id="time"><option value="day">낮</option><option value="afternoon">오후 4시</option><option value="dusk">노을</option><option value="night">밤 10시</option><option value="midnight">자정</option><option value="predawn">새벽 4시</option><option value="dawn">해돋이</option><option value="morning">오전 9시</option><option value="lunarDay">하루 순환 · 48초</option></select></label>
 <label>달 위상<select id="phase"><option value="">오늘</option><option value="0">삭</option><option value="0.125">초승달</option><option value="0.25">상현달</option><option value="0.375">차오르는 달</option><option value="0.5">보름달</option><option value="0.625">이지러지는 달</option><option value="0.75">하현달</option><option value="0.875">그믐달</option></select></label>
@@ -46,6 +46,7 @@ section{margin:0 0 20px;overflow-x:auto}b{color:#ffdc94}strong{color:#8edcff}spa
 <label>장면<select id="scene"><option value="">일상</option><option value="tour">전체 순환 · 시연</option><option value="party">세션별 축하 릴레이</option><option value="done">작업 완료</option><option value="commit">커밋 성공</option><option value="push">푸시 성공</option><option value="growth">건설 과정</option><option value="fire">화재와 복구</option><option value="hurricane">허리케인과 복구</option><option value="doom">메테오와 문명 초기화</option><option value="drop">엔딩 · 운석 충돌 직전부터</option><option value="restart">엔딩 · 초기화 3초 전</option></select></label>
 <label>말<select id="lang"><option value="ko">한국어</option><option value="en">English</option></select></label>
 <label>하늘 높이<select id="size"><option value="small">낮게</option><option value="medium">중간</option><option value="large">높게</option></select></label>
+${fantasy?'<label>지형 깊이<select id="depth"><option value="small">기본</option><option value="medium">중간 · 1.5배</option><option selected value="large">크게 · 2배</option></select></label>':""}
 <label>확대<select id="zoom"><option value="1">전체</option><option value="2">두 배</option><option value="port">${fantasy?"전선":"항구"} 확대</option></select></label>
 ${fantasy?`<label>갈림길<select id="path"><option value="read">마법 첨탑</option><option value="edit">기사단 숙소</option><option value="run">제련소</option><option value="web">그리핀 둥지</option></select></label>
 <label>진행<select id="progress"><option value="0">첫날</option><option selected value="0.5">중반</option><option value="1">마지막 날</option></select></label>
@@ -66,6 +67,9 @@ function toggleTour(){
  if(scene.value==="tour")scene.value=oldScene;
  else {oldScene=scene.value;scene.value="tour";}
  show();
+}
+function landscapeHeight(width,size,depth){
+ panel.style.height=Math.ceil(width*(84+({small:0,medium:42,large:84})[depth]+({small:0,medium:44,large:88})[size])/960)+"px";
 }
 function show(){
  const value=id=>document.getElementById(id).value;
@@ -98,9 +102,10 @@ function show(){
  const points=value("scene")==="growth"?starts[era]:progress?Math.floor(starts[era]+(end-starts[era])*Number(progress.value)):end;
  const port=value("zoom")==="port";
  const width=port?Math.round(Math.min(6,innerWidth/${fantasy?360:222})*960):Math.max(960,Math.floor(innerWidth))*Number(value("zoom"));
- panel.style.height=Math.ceil(width*(84+({small:0,medium:44,large:88})[value("size")])/960)+"px";
+ const depth=document.getElementById("depth")?.value??"small";
+ landscapeHeight(width,value("size"),depth);
  panel.style.width=width+'px';
- const query=new URLSearchParams({theme:"${theme.id}",points,end,lang:value("lang"),phase:value("phase"),size:value("size"),festival:value("festival"),time:value("time"),dogs:value("dogs"),dot:width*devicePixelRatio/960,season:value("season"),sky:value("sky"),scene:value("scene")});
+ const query=new URLSearchParams({theme:"${theme.id}",points,end,depth,lang:value("lang"),phase:value("phase"),size:value("size"),festival:value("festival"),time:value("time"),dogs:value("dogs"),dot:width*devicePixelRatio/960,season:value("season"),sky:value("sky"),scene:value("scene")});
  if(progress){
    const advance=document.getElementById("advance");
    advance.style.display=value("scene")?"none":"";
@@ -135,6 +140,13 @@ function show(){
  panel.parentElement.scrollLeft=port?Math.max(0,Math.round(width*focus-innerWidth/2)):0;
 }
 document.querySelector("nav").onchange=e=>{
+ if(["size","depth"].includes(e.target.id) && typeof panel.contentWindow.landscape==="function"){
+   const size=document.getElementById("size").value;
+   const depth=document.getElementById("depth")?.value??"small";
+   landscapeHeight(panel.clientWidth,size,depth);
+   panel.contentWindow.landscape(size,depth);
+   return;
+ }
  if(e.target.id==="sky" && e.target.value)document.getElementById("time").value="night";
  if(e.target.id==="time" && e.target.value!=="night")document.getElementById("sky").value="";
  show();

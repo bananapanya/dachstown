@@ -73,16 +73,25 @@ function layout() {
   const dot = windowed ? Math.max(1, Math.floor(Math.min(fit, high / H))) : Math.min(view.dot, fit);
   const width = Math.max(1, Math.ceil(wide / dot));
   canvas.width = width;
-  if (posing) land.extra = 88;
-  else if (windowed) land.extra = Math.max(0, Math.ceil(high / dot) - H);
-  else land.extra = view.options.size === "large" ? 88 : view.options.size === "medium" ? 44 : 0;
-  canvas.height = H + land.extra;
+  const fantasy = theme.id === "fantasy";
+  const steps = (value: string) => value === "large" ? 2 : value === "medium" ? 1 : 0;
+  const spare = Math.max(0, Math.ceil(high / dot) - H);
+  // 띠의 하늘과 지형은 따로 고른다. 창에서는 지형을 먼저 펼친 뒤 남는 자리를 하늘로 채운다.
+  const ground = fantasy ? (windowed ? Math.min(spare, H) : steps(view.options.depth) * H / 2) : 0;
+  land.extra = posing ? 88 : windowed ? spare - ground : steps(view.options.size) * 44;
+  canvas.height = H + ground + land.extra;
   ctx.setTransform(1, 0, 0, 1, 0, land.extra);
   composed = -1e9;
   canvas.style.width = `${(width * dot) / scale}px`;
-  canvas.style.height = `${((H + land.extra) * dot) / scale}px`;
-  if (width === land.width) return;
-  land.resize(width);
+  canvas.style.height = `${(canvas.height * dot) / scale}px`;
+  if (width === land.width && H + ground === land.height) return;
+  const sameWidth = width === land.width;
+  land.resize(width, H + ground);
+  if (sameWidth && shown.era) {
+    // 시야만 바뀌면 이동 중인 주민, 전투와 복구 진행을 그대로 둔다.
+    land.build(shown);
+    return;
+  }
   shown = { ...shown, era: "" };
   folk.clear();
   life.clear();
@@ -256,7 +265,8 @@ function applyView(next: View) {
   const first = view === null;
   const gained = view !== null && next.points > view.points;
   const wasVisible = view?.visible ?? false;
-  const resized = next.dot !== view?.dot || next.options.size !== view?.options.size || next.options.mode !== view?.options.mode;
+  const resized = next.dot !== view?.dot || next.options.size !== view?.options.size ||
+    next.options.depth !== view?.options.depth || next.options.mode !== view?.options.mode;
   view = next;
   doom.sync(next.doom, now);
   if (resized) layout();
@@ -352,7 +362,7 @@ function frame() {
   life.update(scene);
   dogs.update(scene);
 
-  ctx.clearRect(0, -land.extra, land.width, H + land.extra);
+  ctx.clearRect(0, -land.extra, land.width, land.height + land.extra);
   ctx.save();
   doom.shake(ctx, now);
   upperSky(ctx, land, light, weather, now);
@@ -523,7 +533,7 @@ function rain(now: number) {
     const fall = now / (620 + noise(i, 1, 451) * 260) + noise(i, 2, 451);
     const [round, p] = [Math.floor(fall), fall % 1];
     const x = noise(i, round & 255, 452) * land.width;
-    const ground = GY + 1 + noise(i, round & 255, 453) * (H - GY - 2);
+    const ground = GY + 1 + noise(i, round & 255, 453) * (land.height - GY - 2);
     if (p < 0.82) {
       const y = 22 - land.extra + (ground - 22 + land.extra) * (p / 0.82);
       const far = (ground - y) * 0.22;
@@ -545,7 +555,7 @@ function snow(now: number) {
   for (let i = 0; i < land.width / 11; i++) {
     const p = (now / (7000 + noise(i, 1, 454) * 5000) + noise(i, 2, 454)) % 1;
     const x = noise(i, 3, 454) * land.width + Math.sin(now / 1300 + i * 2) * 4 + p * 14;
-    const y = 16 - land.extra + p * (GY + noise(i, 4, 454) * (H - GY) - 16 + land.extra);
+    const y = 16 - land.extra + p * (GY + noise(i, 4, 454) * (land.height - GY) - 16 + land.extra);
     ctx.fillStyle = `rgba(255, 255, 255, ${0.35 + 0.6 * clamp((y - 16) / 24)})`;
     ctx.fillRect(Math.round(x), Math.round(y), i % 7 ? 1 : 2, i % 7 ? 1 : 2);
   }

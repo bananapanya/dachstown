@@ -55,6 +55,7 @@ export function start(receive: (view: View) => void) {
       phase: query.get("phase") ? number("phase") : undefined,
       tour: query.get("scene") === "tour",
       mode: query.get("mode") ?? "bottom",
+      depth: query.get("depth") ?? "small",
       size: query.get("size") ?? "small",
       theme: query.get("theme") ?? "europe",
       era: query.get("era") ?? "auto",
@@ -66,6 +67,10 @@ export function start(receive: (view: View) => void) {
   };
   document.body.style.background = query.get("time") === "night" ? "#1e2230" : "#fbfbfd";
   Object.assign(window, {
+    landscape: (size: string, depth: string) => {
+      view = { ...view, options: { ...view.options, size, depth } };
+      receive(view);
+    },
     demo: (change: Partial<View>) => {
       view = { ...view, ...change };
       receive(view);

@@ -34,7 +34,7 @@ export class Duel {
 
   constructor(id: number) {
     this.id = id;
-    this.age = [-0.65, 0.12, -0.24, 0.73][id];
+    this.age = [-0.65, 0.12, -0.24, 0.73, -0.46, 0.44][id];
     this.ally = id === 2;
     this.pause = 1.1;
   }

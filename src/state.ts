@@ -55,6 +55,7 @@ export type View = {
     phase?: number;
     tour?: boolean;
     size: string;
+    depth: string;
     theme: string;
     era: string;
     time: string;

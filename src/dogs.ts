@@ -1,7 +1,7 @@
 /** 켜진 세션들. 세션 하나가 닥스훈트 한 마리다. */
 import { GY, bellLane, noise, shadow, widthOf, type Era, type Sheet } from "./art";
 import type { Effects } from "./effects";
-import type { Land } from "./land";
+import type { DogRoad, Land } from "./land";
 import { cheer } from "./festival";
 import { t } from "./tongue";
 import type { Session, Notice } from "./state";
@@ -118,6 +118,8 @@ type Dog = {
   target: number;
   /** 땅에서 앞으로 나온 도트. 클수록 가깝다. */
   lane: number;
+  road?: DogRoad;
+  climbing: boolean;
   flip: boolean;
   /** 지금 가 있거나 가는 곳. */
   goal: string;
@@ -141,11 +143,12 @@ export type Scene = {
 
 export class Dogs {
   private list: Dog[] = [];
+  private height = 0;
   /** 종을 치는 중인지. */
   ringing = false;
 
   get busy() {
-    return this.list.some((d) => d.queue.length || d.party || d.gone || d.session.doing !== "idle" || Math.abs(d.x - d.target) > 1);
+    return this.list.some((d) => d.queue.length || d.party || d.gone || d.climbing || d.session.doing !== "idle" || Math.abs(d.x - d.target) > 1);
   }
 
   /** 마우스가 올라간 닥스. */
@@ -225,13 +228,14 @@ export class Dogs {
       }
       dog.session = session;
     }
-    for (const session of sessions) {
+    for (const [index, session] of sessions.entries()) {
       if (this.list.some((d) => d.session.id === session.id)) continue;
       const seed = parseInt(session.id, 16) % 9973;
       const used = this.list.map((d) => d.look.split("/")[2]);
       const hats = HATS.map((_, i) => HATS[(seed + i) % HATS.length]);
       const hat = hats.find((h) => !used.includes(h)) ?? hats[0];
-      const home = this.home(land, seed);
+      const road = session.doing === "wait" ? undefined : land.dogRoad?.(index, sessions.length);
+      const home = Math.min(this.home(land, seed), (road?.right ?? land.width) - 18);
       this.list.push({
         session,
         changed: now,
@@ -241,7 +245,9 @@ export class Dogs {
         look: `dog/${session.codex ? "black" : "cream"}/${hat}`,
         x: home,
         target: home,
-        lane: this.lane(land, seed, "home"),
+        lane: road ? this.foot(land, road, home) : this.lane(land, seed, "home"),
+        road,
+        climbing: false,
         flip: false,
         goal: "home",
         moved: -SETTLE,
@@ -282,6 +288,10 @@ export class Dogs {
     return land.era.path === "road" ? 19 + (seed % 5) : 11 + (seed % 3) * 4;
   }
 
+  private foot(land: Land, road: DogRoad, x: number) {
+    return Math.min(land.height - 4, road.foot(x + 8)) - GY;
+  }
+
   private goal(dog: Dog, scene: Scene): [string, number | null] {
     const { land, now } = scene;
     const era: Era = land.era;
@@ -308,7 +318,13 @@ export class Dogs {
     const crowd = new Map<string, number>();
     this.ringing = false;
     this.list = this.list.filter((dog) => !(dog.gone && Math.abs(dog.x - dog.target) < 2 && dog.goal === "home"));
+    const resized = this.height !== scene.land.height;
+    this.height = scene.land.height;
+    const active = this.list.reduce((n, dog) => n + Number(!dog.gone), 0);
+    let index = 0;
     for (const dog of this.list) {
+      const previousRoad = dog.road;
+      const road = dog.gone ? (resized ? undefined : previousRoad) : scene.land.dogRoad?.(index++, active);
       const [goal, at] = this.goal(dog, scene);
       const urgent = goal === "bell" || goal === "fire" || goal === "shelter" || dog.gone;
       if (goal !== dog.goal && !urgent && now - dog.moved < SETTLE) {
@@ -323,19 +339,28 @@ export class Dogs {
         // 화면이 좁아 일터가 잘리면 끝에서라도 보이게 한다.
         if (at !== null) dog.target = Math.max(2, Math.min(at + side, scene.right - 18));
       }
-      dog.target = Math.min(dog.target, scene.right - 18);
+      // 승인 종, 소화, 피난, 공사 현장은 실제 사건이 일어나는 높이에 둔다.
+      const upstairs = dog.goal === "bell" || dog.goal === "fire" || dog.goal === "shelter" || dog.goal === "site";
+      dog.road = upstairs ? undefined : road;
+      dog.target = Math.min(dog.target, (dog.road?.right ?? scene.right) - 18, scene.right - 18);
       const far = dog.target - dog.x;
       const speed = 16 + Math.min(34, Math.abs(far) / 7);
       if (Math.abs(far) <= speed * dt) {
         dog.x = dog.target;
-        if (dog.carry === "plank" && dog.goal === "site") dog.carry = null;
-        if (dog.goal === "bell" && dog.session.doing === "wait") this.ringing = true;
       } else {
         dog.x += Math.sign(far) * speed * dt;
         dog.flip = far < 0;
       }
-      const deep = this.lane(scene.land, dog.seed, dog.goal) - dog.lane;
-      dog.lane += Math.sign(deep) * Math.min(Math.abs(deep), 8 * dt);
+      const lane = dog.road ? this.foot(scene.land, dog.road, dog.x) : this.lane(scene.land, dog.seed, dog.goal);
+      const deep = lane - dog.lane;
+      const changingRoad = dog.climbing || !!previousRoad || !!dog.road;
+      const pace = changingRoad ? 40 : 8;
+      dog.lane += resized ? deep : Math.sign(deep) * Math.min(Math.abs(deep), pace * dt);
+      dog.climbing = changingRoad && Math.abs(lane - dog.lane) > 0.5;
+      if (dog.x === dog.target && !dog.climbing) {
+        if (dog.carry === "plank" && dog.goal === "site") dog.carry = null;
+        if (dog.goal === "bell" && dog.session.doing === "wait") this.ringing = true;
+      }
       if (dog.carry === "plank" && scene.site === null) dog.carry = null;
       const count = Math.min(4, dog.session.pups);
       while (dog.pups.length < count) dog.pups.push(dog.x);
@@ -351,7 +376,7 @@ export class Dogs {
   draw(ctx: CanvasRenderingContext2D, sheet: Sheet, scene: Scene, effects: Effects) {
     let ringer = false;
     for (const dog of [...this.list].sort((a, b) => a.lane - b.lane)) {
-      const rings = dog.goal === "bell" && dog.session.doing === "wait" && Math.abs(dog.target - dog.x) <= 0.5;
+      const rings = !dog.climbing && dog.goal === "bell" && dog.session.doing === "wait" && Math.abs(dog.target - dog.x) <= 0.5;
       const lane = Math.round(dog.lane);
       ctx.translate(0, lane);
       this.one(ctx, sheet, scene, effects, dog, lane, rings && !ringer);
@@ -459,7 +484,7 @@ export class Dogs {
   private one(
     ctx: CanvasRenderingContext2D,
     sheet: Sheet,
-    { now, tick }: Scene,
+    { now, tick, land }: Scene,
     effects: Effects,
     dog: Dog,
     lane: number,
@@ -468,7 +493,7 @@ export class Dogs {
     const { x, session, seed } = dog;
     const hat = session.doing === "work" && session.spot && theme.workHats?.[session.spot];
     const look = hat ? `dog/${session.codex ? "black" : "cream"}/${hat}` : dog.look;
-    const moving = Math.abs(dog.target - x) > 0.5;
+    const moving = dog.climbing || Math.abs(dog.target - x) > 0.5;
     shadow(ctx, x, widthOf(look), 0);
     dog.pups.forEach((at, i) =>
       sheet.draw(
@@ -476,7 +501,8 @@ export class Dogs {
         session.codex ? "pup/black" : "pup/cream",
         moving ? tick + i : 0,
         at,
-        moving || (tick + i * 3) % 14 > 1 ? 0 : -2,
+        (dog.road && !dog.climbing ? this.foot(land, dog.road, at - 4) - lane : 0) +
+          (moving || (tick + i * 3) % 14 > 1 ? 0 : -2),
         dog.flip,
       ),
     );
