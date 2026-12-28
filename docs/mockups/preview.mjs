@@ -46,7 +46,7 @@ section{margin:0 0 20px;overflow-x:auto}b{color:#ffdc94}strong{color:#8edcff}spa
 <label>장면<select id="scene"><option value="">일상</option><option value="tour">전체 순환 · 시연</option><option value="party">세션별 축하 릴레이</option><option value="done">작업 완료</option><option value="commit">커밋 성공</option><option value="push">푸시 성공</option><option value="growth">건설 과정</option><option value="fire">화재와 복구</option><option value="hurricane">허리케인과 복구</option><option value="doom">메테오와 문명 초기화</option><option value="drop">엔딩 · 운석 충돌 직전부터</option><option value="restart">엔딩 · 초기화 3초 전</option></select></label>
 <label>말<select id="lang"><option value="ko">한국어</option><option value="en">English</option></select></label>
 <label>하늘 높이<select id="size"><option value="small">낮게</option><option value="medium">중간</option><option value="large">높게</option></select></label>
-${fantasy?'<label>지형 깊이<select id="depth"><option value="small">기본</option><option value="medium">중간 · 1.5배</option><option selected value="large">크게 · 2배</option></select></label>':""}
+<label>지형 깊이<select id="depth"><option value="small">기본</option><option value="medium">중간 · 1.5배</option><option selected value="large">크게 · 2배</option></select></label>
 <label>확대<select id="zoom"><option value="1">전체</option><option value="2">두 배</option><option value="port">${fantasy?"전선":"항구"} 확대</option></select></label>
 ${fantasy?`<label>갈림길<select id="path"><option value="read">마법 첨탑</option><option value="edit">기사단 숙소</option><option value="run">제련소</option><option value="web">그리핀 둥지</option></select></label>
 <label>진행<select id="progress"><option value="0">첫날</option><option selected value="0.5">중반</option><option value="1">마지막 날</option></select></label>
@@ -102,7 +102,7 @@ function show(){
  const points=value("scene")==="growth"?starts[era]:progress?Math.floor(starts[era]+(end-starts[era])*Number(progress.value)):end;
  const port=value("zoom")==="port";
  const width=port?Math.round(Math.min(6,innerWidth/${fantasy?360:222})*960):Math.max(960,Math.floor(innerWidth))*Number(value("zoom"));
- const depth=document.getElementById("depth")?.value??"small";
+ const depth=value("depth");
  landscapeHeight(width,value("size"),depth);
  panel.style.width=width+'px';
  const query=new URLSearchParams({theme:"${theme.id}",points,end,depth,lang:value("lang"),phase:value("phase"),size:value("size"),festival:value("festival"),time:value("time"),dogs:value("dogs"),dot:width*devicePixelRatio/960,season:value("season"),sky:value("sky"),scene:value("scene")});
@@ -142,7 +142,7 @@ function show(){
 document.querySelector("nav").onchange=e=>{
  if(["size","depth"].includes(e.target.id) && typeof panel.contentWindow.landscape==="function"){
    const size=document.getElementById("size").value;
-   const depth=document.getElementById("depth")?.value??"small";
+   const depth=document.getElementById("depth").value;
    landscapeHeight(panel.clientWidth,size,depth);
    panel.contentWindow.landscape(size,depth);
    return;

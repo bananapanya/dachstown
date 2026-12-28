@@ -4,6 +4,13 @@ import type { Sheet } from "../../art";
 export const wagons = [49, 64];
 export const railStart = 872;
 export const railOpen = 920;
+
+// 부두의 설비는 시대가 바뀐 뒤에도 완공 전까지 이전 단계로 남는다.
+const upgrades = [4, 46, 214, 485, railOpen, 1300, 1740];
+export function portEquipment(age: number, points: number) {
+  const tier = age > 0 && points < upgrades[age] ? age - 1 : age;
+  return { tier, lift: tier >= 4 };
+}
 // 배와 화차가 모두 만차로 도착하므로 수입품은 두 야적 칸을 거친다.
 const transfers = [
   ["ship", "quay"],

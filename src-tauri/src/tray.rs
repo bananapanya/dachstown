@@ -104,7 +104,7 @@ fn groups(options: &Options) -> Vec<(&'static str, &'static str, Choices)> {
         ),
         (
             DEPTH,
-            t("지형 깊이 (판타지)", "Terrain depth (Fantasy)"),
+            t("지형 깊이", "Terrain depth"),
             list(&[
                 ("small", t("기본", "Standard")),
                 ("medium", t("중간 (1.5배)", "Medium (1.5×)")),
@@ -576,9 +576,7 @@ pub fn mark(app: &AppHandle, options: &Options) {
         .zoom
         .set_enabled(!options.windowed() && zooms.len() > 1);
     let _ = marks.size.set_enabled(!options.windowed());
-    let _ = marks
-        .depth
-        .set_enabled(!options.windowed() && options.theme == "fantasy");
+    let _ = marks.depth.set_enabled(!options.windowed());
     let _ = marks.behind.set_enabled(options.windowed());
 }
 
