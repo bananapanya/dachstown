@@ -21,6 +21,7 @@ pub struct Options {
     pub size: String,
     /// 판타지에서 보이는 지형 깊이. 하늘과 도트 배율에 영향이 없다.
     pub depth: String,
+    pub transparency: String,
     pub tour: bool,
     /// `themes.json`에 있는 테마의 이름표.
     pub theme: String,
@@ -55,6 +56,7 @@ impl Default for Options {
             zoom: "small".into(),
             size: "small".into(),
             depth: "small".into(),
+            transparency: "off".into(),
             tour: false,
             theme: themes::THEMES[0].id.clone(),
             era: auto(),
@@ -110,6 +112,7 @@ impl Options {
             "zoom" => self.zoom = value.into(),
             "size" => self.size = value.into(),
             "depth" => self.depth = value.into(),
+            "transparency" => self.transparency = value.into(),
             "theme" => self.wear(value),
             "era" => self.era = value.into(),
             "time" => self.time = value.into(),
@@ -178,6 +181,9 @@ impl Options {
             "large" => 2,
             _ => 0,
         };
+        if self.harbor() {
+            return crate::STRIP_DOTS / 4 * steps(&self.size);
+        }
         let sky = 44 * steps(&self.size);
         sky + crate::STRIP_DOTS / 2 * steps(&self.depth)
     }
@@ -189,6 +195,7 @@ impl Options {
             "zoom" => &self.zoom,
             "size" => &self.size,
             "depth" => &self.depth,
+            "transparency" => &self.transparency,
             "theme" => &self.theme,
             "era" => &self.era,
             "time" => &self.time,
@@ -205,6 +212,18 @@ impl Options {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn transparency_defaults_to_opaque_and_round_trips() {
+        let mut options: Options = serde_json::from_str("{}").unwrap();
+        assert_eq!(options.chosen("transparency"), "off");
+        for mode in ["all15", "all30", "all50", "top40", "top70", "top100", "off"] {
+            options.choose("transparency", mode);
+            let saved = serde_json::to_string(&options).unwrap();
+            let loaded: Options = serde_json::from_str(&saved).unwrap();
+            assert_eq!(loaded.chosen("transparency"), mode);
+        }
+    }
+
     #[test]
     fn closing_the_window_returns_to_the_last_strip() {
         let mut options = Options::default();

@@ -56,6 +56,7 @@ export function start(receive: (view: View) => void) {
       tour: query.get("scene") === "tour",
       mode: query.get("mode") ?? "bottom",
       depth: query.get("depth") ?? "small",
+      transparency: query.get("transparency") ?? "off",
       size: query.get("size") ?? "small",
       theme: query.get("theme") ?? "europe",
       era: query.get("era") ?? "auto",

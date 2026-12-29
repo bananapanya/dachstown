@@ -234,7 +234,20 @@ function dress(next: Theme) {
 /** 마지막으로 받은 마을. 테마의 그림을 읽는 사이에 온 것 중에서는 가장 새것만 쓴다. */
 let latest: View | null = null;
 
+// Apply the effect once to the composited scene. Window controls and saved photos stay clear.
+function setTransparency(value: string) {
+  const match = /^(all|top)(15|30|40|50|70|100)$/.exec(value);
+  const alpha = match ? 1 - Number(match[2]) / 100 : 1;
+  canvas.style.opacity = match?.[1] === "all" ? String(alpha) : "";
+  const mask = match?.[1] === "top"
+    ? `linear-gradient(to bottom, rgba(0,0,0,${alpha}), black 72%)` : "";
+  canvas.style.setProperty("-webkit-mask-image", mask);
+  canvas.style.maskImage = mask;
+}
+
 function receive(next: View) {
+  if (latest?.options.transparency !== next.options.transparency)
+    setTransparency(next.options.transparency);
   latest = next;
   const id = known(next.options.theme);
   if (id === "windport") {

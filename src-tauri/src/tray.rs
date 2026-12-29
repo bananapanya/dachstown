@@ -116,6 +116,19 @@ fn groups(options: &Options) -> Vec<(&'static str, &'static str, Choices)> {
                 ("large", t("크게 (2배)", "Large (2×)")),
             ]),
         ),
+        (
+            "transparency",
+            t("투명도", "Transparency"),
+            list(&[
+                ("off", t("없음 (기본)", "None (default)")),
+                ("all15", t("전체 15%", "Uniform 15%")),
+                ("all30", t("전체 30%", "Uniform 30%")),
+                ("all50", t("전체 50%", "Uniform 50%")),
+                ("top40", t("위로 갈수록 최대 40%", "Fade to 40% at top")),
+                ("top70", t("위로 갈수록 최대 70%", "Fade to 70% at top")),
+                ("top100", t("위로 갈수록 최대 100%", "Fade to 100% at top")),
+            ]),
+        ),
         ("theme", t("테마", "Theme"), themes),
         (ERA, t("시대", "Era"), ages(options)),
         (
@@ -315,7 +328,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         }
         match group {
             "mode" => display.append_items(&[&submenu, &screens, &zoom])?,
-            SIZE | DEPTH => display.append(&submenu)?,
+            SIZE | DEPTH | "transparency" => display.append(&submenu)?,
             _ => town.append(&submenu)?,
         }
         if matches!(group, ERA | "time" | "weather" | "disaster") {
