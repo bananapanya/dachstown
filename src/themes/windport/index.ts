@@ -3,7 +3,8 @@ import { grazingGround, herd } from "./wildlife";
 import { localSeason as season } from "../../season";
 import { landscape, type SeasonalArt } from "./foliage";
 import {
-  animate, cameraStart, duration, emptyLane, follow, laneOffset, practice, promenade, viewpoint,
+  animate, cameraStart, duration, elbowRoom, emptyLane, follow, haunt, practice, promenade, residents, retire, roam,
+  steer, stir, viewpoint,
   type Action, type Companion,
 } from "./motion";
 import type { Session, View } from "../../state";
@@ -1099,7 +1100,9 @@ export class Harbor {
   private keys = new Set<string>();
   private cursor: Point | null = null;
   private slots = new Map<string, number>();
-  private party = new Map<string, Companion>();
+  /** The five adventurers by slot, plus any further ones while their sessions last. */
+  private party = new Map<number, Companion>();
+  private folk = residents();
   private roamAt = 0;
   private manualAt = 0;
   private heading = 1;
@@ -1134,7 +1137,6 @@ export class Harbor {
   sync(sessions: Session[]) {
     const ids = new Set(sessions.map((s) => s.id));
     for (const id of this.slots.keys()) if (!ids.has(id)) this.slots.delete(id);
-    for (const id of this.party.keys()) if (!ids.has(id)) this.party.delete(id);
     const used = new Set(this.slots.values());
     let slot = 0;
     for (const session of sessions) {
@@ -1203,16 +1205,15 @@ export class Harbor {
     const unit = Math.min(base, w / 2.9);
     const foot = h - base + Math.round(base * 0.84);
     const size = Math.round(Math.max(12, unit * 0.28, Math.min(42, unit * 0.36)));
-    const edge = Math.min(w * 0.09, 90);
     let direction =
       Number(this.keys.has("ArrowRight") || this.keys.has("KeyD")) -
       Number(this.keys.has("ArrowLeft") || this.keys.has("KeyA"));
     const p = this.cursor;
-    if (!direction && p && p.y >= 0 && p.y < h)
-      direction = p.x < edge ? -1 : p.x > w - edge ? 1 : 0;
+    let dash = false;
+    if (!direction && p && p.y >= 0 && p.y < h) ({ direction, run: dash } = steer(p.x, w));
     this.elapsed += dt;
     if (this.action && this.elapsed >= duration[this.action]) this.action = null;
-    const running = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
+    const running = dash || this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
     if (this.action === "attack" || this.action === "skill") direction = 0;
     // Start within the first three town panels.
     const start = Math.min(2, Math.round((w * 0.45) / sceneWidth - 0.2)) + 0.2;
@@ -1349,12 +1350,13 @@ export class Harbor {
     actors.addPath(gate);
     ctx.save();
     ctx.clip(actors, "evenodd");
-    promenade(ctx, sheet, now / 1000, sceneWidth, camera, foot, size, bridgeIndex - 1);
     let hover: Session | undefined;
-    const visible = view.dogs.filter((s) => !s.away);
+    // Sessions call their adventurers to the leader. The rest live in town.
+    const visible = new Map(view.dogs.filter((s) => !s.away).map((s) => [this.slots.get(s.id)!, s]));
+    const slots = [...new Set([...roles.keys(), ...visible.keys(), ...this.party.keys()])];
     const body = size / sceneWidth;
     // Lanes widen on a long strip and close up in a small window.
-    const spacing = limit((0.8 * w) / size / (visible.length + 2), 1.05, 2.4);
+    const spacing = limit((0.8 * w) / size / (visible.size + 2), 1.05, 2.4);
     const trail = {
       leader: this.player, heading: moving ? direction : 0, pace: moving ? (unit * speed) / sceneWidth : 0,
       body, spacing, walk: (unit * 0.9) / sceneWidth, run: (unit * 1.56) / sceneWidth,
@@ -1362,35 +1364,50 @@ export class Harbor {
       min: Math.max(0, this.camera) + body,
       max: Math.min(route.length, this.camera + w / sceneWidth) - body,
     };
+    for (const r of this.folk) stir(r, dt, trail);
+    promenade(ctx, sheet, this.folk, now / 1000, sceneWidth, camera, foot, size, bridgeIndex - 1);
     const loose: Companion[] = [];
-    for (const s of visible) {
-      const slot = this.slots.get(s.id)!;
-      const [name, , , scale] = roles[slot % roles.length];
-      let c = this.party.get(s.id);
+    const cast = slots.map(slot => {
+      const address = (slot % roles.length) + 0.5 + Math.floor(slot / roles.length) * 0.2;
+      let c = this.party.get(slot);
       if (!c) {
-        const lane = emptyLane(this.party.values());
         c = {
-          x: limit(this.player + laneOffset(lane, spacing) * body, trail.min, trail.max),
-          lane, facing: 1, gait: "idle", stride: 0, pause: 9, settled: 0, shift: 0,
+          x: address, lane: -1, home: address, facing: 1, gait: "idle", stride: 0,
+          trailing: 0, placed: false, settled: 0, shift: 0, room: 0,
         };
-        this.party.set(s.id, c);
+        this.party.set(slot, c);
       }
-      const idle = s.doing === "idle";
+      return { slot, c, address, s: visible.get(slot) };
+    });
+    const crew = cast.map(({ c }) => c);
+    for (const { c, s } of cast) if (s && c.lane < 0) c.lane = emptyLane(crew);
+    for (const { slot, c, address, s } of cast) {
+      const [name, , , scale] = roles[slot % roles.length];
+      const doing = s?.doing ?? "idle";
+      const idle = doing === "idle";
       if (!idle && c.shift) {
         c.x += c.shift;
         c.shift = 0;
       }
-      follow(c, trail, dt);
+      if (s) follow(c, trail, dt, crew);
+      else retire(c, trail, dt, crew);
       const t = now / 1000 + slot * 2.71;
       const sh = Math.round(size * scale * 0.94);
-      // Rest for a few seconds after arriving, then practise away from the leader.
+      // At a spot of their own, rest for a few seconds and then practise away from the leader.
       const routine = practice(c.settled + 13 + (slot % 5) * 1.2);
-      const practising = idle && c.settled > 0;
-      const away = c.x < this.player ? -1 : 1;
-      c.shift = practising
-        ? (away * routine.offset * Math.min(1, (spacing - 1) / 1.425) * sh) / sceneWidth : 0;
-      if (c.settled > 4 && s.doing !== "wait" && (!idle || (routine.action === "idle" && !routine.offset)))
+      const practising = idle && (c.placed || !s) && c.settled > 0;
+      const away = s && c.x < this.player ? -1 : 1;
+      const between = routine.action === "idle" && !routine.offset;
+      // Measure the free space only between routines, so a walk never changes length midway.
+      if (!practising || between) {
+        c.room = elbowRoom(c, crew, s ? trail : { ...trail, min: 0, max: route.length, spacing: 9 }, away);
+        c.home = address + haunt(slot, now / 1000) * body;
+      }
+      c.shift = practising ? (away * routine.offset * c.room * sh) / sceneWidth : 0;
+      if (s && c.settled > 2 && doing !== "wait" && (!practising || between))
         loose.push(c);
+      // Adventurers beyond the five leave once they are back in town.
+      if (!s && slot >= roles.length && c.settled > 0) this.party.delete(slot);
       const x = (c.x + c.shift) * sceneWidth - camera;
       if (x < -size * 2 || x > w + size * 2) continue;
       const shade = passageDepth((x - gateLeft) / gateScale);
@@ -1403,15 +1420,17 @@ export class Harbor {
       let height = sh + Math.round(Math.sin(t * 2.6) * sh * 0.013);
       if (acting) {
         if (c.gait !== "idle") lift = animate(ctx, sheet, name, c.gait, c.stride, x, feet, sh, facing);
-        else lift = animate(ctx, sheet, name, practising ? routine.action : "idle",
+        // Without room to walk, the practice stays on the spot.
+        else lift = animate(ctx, sheet, name,
+          !practising || (routine.action === "walk" && !c.room) ? "idle" : routine.action,
           practising ? routine.time : t, x, feet, sh, facing);
         height = sh;
-      } else if (s.doing === "wait") {
+      } else if (doing === "wait") {
         // A double hop, followed by a longer pause.
         lift = sh * (0.09 * pulse(beat, 0.36) + 0.05 * pulse(beat - 0.4, 0.3));
-      } else if (s.doing === "think") {
+      } else if (doing === "think") {
         tilt = -0.065 * pulse(beat, 1.9);
-      } else if (s.doing === "work") {
+      } else if (doing === "work") {
         switch (name) {
           case "dwarf": // Two short pushes against the haft.
             tilt = 0.08 * (pulse(beat, 0.52) + pulse(beat - 0.6, 0.52));
@@ -1433,7 +1452,7 @@ export class Harbor {
       }
       const base = feet - Math.round(lift);
       const sw = acting ? sh * 0.84 : this.sprite(name + "-work", x, base, height, facing, tilt);
-      if (s.doing === "work" && !acting) {
+      if (doing === "work" && !acting) {
         if (name === "cleric") {
           for (const side of [-1, 1]) {
             const rise = (beat + (side + 1) * 0.45) % 1.8;
@@ -1446,6 +1465,7 @@ export class Harbor {
             sh * 0.055 * pulse(beat - 1.4, 0.5), lens ? "#fff09c" : "#8bffff");
         }
       }
+      if (!s) continue;
       const cy = base - height - 6 - (practising && routine.action === "skill" ? Math.round(sh * 0.27) : 0);
       ctx.fillStyle = "#243153";
       ctx.fillRect(x - 3, cy - 3, 7, 7);
@@ -1454,18 +1474,17 @@ export class Harbor {
         work: "#77eedb",
         think: "#bfa8ff",
         idle: "#d8e1f2",
-      }[s.doing];
+      }[doing];
       ctx.fillRect(x - 1, cy - 1, 3, 3);
       if (p && Math.abs(p.x - x) < sw / 2 && p.y > cy - 5 && p.y <= feet)
         hover = s;
     }
     ctx.restore();
-    // Now and then one settled companion strolls to an empty lane.
-    if (moving) this.roamAt = now + 5000;
+    // The party stops where it is. One companion at a time strolls off to a spot of its own.
+    if (moving) this.roamAt = now + 2500 + Math.random() * 2500;
     else if (now > this.roamAt && loose.length) {
-      this.roamAt = now + 5000 + Math.random() * 6000;
-      loose[Math.floor(Math.random() * loose.length)].lane =
-        emptyLane(this.party.values(), Math.floor(Math.random() * 2));
+      this.roamAt = now + 4000 + Math.random() * 5000;
+      roam(loose[Math.floor(Math.random() * loose.length)], crew, trail, Math.random() < 0.7);
     }
     const action: Action = this.action ?? (moving ? running ? "run" : "walk" : "idle");
     const screenX = playerX - camera;
