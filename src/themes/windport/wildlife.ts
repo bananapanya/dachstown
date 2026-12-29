@@ -4,7 +4,7 @@ type Habitat = "pasture" | "meadow" | "brook";
 
 // Replace the painted silhouettes with nearby turf once, before the panels
 // are split. The closest ewe straddles the pasture / mill boundary.
-export function grazingGround(ctx: Pen, deer: boolean) {
+export function grazingGround(ctx: Pen, deer: boolean, millOffset = 0) {
   const patch = document.createElement("canvas");
   patch.width = 250;
   patch.height = 120;
@@ -36,9 +36,9 @@ export function grazingGround(ctx: Pen, deer: boolean) {
   stamp(1536 + 1032, 222, 96, 51, 1536 + 953, 220, 75, 36);
   stamp(1536 + 1261, 189, 78, 43, 1536 + 1185, 192, 76, 34);
   stamp(3072 - 63, 228, 114, 58, 3072 + 55, 231, 86, 37);
-  stamp(3072 + 805, 247, 52, 38, 3072 + 852, 269, 46, 23);
-  stamp(3072 + 1211, 233, 55, 40, 3072 + 1166, 247, 44, 24);
-  stamp(3072 + 1273, 200, 48, 35, 3072 + 1226, 216, 46, 23);
+  stamp(3072 - millOffset + 805, 247, 52, 38, 3072 - millOffset + 852, 269, 46, 23);
+  stamp(3072 - millOffset + 1211, 233, 55, 40, 3072 - millOffset + 1166, 247, 44, 24);
+  stamp(3072 - millOffset + 1273, 200, 48, 35, 3072 - millOffset + 1226, 216, 46, 23);
 }
 
 const clamp = (n: number) => Math.max(0, Math.min(1, n));

@@ -23,6 +23,8 @@ pub struct Options {
     pub depth: String,
     pub transparency: String,
     pub tour: bool,
+    /// 바람빛 항구에서 주인공이 혼자 걸으며 풍경을 둘러본다.
+    pub stroll: bool,
     /// `themes.json`에 있는 테마의 이름표.
     pub theme: String,
     /// `auto`, `cycle` 또는 고른 값의 이름.
@@ -58,6 +60,7 @@ impl Default for Options {
             depth: "small".into(),
             transparency: "off".into(),
             tour: false,
+            stroll: false,
             theme: themes::THEMES[0].id.clone(),
             era: auto(),
             time: auto(),
@@ -264,7 +267,7 @@ mod tests {
         assert_eq!(options.extra_rows(), 88);
         let old: Options = serde_json::from_str(r#"{"board":false,"war":"off"}"#).unwrap();
         assert_eq!(old.depth, "small");
-        assert!(!old.tour && !old.board);
+        assert!(!old.tour && !old.stroll && !old.board);
         assert_eq!(old.chosen("monitor"), monitors::AUTO);
         assert_eq!(old.zoom_step(), 0);
         assert_eq!(old.disaster, Often::Off);

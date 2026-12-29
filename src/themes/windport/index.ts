@@ -2,7 +2,10 @@ import { townDetail, outdoorDetails } from "./details";
 import { grazingGround, herd } from "./wildlife";
 import { localSeason as season } from "../../season";
 import { landscape, type SeasonalArt } from "./foliage";
-import { animate, cameraStart, duration, practice, promenade, type Action } from "./motion";
+import {
+  animate, cameraStart, duration, emptyLane, follow, laneOffset, practice, promenade, viewpoint,
+  type Action, type Companion,
+} from "./motion";
 import type { Session, View } from "../../state";
 
 const leafColors = season === "spring" ? ["#ffb9d9", "#fff0f8"]
@@ -34,6 +37,7 @@ const streetWidth = blocks.length * span;
 
 const fieldSpan = 1536;
 const fieldFoot = 332;
+const millOffset = 320;
 const fieldArt = ["headland", "pasture", "meadow", "wheat", "springhead"] as const;
 const riverArt = ["brook", "grove", "rapids", "ruins"] as const;
 const fieldMotion: Partial<Record<typeof fieldArt[number] | typeof riverArt[number], RouteScene["animate"]>> = {
@@ -67,14 +71,33 @@ async function loadImage(file: string) {
   return img;
 }
 
+// Each source has its own skyline, including holes between branches and arches.
+async function loadScenery(name: string) {
+  const [painting, skyMask] = await Promise.all([
+    loadImage(name + ".webp"), loadImage("sky-masks/" + name + ".png"),
+  ]);
+  const panel = document.createElement("canvas");
+  panel.width = painting.width;
+  panel.height = painting.height;
+  const ctx = panel.getContext("2d")!;
+  ctx.drawImage(painting, 0, 0);
+  ctx.globalCompositeOperation = "destination-out";
+  ctx.drawImage(skyMask, 0, 0);
+  ctx.globalCompositeOperation = "source-over";
+  return panel;
+}
+
+let islands: HTMLImageElement;
 export function loadHarbor() {
   return (loading ??= Promise.all([
     ...route.map(async ({ art }) => {
-      const winter = season === "winter" && art !== "bridge";
-      const img = await loadImage(art + (winter ? "-winter.webp" : ".webp"));
-      backgrounds.set(art, art === "bridge" ? img : landscape(img, art, season));
+      const [img, snow] = await Promise.all([
+        loadScenery(art),
+        season === "winter" && art !== "bridge" ? loadImage(art + "-winter.webp") : undefined,
+      ]);
+      backgrounds.set(art, art === "bridge" ? img : landscape(img, art, season, snow));
     }),
-    loadImage("islands.webp").then(img => { images.set("islands", img); }),
+    loadImage("islands.webp").then(image => { islands = image; }),
     ...props.map(async (name) => {
       images.set(name, await loadImage(name + ".png"));
     }),
@@ -82,25 +105,13 @@ export function loadHarbor() {
     buildStreet();
     buildTerrain();
     openCoast();
+    finishTerrainJoins();
   }));
 }
 
 type Point = { x: number; y: number };
 const limit = (value: number, min: number, max: number) =>
   Math.max(min, Math.min(max, value));
-
-// The free end follows the breeze slightly later than the mast.
-function pennant(ctx: CanvasRenderingContext2D, x: number, y: number, time: number, color: string) {
-  ctx.fillStyle = "#5e4142";
-  ctx.fillRect(x - 1, y - 24, 3, 26);
-  for (let i = 0; i < 36; i += 2) {
-    const flap = Math.round((1 + i / 10) * Math.sin(time * 5 - i / 6));
-    ctx.fillStyle = i < 6 ? "#ffcf52" : color;
-    ctx.fillRect(x + i, y - 24 + flap, 2, 16 - Math.floor(i * 0.42));
-    ctx.fillStyle = "#ffeeae";
-    ctx.fillRect(x + i, y - 24 + flap, 2, 2);
-  }
-}
 
 function wheat(ctx: CanvasRenderingContext2D, seconds: number) {
   if (season === "winter") return;
@@ -131,8 +142,6 @@ function ruins(ctx: CanvasRenderingContext2D, seconds: number) {
 
 // A lighthouse signal and the fountain jets are anchored to the new town artwork.
 function quay(ctx: CanvasRenderingContext2D, seconds: number) {
-  pennant(ctx, 611, 57, seconds, "#ec4545");
-  pennant(ctx, 1000, 90, seconds + 1, "#285bd8");
   for (let i = 0; i < 14; i++) {
     const t = (seconds * 0.88 + i * 0.37) % 1;
     const x = 752 + i * 13 + Math.round(10 * t);
@@ -156,13 +165,6 @@ function fountain(ctx: CanvasRenderingContext2D, seconds: number) {
 }
 
 // Positions are in the bridge plate's 900 × 300 design coordinates.
-const clouds = [
-  { art: "cloud-wisp", height: 21, y: 49, start: 0.16, speed: 1.8 },
-  { art: "cloud-bank", height: 30, y: 38, start: 0.51, speed: 2.2 },
-  { art: "cloud-wisp", height: 17, y: 62, start: 0.78, speed: 1.4 },
-  { art: "cloud-bank", height: 46, y: 8, start: 0.08, speed: 3.8 },
-  { art: "cloud-wisp", height: 35, y: 17, start: 0.88, speed: 3.3 },
-];
 const passages = [
   {
     art: "sailboat",
@@ -201,31 +203,16 @@ const passages = [
     phase: 0.62,
   },
 ];
-function drawClouds(ctx: CanvasRenderingContext2D, seconds: number, coast: boolean) {
-  for (const cloud of clouds) {
-    const img = images.get(cloud.art)!;
-    const width = (cloud.height * img.width) / img.height;
-    const span = 1440 + width;
-    const worldX = ((cloud.start * span + seconds * cloud.speed) % span) - width;
-    const x = worldX - (coast ? 900 : 0);
-    if (x >= 900 || x + width <= 0) continue;
-    ctx.globalAlpha = limit(Math.min((worldX - 82) / 45, (1440 - worldX - width) / 95), 0, 1);
-    ctx.drawImage(img, x, cloud.y, width, cloud.height);
-    ctx.globalAlpha = 1;
-  }
-}
-
 function seaTraffic(ctx: CanvasRenderingContext2D, seconds: number) {
-  drawClouds(ctx, seconds, false);
   const skyline = images.get("skyline")!;
-  ctx.drawImage(skyline, 0, 0, 900, (900 * skyline.height) / skyline.width);
+  ctx.drawImage(skyline, 0, 0, 900, 900 * skyline.height / skyline.width);
   for (const boat of passages) drawBoat(ctx, seconds, boat);
 }
 
 // Build a single stretch of coastline at load time. Keep the stone landing and
 // mill in their native proportions and register every new path to the same feet.
 function buildTerrain() {
-  const pathY = season === "winter" ? 383 : 381;
+  const pathY = 381;
   const strip = document.createElement("canvas");
   strip.width = fieldSpan * fieldArt.length;
   strip.height = 512;
@@ -237,12 +224,13 @@ function buildTerrain() {
 
   function place(art: SeasonalArt, x: number, width: number, fade: number, tail = 0) {
     const image = backgrounds.get(art)!;
-    const deepSnow = season === "winter" && (art === "rapids" || art === "ruins");
-    const road = art === "meadow" ? 470 : deepSnow ? 387 : pathY;
+    const road = art === "meadow" ? 470 : pathY;
     layer.clearRect(0, 0, tile.width, tile.height);
     layer.drawImage(image, 0, 1, image.width, road - 1, 0, 0, width, fieldFoot);
     layer.drawImage(image, 0, road, image.width, image.height - road - 1,
       0, fieldFoot, width, strip.height - fieldFoot);
+    ctx.save();
+    ctx.translate(x, 0);
     if (fade) {
       layer.save();
       const alpha = layer.createLinearGradient(0, 0, width, 0);
@@ -256,20 +244,39 @@ function buildTerrain() {
       layer.fillStyle = alpha;
       layer.fillRect(0, 0, width, strip.height);
       layer.restore();
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.fillStyle = alpha;
+      ctx.fillRect(0, 0, width, strip.height);
+      ctx.globalCompositeOperation = "lighter";
+    } else {
+      ctx.clearRect(0, 0, width, strip.height);
     }
-    ctx.drawImage(tile, x, 0);
+    ctx.drawImage(tile, 0, 0);
+    ctx.restore();
   }
 
   place("meadow", 0, fieldSpan, 0);
   place("headland", 320, 1630, 180);
-  place("meadow", 2 * fieldSpan, fieldSpan, 0);
-  place("pasture", 1810, 1760, 120, 170);
-  // Keep the fence opaque, letting the pasture fall away before the mill.
-  ctx.save();
-  ctx.clip(new Path2D("M3370 208 L3462 228 3512 254 3550 298 3570 320 H3370 Z"));
-  ctx.drawImage(backgrounds.get("pasture")!, 0, 1, 1536, pathY - 1, 1810, 0, 1760, fieldFoot);
-  ctx.restore();
-  place("wheat", 4550, 1536, 58);
+  // The pasture meets the hillside east of the low inlet. Move the mill
+  // painting intact so its fence, sheep and stonework keep their scale.
+  const mill = backgrounds.get("meadow")!;
+  const coast = document.createElement("canvas");
+  coast.width = mill.width;
+  coast.height = mill.height;
+  const shore = coast.getContext("2d")!;
+  shore.drawImage(mill, 0, 0);
+  // Shift only the distant water and mountains. The land starts below
+  // this band, and the mill is beyond its eastern limit.
+  for (let x = 0; x < 1410; x += 2) {
+    const lift = 31 * Math.min(1, (1410 - x) / 190);
+    shore.clearRect(x, 0, 2, 293);
+    shore.drawImage(mill, x, 0, 2, 237, x, -lift, 2, 237);
+    shore.drawImage(mill, x, 237, 2, 56, x, 237 - lift, 2, 56 + lift);
+  }
+  backgrounds.set("meadow", coast);
+  place("meadow", 2 * fieldSpan - millOffset, fieldSpan, 0);
+  place("pasture", 1810, 1760, 120, 26);
+  place("wheat", 4550 - millOffset, 1536 + millOffset, 58);
   // Continue the wheat ridge down to the first cypresses. Only the crown
   // overlaps the next view, so the path itself stays horizontal.
   place("springhead", 5900, 1780, 180);
@@ -292,7 +299,8 @@ function buildTerrain() {
     }
   }
 
-  grazingGround(ctx, false);
+  buildCrown();
+  grazingGround(ctx, false, millOffset);
   cachePanels(fieldArt);
   // Reuse the terrain canvas. Overlap the forest and cliffs, but keep the
   // foreground at a fixed elevation all the way to the aqueduct.
@@ -317,7 +325,6 @@ function buildTerrain() {
   ctx.drawImage(backgrounds.get("ruins")!, 945, 1, 570, 189, 4040, 0, 570, 164);
   ctx.drawImage(backgrounds.get("brook")!, 270, 1, 680, 189, 3200, 0, 680, 164);
   ctx.restore();
-  buildCrown();
   grazingGround(ctx, true);
   cachePanels(riverArt);
 
@@ -338,16 +345,45 @@ function buildTerrain() {
 
 // Extend the oak above the normal crop on tall strips using its seasonal foliage.
 let crown: HTMLCanvasElement;
+let shoreCrown: HTMLCanvasElement;
+let pineTip: HTMLCanvasElement;
 function buildCrown() {
+  shoreCrown = cutout(backgrounds.get("pasture")!, 119, 10, 491, 156,
+    "M0 132Q12 59 123 23Q245 -25 347 21Q439 42 490 109L479 134Q431 119 384 139L320 145L246 156L163 143L88 133Z");
+  const shore = shoreCrown.getContext("2d")!;
+  const underside = shore.createLinearGradient(0, 86, 0, 153);
+  underside.addColorStop(0, "black");
+  underside.addColorStop(1, "transparent");
+  shore.globalCompositeOperation = "destination-in";
+  shore.fillStyle = underside;
+  shore.fillRect(0, 0, shoreCrown.width, shoreCrown.height);
+  pineTip = cutout(backgrounds.get("brook")!, 1266, 5, 97, 109,
+    "M44 0H61L65 21L73 28L70 35L80 44L77 53L87 63L82 69L93 81L87 85L97 102L76 100L63 107L48 103L31 109L22 101L0 103L9 82L6 77L19 58L16 51L28 39L24 34L38 19Z");
   crown = document.createElement("canvas");
   crown.width = 500;
   crown.height = 182;
   const ctx = crown.getContext("2d")!;
-  ctx.clip(new Path2D("M7 116 L36 82 23 73 68 63 104 42 152 39 180 19 205 24 235 9 273 11 327 33 346 49 378 39 408 65 460 68 481 94 450 116 373 122 344 144 316 126 243 155 170 127 130 163 84 125 Z"));
-  ctx.drawImage(backgrounds.get("ruins")!, 487, 0, 500, 182, 0, 0, 500, 182);
+  // The ruins plate has a complete oak. Keep its fine tips and let the
+  // lower branches merge into the existing canopy below the panel edge.
+  ctx.drawImage(backgrounds.get("ruins")!, 486, 0, 500, 112, 0, 0, 500, 182);
+  const fade = ctx.createLinearGradient(0, 112, 0, 182);
+  fade.addColorStop(0, "black");
+  fade.addColorStop(1, "transparent");
+  ctx.globalCompositeOperation = "destination-in";
+  ctx.fillStyle = fade;
+  ctx.fillRect(0, 0, 500, 182);
+  const sides = ctx.createLinearGradient(0, 0, 500, 0);
+  sides.addColorStop(0, "transparent");
+  sides.addColorStop(0.12, "black");
+  sides.addColorStop(0.87, "black");
+  sides.addColorStop(1, "transparent");
+  ctx.fillStyle = sides;
+  ctx.fillRect(0, 0, 500, 182);
 }
 
 function treetops(ctx: CanvasRenderingContext2D, width: number) {
+  ctx.drawImage(pineTip, -0.057 * width, -0.048 * width, 0.108 * width, 0.128 * width);
+  ctx.drawImage(pineTip, 0.012 * width, -0.066 * width, 0.112 * width, 0.139 * width);
   ctx.drawImage(crown, 0, -0.052 * width, 0.33 * width, 0.128 * width);
   ctx.drawImage(crown, 0.16 * width, -0.084 * width, 0.49 * width, 0.178 * width);
   ctx.drawImage(crown, 0.43 * width, -0.051 * width, 0.34 * width, 0.124 * width);
@@ -391,7 +427,6 @@ function rapids(ctx: CanvasRenderingContext2D, seconds: number) {
 }
 
 function headland(ctx: CanvasRenderingContext2D, seconds: number) {
-  drawClouds(ctx, seconds, true);
   for (let i = 0; i < 18; i++) {
     const t = (seconds * 0.7 + i * 0.38) % 1;
     const x = 650 + Math.sin(i * 7.9) * 44;
@@ -415,7 +450,7 @@ function springhead(ctx: CanvasRenderingContext2D, seconds: number) {
 // Open the inland skyline onto two neighboring islands. Coordinates are in
 // half-resolution terrain pixels. Both ends of each bay share a horizon.
 function openCoast() {
-  const atlas = images.get("islands")!;
+  const atlas = islands;
   function bay(art: SeasonalArt, edge: string, left: number, width: number, port: boolean) {
     const canvas = backgrounds.get(art) as HTMLCanvasElement;
     const ctx = canvas.getContext("2d")!;
@@ -435,16 +470,35 @@ function openCoast() {
       view.drawImage(atlas, 0, 513, 1536, 509, left, -20, width, 164);
     }
     view.globalCompositeOperation = "destination-in";
+    const fades: CanvasGradient[] = [];
     function feather(x: number, y: number, dx: number, dy: number) {
       const gradient = view.createLinearGradient(x, y, x + dx, y + dy);
       gradient.addColorStop(0, "transparent");
       gradient.addColorStop(1, "black");
+      gradient.addColorStop(0.25, "rgba(0,0,0,0.15625)");
+      gradient.addColorStop(0.75, "rgba(0,0,0,0.84375)");
+      fades.push(gradient);
       view.fillStyle = gradient;
       view.fillRect(0, 0, 768, 256);
     }
-    feather(0, 0, 0, 20);
+    feather(0, 0, 0, 51);
     if (art === "springhead" || art === "ruins") feather(0, 0, 110, 0);
     if (art === "brook") feather(748, 0, -40, 0);
+    // Replace the old skyline within the bay, even where the atlas is transparent.
+    const opening = document.createElement("canvas");
+    opening.width = layer.width;
+    opening.height = layer.height;
+    const mask = opening.getContext("2d")!;
+    mask.scale(canvas.width / 768, canvas.height / 256);
+    mask.fillRect(0, 0, 768, 256);
+    mask.globalCompositeOperation = "destination-in";
+    for (const gradient of fades) {
+      mask.fillStyle = gradient;
+      mask.fillRect(0, 0, 768, 256);
+    }
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.drawImage(opening, 0, 0, 768, 256);
+    ctx.globalCompositeOperation = "lighter";
     ctx.drawImage(layer, 0, 0, 768, 256);
     ctx.restore();
   }
@@ -452,6 +506,51 @@ function openCoast() {
   bay("brook", "M0 0H768L749 10 735 45 722 49 708 6 702 13 678 56 666 43 655 26 636 73 617 59 600 75 581 74 572 93 562 99 520 109 432 114 376 112 341 109 318 95 277 93 249 108 165 104 116 91 74 88 29 81 0 87Z", -768, 1536, true);
   bay("ruins", "M0 0H768V108L736 100 675 107 624 119 575 121 523 119 429 99 404 94 432 89 482 91 487 79 459 65 434 58 478 50 459 28 429 24 411 10 353 1 303 18 253 40 251 67 264 85 328 91 314 110 267 113 236 93 213 83 214 70 232 40 199 12 149 5 117 22 101 58 112 89 84 92 81 48 57 51 55 76 0 56Z M153 77V40Q172 15 193 42V76Z", 0, 1080, false);
   bay("valley", "M0 0H189L158 27 149 53 124 65 108 80 78 96 32 104 0 108Z", -768, 1080, false);
+}
+
+// Reflect a narrow strip around the joint so both sides meet at the same
+// contour. Register different-resolution paintings by their walking lines.
+function blendEdge(target: HTMLCanvasElement, source: HTMLCanvasElement,
+  toX: number, fromX: number, offsetY: number, scale: number, width: number) {
+  const edge = document.createElement("canvas");
+  edge.width = width;
+  edge.height = target.height;
+  const ctx = edge.getContext("2d")!;
+  ctx.translate(width, offsetY);
+  ctx.scale(-scale, scale);
+  ctx.drawImage(source, fromX - width / scale, 0, width / scale, source.height,
+    0, 0, width / scale, source.height);
+  ctx.resetTransform();
+  const fade = ctx.createLinearGradient(0, 0, width, 0);
+  fade.addColorStop(0, "black");
+  fade.addColorStop(1, "transparent");
+  ctx.globalCompositeOperation = "destination-in";
+  ctx.fillStyle = fade;
+  ctx.fillRect(0, 0, width, edge.height);
+  const dest = target.getContext("2d")!;
+  dest.save();
+  dest.resetTransform();
+  // Remove the matching fraction of the incoming panel, including its sky.
+  dest.globalCompositeOperation = "destination-out";
+  dest.fillStyle = fade;
+  dest.translate(toX, 0);
+  dest.fillRect(0, 0, width, target.height);
+  dest.globalCompositeOperation = "lighter";
+  dest.drawImage(edge, 0, 0);
+  dest.restore();
+}
+
+function finishTerrainJoins() {
+  for (const i of [bridgeIndex + 1, bridgeIndex + 1 + fieldArt.length,
+    route.length - 2, route.length - 1]) {
+    const scene = route[i];
+    const prev = route[i - 1];
+    const target = backgrounds.get(scene.art) as HTMLCanvasElement;
+    const source = backgrounds.get(prev.art) as HTMLCanvasElement;
+    const scale = target.width / source.width;
+    const offset = scene.footY - scale * prev.footY;
+    blendEdge(target, source, 0, source.width, offset, scale, Math.round(target.width * 0.032));
+  }
 }
 
 // All paths stay within open water. The world coordinates below use the same
@@ -484,7 +583,7 @@ function shipping(ctx: CanvasRenderingContext2D, seconds: number, art: keyof typ
 
 // The mill and butterflies use native meadow pixels, with the road at y=470.
 function meadow(ctx: CanvasRenderingContext2D, seconds: number) {
-  herd(ctx, "meadow", seconds);
+
   // Smoke from the shepherd's cottage drifts across the first part of this view.
   if (season === "winter" || season === "autumn") {
     ctx.save();
@@ -496,6 +595,8 @@ function meadow(ctx: CanvasRenderingContext2D, seconds: number) {
     }
     ctx.restore();
   }
+  ctx.translate(-900 * millOffset / fieldSpan, 0);
+  herd(ctx, "meadow", seconds);
   drawBoat(ctx, seconds, coastalSail);
   ctx.scale(900 / 2172, 300 / 724);
   ctx.save();
@@ -787,6 +888,19 @@ function courtyard(ctx: CanvasRenderingContext2D) {
   ctx.restore();
 }
 
+function cutout(source: CanvasImageSource, x: number, y: number,
+  width: number, height: number, outline: string) {
+  const detail = document.createElement("canvas");
+  detail.width = width;
+  detail.height = height;
+  const ctx = detail.getContext("2d")!;
+  ctx.save();
+  ctx.clip(new Path2D(outline));
+  ctx.drawImage(source, -x, -y);
+  ctx.restore();
+  return detail;
+}
+
 const townTop = 500;
 let street: HTMLCanvasElement;
 function buildStreet() {
@@ -797,12 +911,99 @@ function buildStreet() {
   ctx.translate(0, townTop);
 
   const alley = backgrounds.get("alley")!;
+  // Tile and cornice samples contain no dormers. The full roof follows the
+  // perspective of each individual facade, in a 1000-unit-wide source frame.
+  const sample = (x: number, y: number, w: number, h: number) => {
+    const tile = document.createElement("canvas");
+    tile.width = w;
+    tile.height = h;
+    tile.getContext("2d")!.drawImage(alley, x, y, w, h, 0, 0, w, h);
+    return ctx.createPattern(tile, "repeat")!;
+  };
+  const slate = sample(1622, 77, 43, 23);
+  const eave = sample(1622, 129, 43, 13);
+  const stone = sample(1630, 159, 28, 23);
+  function finishRoof(x: number, y: number, width: number, slope: number, rise: number) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.transform(1, slope, 0, 1, 0, 0);
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(width, 0);
+    ctx.lineTo(width, Math.max(0, -y - slope * width + 1));
+    ctx.lineTo(0, Math.max(0, -y + 1));
+    ctx.closePath();
+    ctx.clip();
+    ctx.fillStyle = stone;
+    ctx.fillRect(0, 0, width, Math.max(-y, -y - slope * width, 0) + 2);
+    ctx.restore();
+    ctx.beginPath();
+    ctx.moveTo(-2, 2);
+    ctx.lineTo(rise * 0.68, -rise);
+    ctx.lineTo(width - rise * 0.48, -rise * 0.9);
+    ctx.lineTo(width + 2, 2);
+    ctx.closePath();
+    ctx.save();
+    ctx.clip();
+    ctx.scale(0.48, 0.48);
+    ctx.fillStyle = slate;
+    ctx.fillRect(-5, -rise / 0.48, (width + 5) / 0.48, (rise + 3) / 0.48);
+    ctx.restore();
+    ctx.scale(0.48, 0.48);
+    ctx.fillStyle = eave;
+    ctx.fillRect(-4, 0, (width + 4) / 0.48, 12);
+    ctx.restore();
+  }
+
+  // Give the corner buildings a side facing the cross street. The alley
+  // contains a complete wall with an intact eave, windows and shop entrance.
+  function cornerWall(x: number, nearTop: number, width: number, rise: number) {
+    for (let column = 0; column < width; column++) {
+      const t = column / (width - 1);
+      const sx = 1130 + 214 * t;
+      const sy = 228 - 71 * t;
+      const sourceFoot = 422 + 35 * t;
+      const top = nearTop + (1 - t) * rise;
+      const bottom = -15 + 13 * t;
+      ctx.drawImage(alley, sx, sy, 214 / width, sourceFoot - sy,
+        x - width + column, top, 1, bottom - top);
+    }
+  }
+
   for (const block of blocks) {
     const { art, from, to, x, end, foot } = block;
     const img = backgrounds.get(art)!;
+    if (art === "market") cornerWall(x, -foot - 35, 108, 54);
+    if (art === "square") cornerWall(x, -foot - 45, 83, 62);
+    if (art === "homes") cornerWall(x, -foot - 10, 104, 39);
     ctx.save();
     ctx.translate(x, -foot);
     ctx.scale((end - x) / (to - from), 1);
+    ctx.save();
+    ctx.translate(-from, 0);
+    ctx.scale(img.width / 1000, img.width / 1000);
+    if (art === "quay") {
+      const tree = backgrounds.get("pasture")!;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(-42, 19);
+      ctx.quadraticCurveTo(8, -66, 91, -27);
+      ctx.quadraticCurveTo(134, -19, 155, 14);
+      ctx.lineTo(120, 30);
+      ctx.lineTo(0, 39);
+      ctx.closePath();
+      ctx.clip();
+      ctx.drawImage(tree, 119, 10, 491, 140, -42, -36, 197, 72);
+      ctx.restore();
+    }
+    if (art === "market") {
+      finishRoof(from * 1000 / img.width, -24, 190, 0.26, 30);
+      finishRoof(757, 10, to * 1000 / img.width - 757, -0.015, 32);
+    }
+    if (art === "square") finishRoof(from * 1000 / img.width, -31, 181, 0.34, 28);
+    if (art === "homes") finishRoof(from * 1000 / img.width, -7, 184, 0.32, 24);
+    ctx.restore();
     ctx.drawImage(img, from, 0, to - from, img.height, 0, 0, to - from, img.height);
     ctx.translate(-from, 0);
     if (art === "market") marketHall(ctx);
@@ -811,6 +1012,12 @@ function buildStreet() {
     ctx.restore();
   }
   // Offset the joints of the waterfront masonry from the building corners.
+  ctx.save();
+  ctx.translate(streetWidth, -357);
+  ctx.scale(span / 1000, 497 * alley.width / (1000 * alley.height));
+  finishRoof(0, -24, 166, 0.38, 32);
+  ctx.restore();
+  cornerWall(streetWidth, -393, 117, 58);
   ctx.drawImage(alley, streetWidth, -357, span, 497);
   const stones = ["market", "homes", "quay", "square", "market", "homes"];
   for (const [i, key] of stones.entries()) {
@@ -819,21 +1026,9 @@ function buildStreet() {
     const width = 1072;
     ctx.drawImage(wall, 90 + i * 25, top, width, 512 - top, i * width, 6, width, 135);
   }
-  ctx.save();
-  ctx.scale(span / 600, span / 600);
-  ctx.translate(0, -148);
-  roof(ctx, -72, 72, 22);
-  roof(ctx, 555, 685, 28);
-  roof(ctx, 995, 1284, 38);
-  ctx.translate(0, -2);
-  roof(ctx, 1754, 1887, 29);
-  ctx.restore();
-  ctx.save();
-  ctx.translate(streetWidth, -357);
-  ctx.scale(span / 600, span / 600);
-  roof(ctx, -19, 113, 30);
-  ctx.restore();
-  corners(ctx);
+  flowers(ctx, 1393, -375, -0.64);
+  flowers(ctx, streetWidth + 4, -351, 0.78);
+
   // The street is cached once per season. Only the moving details need to redraw.
   for (const { art } of blocks) backgrounds.delete(art);
   backgrounds.delete("alley");
@@ -861,73 +1056,6 @@ function flowers(ctx: CanvasRenderingContext2D, x: number, y: number, scale: num
   ctx.restore();
 }
 
-function corners(ctx: CanvasRenderingContext2D) {
-  const market = backgrounds.get("market")!;
-  const square = backgrounds.get("square")!;
-  // Turn the canvas canopy and the end of the produce counter around the corner.
-  ctx.save();
-  ctx.translate(2930, -368);
-  ctx.scale(-1, 1);
-  ctx.drawImage(market, 1376, 158, 76, 193, -76, 158, 76, 193);
-  ctx.restore();
-  // A planter in front of the join, at the same depth as the fruit baskets.
-  ctx.save();
-  ctx.translate(3004, -14);
-  ctx.beginPath();
-  ctx.moveTo(-19, 0);
-  ctx.lineTo(-25, -28);
-  ctx.lineTo(-42, -51);
-  ctx.lineTo(-20, -85);
-  ctx.lineTo(13, -90);
-  ctx.lineTo(42, -61);
-  ctx.lineTo(20, 0);
-  ctx.closePath();
-  ctx.clip();
-  ctx.drawImage(square, 28, 253, 83, 109, -42, -90, 84, 90);
-  ctx.restore();
-
-  if (season !== "winter") {
-    flowers(ctx, 1393, -375, -0.64);
-    flowers(ctx, streetWidth + 4, -351, 0.78);
-  }
-}
-
-// Pixel balloons are drawn in a local 24 × 35 grid. The envelope drifts more
-// slowly than the birds and the suspended basket moves with a small delay.
-function balloon(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, time: number, blue: boolean) {
-  const ink = "#422843";
-  const colors = blue ? ["#18327f", "#146ec7", "#53d6f4"] : ["#962d45", "#e64b37", "#ff9446"];
-  const half = [4, 7, 8, 9, 10, 11, 11, 12, 12, 12, 12, 12, 11, 11, 10, 10, 9, 8, 7, 6, 5, 4, 4];
-  ctx.save();
-  ctx.translate(Math.round(x), Math.round(y));
-  ctx.scale(scale, scale);
-  const bar = (x: number, y: number, w: number, h: number, c: string) => {
-    ctx.fillStyle = c;
-    ctx.fillRect(x, y, w, h);
-  };
-  for (const [i, r] of half.entries()) {
-    bar(-r, i, r * 2, 1, ink);
-    if (i === 0 || i === 22) continue;
-    const a = Math.max(1, Math.round(r / 4));
-    bar(1 - r, i, r * 2 - 2, 1, colors[i > 17 ? 0 : 1]);
-    bar(1 - r, i, a, 1, colors[2]);
-    bar(r - a, i, a - 1, 1, colors[0]);
-    bar(-2 * a, i, a, 1, i > 16 ? "#e29159" : "#fff2c0");
-    bar(a, i, a, 1, i > 16 ? "#b86649" : "#ffd783");
-    if (i === 5 || i === 16) bar(1 - r, i, 2 * r - 2, 1, "#ffd466");
-    if (i > 5 && i < 10) bar(-2 * a, i, 2, 1, "#ffffee");
-  }
-  ctx.translate(0, 23);
-  ctx.rotate(Math.sin(time * 1.25) * 0.08);
-  bar(-4, 0, 1, 6, ink);
-  bar(3, 0, 1, 6, ink);
-  bar(-1, 0, 2, 2 + Math.round(Math.sin(time * 7)), "#ffb52e");
-  bar(-4, 5, 8, 5, ink);
-  bar(-3, 6, 6, 3, "#ad5325");
-  bar(-3, 6, 4, 2, "#ffce65");
-  ctx.restore();
-}
-
 function skyTraffic(ctx: CanvasRenderingContext2D, width: number, camera: number, w: number, top: number, seconds: number) {
   const period = (route.length + 2) * width;
   const wrap = (world: number) => ((world + width) % period + period) % period - width;
@@ -942,13 +1070,6 @@ function skyTraffic(ctx: CanvasRenderingContext2D, width: number, camera: number
     ctx.drawImage(cloud, x, (top - ch) * (0.16 + 0.78 * Math.cos(i * 7) ** 2), cw, ch);
   }
   ctx.globalAlpha = 1;
-  for (const [i, start] of [0.34, 4.53, 7.4, 11.16, 14.53].entries()) {
-    const x = wrap((start + seconds * 0.029) * width) - camera;
-    const height = Math.min(width * 0.145, top * 0.92) * (i % 2 ? 0.78 : 1);
-    if (x < -height || x > w + height) continue;
-    const y = (top - height) * (0.5 + 0.43 * Math.sin(seconds * 0.46 + i * 3));
-    balloon(ctx, x, y, height / 33, seconds, i % 2 === 1);
-  }
   for (let i = 0; i < 5; i++) {
     const lead = wrap((1.2 + i * 3.4 - seconds * 0.11) * width) - camera;
     if (lead < -width || lead > w) continue;
@@ -978,6 +1099,11 @@ export class Harbor {
   private keys = new Set<string>();
   private cursor: Point | null = null;
   private slots = new Map<string, number>();
+  private party = new Map<string, Companion>();
+  private roamAt = 0;
+  private manualAt = 0;
+  private heading = 1;
+  private linger = 0;
   private stride = 0;
   private action: keyof typeof duration | null = null;
   private elapsed = 0;
@@ -1008,6 +1134,7 @@ export class Harbor {
   sync(sessions: Session[]) {
     const ids = new Set(sessions.map((s) => s.id));
     for (const id of this.slots.keys()) if (!ids.has(id)) this.slots.delete(id);
+    for (const id of this.party.keys()) if (!ids.has(id)) this.party.delete(id);
     const used = new Set(this.slots.values());
     let slot = 0;
     for (const session of sessions) {
@@ -1087,28 +1214,42 @@ export class Harbor {
     if (this.action && this.elapsed >= duration[this.action]) this.action = null;
     const running = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
     if (this.action === "attack" || this.action === "skill") direction = 0;
-    // Start between companion positions, within the first three town panels.
+    // Start within the first three town panels.
     const start = Math.min(2, Math.round((w * 0.45) / sceneWidth - 0.2)) + 0.2;
     const before = this.player ?? Math.min(start, (w * 0.7) / sceneWidth);
-    const speed = running ? 1.56 : 0.9;
-    this.player = limit(
-      before + (direction * dt * unit * speed) / sceneWidth,
-      size / sceneWidth,
-      route.length - size / sceneWidth,
-    );
+    let speed = running ? 1.56 : 0.9;
+    let stop: number | undefined;
+    if (direction || this.action) this.manualAt = now;
+    // Sightseeing resumes a moment after the last manual input.
+    else if (view.options.stroll && now - this.manualAt > 4000) {
+      if (this.linger > 0) this.linger -= dt;
+      else {
+        ({ stop, heading: this.heading } = viewpoint(before, this.heading, route.length,
+          Math.max(1, Math.round(w / sceneWidth / 3))));
+        direction = this.heading;
+        speed = 0.45;
+      }
+    }
+    let next = before + (direction * dt * unit * speed) / sceneWidth;
+    if (stop !== undefined && (stop - next) * direction <= 0) {
+      next = stop;
+      this.linger = 11;
+    }
+    this.player = limit(next, size / sceneWidth, route.length - size / sceneWidth);
     const moving = this.player !== before;
     if (this.action || moving) this.stoppedAt = now;
     if (moving) {
       this.facing = direction;
-      this.stride += dt;
+      this.stride += dt * Math.min(1, speed / 0.9);
     } else this.stride = 0;
     const sheet = images.get("motions")!;
     const playerX = this.player * sceneWidth;
     this.camera = cameraStart(this.camera, this.player, w / sceneWidth, route.length);
     const camera = Math.round(this.camera * sceneWidth);
-    const sky = ctx.createLinearGradient(0, 0, 0, Math.max(1, foot - sceneWidth * 0.216));
-    sky.addColorStop(0, "#0031bd");
-    sky.addColorStop(1, "#0051f6");
+    const sky = ctx.createLinearGradient(0, 0, 0, Math.max(1, foot - sceneWidth * 0.105));
+    sky.addColorStop(0, "#426fd0");
+    sky.addColorStop(0.65, "#378cf6");
+    sky.addColorStop(1, "#76d9fa");
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, h);
     skyTraffic(ctx, sceneWidth, camera, w, Math.max(1, foot - sceneWidth * fieldFoot / fieldSpan), now / 1000);
@@ -1171,8 +1312,11 @@ export class Harbor {
     if (shore < w + 0.17 * sceneWidth) {
       ctx.save();
       ctx.imageSmoothingEnabled = true;
-      ctx.translate(shore - 0.162 * sceneWidth, foot - sceneWidth * 470 / 2172);
-      treetops(ctx, sceneWidth * 0.765);
+      ctx.translate(shore, foot - sceneWidth * 470 / 2172);
+      ctx.drawImage(shoreCrown, 0.125 * sceneWidth, -0.041 * sceneWidth,
+        0.256 * sceneWidth, 0.084 * sceneWidth);
+      ctx.drawImage(shoreCrown, -0.218 * sceneWidth, -0.079 * sceneWidth,
+        0.437 * sceneWidth, 0.139 * sceneWidth);
       ctx.restore();
     }
 
@@ -1208,24 +1352,59 @@ export class Harbor {
     promenade(ctx, sheet, now / 1000, sceneWidth, camera, foot, size, bridgeIndex - 1);
     let hover: Session | undefined;
     const visible = view.dogs.filter((s) => !s.away);
-    const slots = Math.max(5, ...visible.map((s) => this.slots.get(s.id)! + 1));
+    const body = size / sceneWidth;
+    // Lanes widen on a long strip and close up in a small window.
+    const spacing = limit((0.8 * w) / size / (visible.length + 2), 1.05, 2.4);
+    const trail = {
+      leader: this.player, heading: moving ? direction : 0, pace: moving ? (unit * speed) / sceneWidth : 0,
+      body, spacing, walk: (unit * 0.9) / sceneWidth, run: (unit * 1.56) / sceneWidth,
+      // Resting spots stay on screen.
+      min: Math.max(0, this.camera) + body,
+      max: Math.min(route.length, this.camera + w / sceneWidth) - body,
+    };
+    const loose: Companion[] = [];
     for (const s of visible) {
       const slot = this.slots.get(s.id)!;
       const [name, , , scale] = roles[slot % roles.length];
-      const anchor = ((slot + 0.5) / slots) * bridgeIndex * sceneWidth - camera;
-      const t = now / 1000 + slot * 2.71;
+      let c = this.party.get(s.id);
+      if (!c) {
+        const lane = emptyLane(this.party.values());
+        c = {
+          x: limit(this.player + laneOffset(lane, spacing) * body, trail.min, trail.max),
+          lane, facing: 1, gait: "idle", stride: 0, pause: 9, settled: 0, shift: 0,
+        };
+        this.party.set(s.id, c);
+      }
       const idle = s.doing === "idle";
-      const routine = practice(t);
+      if (!idle && c.shift) {
+        c.x += c.shift;
+        c.shift = 0;
+      }
+      follow(c, trail, dt);
+      const t = now / 1000 + slot * 2.71;
       const sh = Math.round(size * scale * 0.94);
-      const x = anchor + (idle ? routine.offset * sh : 0);
+      // Rest for a few seconds after arriving, then practise away from the leader.
+      const routine = practice(c.settled + 13 + (slot % 5) * 1.2);
+      const practising = idle && c.settled > 0;
+      const away = c.x < this.player ? -1 : 1;
+      c.shift = practising
+        ? (away * routine.offset * Math.min(1, (spacing - 1) / 1.425) * sh) / sceneWidth : 0;
+      if (c.settled > 4 && s.doing !== "wait" && (!idle || (routine.action === "idle" && !routine.offset)))
+        loose.push(c);
+      const x = (c.x + c.shift) * sceneWidth - camera;
       if (x < -size * 2 || x > w + size * 2) continue;
+      const shade = passageDepth((x - gateLeft) / gateScale);
+      ctx.filter = shade > 0 ? `brightness(${1 - shade * 0.46}) saturate(${1 - shade * 0.22})` : "none";
       const feet = foot - Math.round(unit * 0.003);
-      const facing = idle ? routine.facing : slot % 2 ? -1 : 1;
+      const acting = idle || c.gait !== "idle";
+      const facing = practising ? away * routine.facing : c.facing;
       const beat = t % (2.4 + (slot % 5) * 0.31);
       let tilt = 0, lift = 0;
       let height = sh + Math.round(Math.sin(t * 2.6) * sh * 0.013);
-      if (idle) {
-        lift = animate(ctx, sheet, name, routine.action, routine.time, x, feet, sh, facing);
+      if (acting) {
+        if (c.gait !== "idle") lift = animate(ctx, sheet, name, c.gait, c.stride, x, feet, sh, facing);
+        else lift = animate(ctx, sheet, name, practising ? routine.action : "idle",
+          practising ? routine.time : t, x, feet, sh, facing);
         height = sh;
       } else if (s.doing === "wait") {
         // A double hop, followed by a longer pause.
@@ -1253,8 +1432,8 @@ export class Harbor {
         }
       }
       const base = feet - Math.round(lift);
-      const sw = idle ? sh * 0.84 : this.sprite(name + "-work", x, base, height, facing, tilt);
-      if (s.doing === "work") {
+      const sw = acting ? sh * 0.84 : this.sprite(name + "-work", x, base, height, facing, tilt);
+      if (s.doing === "work" && !acting) {
         if (name === "cleric") {
           for (const side of [-1, 1]) {
             const rise = (beat + (side + 1) * 0.45) % 1.8;
@@ -1267,7 +1446,7 @@ export class Harbor {
             sh * 0.055 * pulse(beat - 1.4, 0.5), lens ? "#fff09c" : "#8bffff");
         }
       }
-      const cy = base - height - 6 - (idle && routine.action === "skill" ? Math.round(sh * 0.27) : 0);
+      const cy = base - height - 6 - (practising && routine.action === "skill" ? Math.round(sh * 0.27) : 0);
       ctx.fillStyle = "#243153";
       ctx.fillRect(x - 3, cy - 3, 7, 7);
       ctx.fillStyle = {
@@ -1281,6 +1460,13 @@ export class Harbor {
         hover = s;
     }
     ctx.restore();
+    // Now and then one settled companion strolls to an empty lane.
+    if (moving) this.roamAt = now + 5000;
+    else if (now > this.roamAt && loose.length) {
+      this.roamAt = now + 5000 + Math.random() * 6000;
+      loose[Math.floor(Math.random() * loose.length)].lane =
+        emptyLane(this.party.values(), Math.floor(Math.random() * 2));
+    }
     const action: Action = this.action ?? (moving ? running ? "run" : "walk" : "idle");
     const screenX = playerX - camera;
     const passageX = (screenX - gateLeft) / gateScale;

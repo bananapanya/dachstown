@@ -54,6 +54,8 @@ export type View = {
     mode: string;
     phase?: number;
     tour?: boolean;
+    /** 바람빛 항구에서 주인공이 혼자 걸으며 풍경을 둘러본다. */
+    stroll?: boolean;
     size: string;
     depth: string;
     transparency: string;

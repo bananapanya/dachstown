@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { forage } from "../src/themes/windport/wildlife.ts";
-import { tintLeaves } from "../src/themes/windport/foliage.ts";
-import { cameraStart, practice, pose, duration } from "../src/themes/windport/motion.ts";
+import { settleSnow, tintLeaves } from "../src/themes/windport/foliage.ts";
+import {
+  cameraStart, practice, pose, duration, emptyLane, follow, laneOffset, viewpoint,
+} from "../src/themes/windport/motion.ts";
 
 test("동료는 20초 동안 모든 동작을 마치고 원래 자리로 돌아온다", () => {
   const actions = new Set();
@@ -127,4 +129,95 @@ test("양과 사슴은 이동을 멈춰 풀을 뜯고 위치가 튀지 않게 �
   assert.equal(forage(8).raise, 0);
   assert.equal(forage(10).facing, -1);
   assert.deepEqual(forage(20), forage(0));
+});
+
+test("겨울 눈은 원래 수관과 꽃의 윤곽을 보존한다", () => {
+  const pixels = new Uint8ClampedArray([0, 0, 0, 0, 83, 155, 31, 190, 209, 60, 124, 255]);
+  const guide = new Uint8ClampedArray(pixels.length).fill(250);
+  settleSnow(pixels, guide, 3);
+  assert.deepEqual([pixels[3], pixels[7], pixels[11]], [0, 190, 255]);
+  assert.ok(pixels[4] > 100 && pixels[6] > 60);
+  assert.ok(pixels[8] - pixels[9] > 80);
+});
+
+function party(count, leader, spacing, body) {
+  const members = [];
+  for (let i = 0; i < count; i++) {
+    const lane = emptyLane(members);
+    members.push({
+      x: leader + laneOffset(lane, spacing) * body,
+      lane, facing: 1, gait: "idle", stride: 0, pause: 9, settled: 0, shift: 0,
+    });
+  }
+  return members;
+}
+
+test("모험가는 주인공이 걸으면 줄지어 따라오고 멈추면 양옆으로 흩어져 자리를 잡는다", () => {
+  const body = 0.1, spacing = 2.4, walk = 0.3, run = 0.52, dt = 1 / 60;
+  const members = party(5, 3, spacing, body);
+  const trail = { leader: 3, heading: 0, pace: 0, body, spacing, walk, run, min: body, max: 17 - body };
+  const step = (heading, pace, seconds) => {
+    for (let i = 0; i < seconds * 60; i++) {
+      trail.heading = heading;
+      trail.pace = heading ? pace : 0;
+      trail.leader += heading * pace * dt;
+      for (const c of members) {
+        const before = c.x + c.shift;
+        follow(c, trail, dt);
+        assert.ok(Math.abs(c.x + c.shift - before) <= run * 1.1 * dt + 1e-12);
+      }
+    }
+  };
+  // 앞에 서 있던 동료는 주인공이 지나갈 때까지 기다린다.
+  const ahead = members.find(c => c.x > trail.leader);
+  const waited = ahead.x;
+  step(1, walk, 0.3);
+  assert.equal(ahead.x, waited);
+  assert.equal(ahead.facing, -1);
+  for (const [pace, gait] of [[walk, "walk"], [run, "run"], [walk / 2, "walk"]]) {
+    step(1, pace, 12);
+    const gaps = members.map(c => (trail.leader - c.x) / body).sort((a, b) => a - b);
+    assert.ok(gaps[0] > 1 && gaps.at(-1) < 7.5, gaps.join());
+    for (let i = 1; i < gaps.length; i++) assert.ok(gaps[i] - gaps[i - 1] > 0.9);
+    for (const c of members) assert.deepEqual([c.gait, c.facing, c.settled], [gait, 1, 0]);
+  }
+  step(0, 0, 8);
+  const spots = members.map(c => (c.x - trail.leader) / body).sort((a, b) => a - b);
+  assert.ok(spots[0] < -1 && spots.at(-1) > 1 && spots.every(x => Math.abs(x) >= 1.2 && Math.abs(x) < 7));
+  for (let i = 1; i < spots.length; i++) assert.ok(spots[i] - spots[i - 1] > 1);
+  for (const c of members) {
+    assert.equal(c.gait, "idle");
+    assert.ok(c.settled > 3);
+    assert.equal(c.facing, Math.sign(trail.leader - c.x));
+  }
+  // 빈자리로 옮기라고 하면 걸어가서 다시 자리를 잡는다.
+  const roamer = members[0];
+  roamer.shift = 0.05;
+  roamer.lane = emptyLane(members, 1);
+  step(0, 0, 0.1);
+  assert.deepEqual([roamer.shift, roamer.settled], [0, 0]);
+  assert.notEqual(roamer.gait, "idle");
+  step(0, 0, 8);
+  assert.ok(Math.abs(roamer.x - trail.leader - laneOffset(roamer.lane, spacing) * body) < 1e-9);
+  assert.equal(new Set(members.map(c => c.lane)).size, 5);
+});
+
+test("길 끝에서는 모험가가 반대쪽 빈틈에 서고 유람은 경치마다 쉬었다가 끝에서 되돌아온다", () => {
+  const body = 0.1, trail = { leader: 0.15, heading: 0, pace: 0, body, spacing: 2, walk: 0.3, run: 0.52, min: body, max: 17 - body };
+  const members = party(4, trail.leader, 2, body);
+  for (let i = 0; i < 600; i++) for (const c of members) follow(c, trail, 1 / 60);
+  const spots = members.map(c => c.x).sort((a, b) => a - b);
+  assert.ok(spots[0] >= trail.min);
+  for (let i = 1; i < spots.length; i++) assert.ok(spots[i] - spots[i - 1] > 0.9 * body);
+
+  const stops = [];
+  let at = 1.2, heading = 1;
+  for (let i = 0; i < 14; i++) {
+    const next = viewpoint(at, heading, 17, 3);
+    assert.ok((next.stop - at) * next.heading > 0);
+    ({ stop: at, heading } = next);
+    stops.push(at);
+  }
+  assert.deepEqual(stops, [3.5, 6.5, 9.5, 12.5, 15.5, 16.5, 15.5, 12.5, 9.5, 6.5, 3.5, 0.5, 3.5, 6.5]);
+  assert.deepEqual(viewpoint(16.9, 1, 17, 1), { stop: 16.5, heading: -1 });
 });

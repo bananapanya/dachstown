@@ -54,6 +54,7 @@ export function start(receive: (view: View) => void) {
     options: {
       phase: query.get("phase") ? number("phase") : undefined,
       tour: query.get("scene") === "tour",
+      stroll: query.has("stroll"),
       mode: query.get("mode") ?? "bottom",
       depth: query.get("depth") ?? "small",
       transparency: query.get("transparency") ?? "off",

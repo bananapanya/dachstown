@@ -165,6 +165,91 @@ export function cameraStart(previous: number, player: number, visible: number, t
   return Math.max(0, Math.min(total - visible, next));
 }
 
+// Positions and speeds are in route units. Lanes and leashes are in adventurer heights.
+export type Companion = {
+  x: number;
+  lane: number;
+  facing: number;
+  gait: "idle" | "walk" | "run";
+  stride: number;
+  /** Seconds since the leader stopped. */
+  pause: number;
+  /** Seconds standing at the lane, 0 on the way. */
+  settled: number;
+  /** Displayed practice offset. Kept when the routine is interrupted. */
+  shift: number;
+};
+export type Trail = {
+  leader: number;
+  heading: number;
+  pace: number;
+  body: number;
+  spacing: number;
+  walk: number;
+  run: number;
+  min: number;
+  max: number;
+};
+
+// Even lanes are west of the leader and odd lanes east, nearest first.
+export function laneOffset(lane: number, spacing: number) {
+  return (lane % 2 ? 1 : -1) * (1.25 + (lane >> 1) * spacing);
+}
+
+export function emptyLane(party: Iterable<Companion>, skip = 0) {
+  const taken = new Set([...party].map(c => c.lane));
+  for (let lane = 0; ; lane++) if (!taken.has(lane) && skip-- <= 0) return lane;
+}
+
+// Trail the leader on a leash, then spread out to a lane once the leader rests.
+export function follow(c: Companion, trail: Trail, dt: number) {
+  const { leader, heading, body, walk } = trail;
+  if (heading && c.shift) {
+    c.x += c.shift;
+    c.shift = 0;
+  }
+  const gap = leader - c.x;
+  let goal = c.x;
+  if (heading) {
+    c.pause = 0;
+    // Companions ahead wait for the leader to pass before falling in behind.
+    const leash = (1.25 + c.lane) * body;
+    if (gap * heading > leash) goal = leader - heading * leash;
+  } else if ((c.pause += dt) > 0.35 + c.lane * 0.18) {
+    let offset = laneOffset(c.lane, trail.spacing) * body;
+    if (leader + offset < trail.min || leader + offset > trail.max)
+      offset = -offset - Math.sign(offset) * trail.spacing * body / 2;
+    goal = leader + offset;
+    if (goal !== c.x && c.shift) {
+      c.x += c.shift;
+      c.shift = 0;
+    }
+  }
+  const far = Math.abs(goal - c.x) > 2.5 * body;
+  const reach = (far ? trail.run * 1.1 : Math.max(walk * 1.15, trail.pace * 1.1)) * dt;
+  const before = c.x;
+  c.x = Math.abs(goal - c.x) <= reach ? goal : c.x + Math.sign(goal - c.x) * reach;
+  const moved = c.x - before;
+  const speed = dt > 0 ? Math.abs(moved) / dt : 0;
+  const gait = speed > walk * 1.3 ? "run" : speed > walk * 0.2 ? "walk" : "idle";
+  // Slow steps keep the feet from sliding behind a strolling leader.
+  c.stride = gait === c.gait ? c.stride + dt * (gait === "walk" ? Math.min(1, speed / walk) : 1) : 0;
+  c.gait = gait;
+  if (moved) c.facing = Math.sign(moved);
+  else if (gap) c.facing = Math.sign(gap);
+  c.settled = !heading && !moved && goal === c.x && c.pause > 0.35 + c.lane * 0.18 ? c.settled + dt : 0;
+}
+
+// A sightseeing walk pauses at every few scene centres and turns back at either end.
+export function viewpoint(at: number, heading: number, scenes: number, every: number): { stop: number; heading: number } {
+  const first = 0.5, last = scenes - 0.5;
+  if (heading > 0 ? at >= last - 1e-6 : at <= first + 1e-6) return viewpoint(at, -heading, scenes, every);
+  const stop = heading > 0
+    ? Math.min(last, first + every * (Math.floor((at - first + 1e-6) / every) + 1))
+    : Math.max(first, first + every * (Math.ceil((at - first - 1e-6) / every) - 1));
+  return { stop, heading };
+}
+
 // Each route follows a small part of the back edge of the promenade.
 // Sheet rows 6–7 contain four poses per resident.
 const locals = [

@@ -25,6 +25,7 @@ struct Marks {
     town: Submenu<Wry>,
     scenery: Vec<Submenu<Wry>>,
     tour: CheckMenuItem<Wry>,
+    stroll: CheckMenuItem<Wry>,
     pc: CheckMenuItem<Wry>,
     board: CheckMenuItem<Wry>,
     show: MenuItem<Wry>,
@@ -255,6 +256,14 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         options.tour,
         None::<&str>,
     )?;
+    let stroll = CheckMenuItem::with_id(
+        app,
+        "stroll",
+        t("항구 유람", "Harbor stroll"),
+        true,
+        options.stroll,
+        None::<&str>,
+    )?;
     let login = CheckMenuItem::with_id(
         app,
         "login",
@@ -349,6 +358,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
             &show,
             &records,
             &tour,
+            &stroll,
             &line,
             &town,
             &display,
@@ -362,6 +372,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         town: town.clone(),
         scenery,
         tour: tour.clone(),
+        stroll: stroll.clone(),
         pc: pc.clone(),
         board: board.clone(),
         show,
@@ -447,6 +458,7 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
                 mark(app, &options);
             }
             None if id == "tour" => options.tour = tour.is_checked().unwrap_or(false),
+            None if id == "stroll" => options.stroll = stroll.is_checked().unwrap_or(false),
             None if id == "behind" => options.behind = behind.is_checked().unwrap_or(false),
             None if id == "automatic" => {
                 options.auto_update = automatic.is_checked().unwrap_or(true);
@@ -608,6 +620,7 @@ pub fn mark(app: &AppHandle, options: &Options) {
         }
     }
     let _ = marks.tour.set_enabled(!harbor);
+    let _ = marks.stroll.set_enabled(harbor);
     let _ = marks.pc.set_enabled(!harbor);
     let _ = marks.board.set_enabled(!harbor);
     let _ = marks.show.set_text(visibility_action(options.show));

@@ -73,16 +73,44 @@ export function tintLeaves(
   }
 }
 
-export function landscape(img: HTMLImageElement, art: SeasonalArt, season: string) {
-  if (season !== "spring" && season !== "autumn") return img;
-  // Apply once on decode. No pixel reads in the animation loop.
-  const canvas = document.createElement("canvas");
-  canvas.width = img.width;
-  canvas.height = img.height;
+// Use the winter painting only to estimate where snow settles. Every output
+// pixel keeps the base painting's silhouette and surface detail.
+export function settleSnow(base: Uint8ClampedArray, winter: Uint8ClampedArray, width: number) {
+  const clamp = (n: number) => Math.max(0, Math.min(1, n));
+  const stride = width * 4;
+  // Read the row above before it has been tinted.
+  for (let i = base.length - 4; i >= 0; i -= 4) {
+    if (!base[i + 3]) continue;
+    const r = base[i], g = base[i + 1], b = base[i + 2];
+    const light = 0.25 * r + 0.6 * g + 0.15 * b;
+    const above = Math.max(0, i - stride);
+    const foliage = g > b + 12 && g > r * 0.86;
+    const petal = (r > g * 1.22 && r > b * 0.8) || (b > g * 1.18 && r > g * 1.08)
+      || (r > 145 && g > 105 && b < g * 0.54);
+    const snowLight = Math.min(winter[i] + 17, winter[i + 1], winter[i + 2]);
+    const deposit = clamp((snowLight - 118) / 93) * clamp((winter[i + 2] - winter[i] + 19) / 25);
+    const relief = base[above + 3] === 0 ? 1 : clamp((g - base[above + 1] + 9) / 45);
+    const tips = foliage ? clamp((light - 42) / 100) * (0.63 + relief * 0.37) : 0;
+    let cover = Math.max(tips, deposit * clamp((light - 23) / 105));
+    if (petal && !foliage) cover *= 0.12 + relief * 0.26;
+    const shade = 0.45 * light + 139;
+    base[i] += (Math.min(250, shade + 19) - r) * cover;
+    base[i + 1] += (Math.min(253, shade + 29) - g) * cover;
+    base[i + 2] += (Math.min(255, shade + 48) - b) * cover;
+  }
+}
+
+export function landscape(canvas: HTMLCanvasElement, art: SeasonalArt, season: string, snow?: HTMLImageElement) {
+  if (!snow && season !== "spring" && season !== "autumn") return canvas;
   const ctx = canvas.getContext("2d")!;
-  ctx.drawImage(img, 0, 0);
-  const frame = ctx.getImageData(0, 0, img.width, img.height);
-  tintLeaves(frame.data, img.width, art, season === "spring");
+  const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  if (snow) {
+    ctx.drawImage(snow, 0, 0, canvas.width, canvas.height);
+    const guide = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    settleSnow(frame.data, guide.data, canvas.width);
+  } else {
+    tintLeaves(frame.data, canvas.width, art, season === "spring");
+  }
   ctx.putImageData(frame, 0, 0);
   return canvas;
 }
