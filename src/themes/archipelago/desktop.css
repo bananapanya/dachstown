@@ -1,0 +1,11 @@
+html, body, main { width:100%; height:100%; margin:0; overflow:hidden; }
+body { display:block; padding:0; background:transparent; }
+main { --strip-height:min(100vh,var(--full-height)); position:relative; }
+.frame { position:absolute; bottom:0; height:var(--strip-height); }
+.scene { bottom:calc((var(--strip-height) - var(--full-height)) * .28); }
+nav, .session-bar { display:none; }
+.town-toolbar { position:absolute; z-index:5; top:4px; left:8px; display:flex; gap:4px; }
+.town-toolbar button { background:#142237ef; color:#f1f7ff; }
+.town-toolbar button { padding:2px 8px; font-size:12px; }
+.steering { display:flex;gap:2px; }
+main:not([data-pilot="manual"]) .steering { display:none; }

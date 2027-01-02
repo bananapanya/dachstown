@@ -22,6 +22,24 @@ export function along(path: Route, t: number) {
   return { x: a[0] + (b[0] - a[0]) * f, y: a[1] + (b[1] - a[1]) * f, left: b[0] < a[0] };
 }
 
+/** 한 왕복. 양 끝에서만 짐을 옮기며 소수 부분은 들어 올리는 자루 한 개다. */
+export function grainTrip(time: number) {
+  const stop = 2.4, travel = 12;
+  const leg = stop + travel;
+  const phase = time % (2 * leg);
+  const returning = phase >= leg;
+  const t = returning ? phase - leg : phase;
+  const moving = t >= stop;
+  const distance = Math.max(0, (t - stop) / travel);
+  const handled = Math.min(3, (t / stop) * 3);
+  return {
+    progress: returning ? 1 - distance : distance,
+    sacks: returning ? 3 - handled : handled,
+    returning,
+    moving,
+  };
+}
+
 /** 능선과 협곡 입구는 시대마다 고정하고 매복 지점은 전선과 함께 옮긴다. */
 export function routes(stage: number, fronts: number[], width: number, road: (x: number) => number) {
   const scale = width / 960;

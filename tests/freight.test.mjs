@@ -1,6 +1,40 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { portEquipment, railOpen, trainX, wagons, exchange, pickup, release, depart, harborClock, voyageTime } from "../src/themes/europe/freight.ts";
+import { trades } from "../src/themes/europe/trade.ts";
+import { bench, workshop } from "../src/themes/europe/workshop.ts";
+
+test("같은 시대의 수입품과 수출품은 색을 빼도 윤곽이 다르고 갑판 한 칸에 들어간다", () => {
+  assert.equal(trades.length, 7);
+  for (const [tier, { incoming, outgoing }] of trades.entries()) {
+    for (const goods of [incoming, outgoing]) {
+      const width = goods.pixels[0].length;
+      assert.ok(width <= (tier >= 5 ? 11 : 8));
+      assert.equal(goods.pixels.length, 8);
+      for (const row of goods.pixels) {
+        assert.equal(row.length, width);
+        assert.match(row, /^[.0-4]+$/);
+      }
+    }
+    const shape = (goods) => goods.pixels.join("/").replace(/[0-4]/g, "#");
+    assert.notEqual(shape(incoming), shape(outgoing));
+  }
+});
+
+test("작업대 동작은 하역 시계의 한 주기 안에서 이어지고 표찰의 영역에 들어간다", () => {
+  for (const tier of trades.keys()) {
+    const draw = (time) => {
+      const pixels = [];
+      workshop((x, y, w, h, color) => {
+        assert.ok(x >= bench.x && x + w <= bench.x + bench.width && y >= 0 && y + h <= bench.height);
+        pixels.push([x, y, w, h, color]);
+      }, bench.height, tier, time, false);
+      return JSON.stringify(pixels);
+    };
+    assert.equal(draw(0), draw(voyageTime));
+    assert.ok(new Set(Array.from({ length: 8 }, (_, i) => draw(i / 4))).size >= 3);
+  }
+});
 
 test("왕도는 인부가 짐을 나르고 산업시대 철도가 개통되면 크레인을 쓴다", () => {
   for (const points of [330, 415, 484, 485, 839, 2100]) assert.equal(portEquipment(3, points).lift, false);

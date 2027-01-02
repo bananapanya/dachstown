@@ -1,6 +1,8 @@
 /** 유럽 문명에 사는 것들. 산 아래 밭과 정원, 찻길, 항구, 하늘의 비행기. */
 import { GY, H, RISE, clamp, noise, shadow, type Sheet } from "../../art";
 import { season } from "../../season";
+import { inside } from "../../inspection";
+import { t } from "../../tongue";
 import { basin } from "./square";
 import { borough, fountain, squareX, streetcar } from "./valley";
 import { SEA } from "../../land";
@@ -9,15 +11,22 @@ import { railOpen } from "./freight";
 import { Garden } from "./garden";
 import { Harbor } from "./harbor";
 import type { EuropeLand } from "./land";
+import { stamp, trades } from "./trade";
 
 export class EuropeLife implements Life {
   private garden = new Garden();
   private harbor = new Harbor();
+  private liftSeconds = 0;
   /** 재난 중에 서둘러 빠져나간 거리와, 빠져나가서 아직 돌아오지 않은 차. */
   private rush = 0;
   private fled = new Set<number>();
 
   constructor(private land: EuropeLand) {}
+
+  stock(frame: Frame) {
+    const goods = trades[this.land.port.tier].outgoing;
+    return { image: stamp(goods, frame.light.dark > 0.55), name: t(...goods.name) };
+  }
 
   settle({ era }: { era: string }) {
     this.harbor.settle(era);
@@ -29,12 +38,14 @@ export class EuropeLife implements Life {
 
   update(frame: Frame) {
     this.harbor.update(this.land, frame.now, frame.dt, frame.fleeing, closed(frame), frame.pc);
+    if (frame.plan.era === "future" && !frame.fleeing) this.liftSeconds += frame.dt;
   }
 
   floor(ctx: CanvasRenderingContext2D, frame: Frame) {
     const { plan, light, weather, now, tick, sheet, fleeing } = frame;
-    this.water(ctx, tick, light.dark);
+    if (!frame.storm) this.water(ctx, tick, light.dark);
     if (frame.over) return;
+    this.inspectMachines(frame);
     if (plan.ruin < 0.45)
       this.garden.draw(ctx, sheet, this.land, plan.era, plan.points, now, light, weather === "snow" || season === "winter", fleeing);
     // 앞바다 풍력 발전기의 날개가 불빛 앞에서 돈다.
@@ -42,21 +53,52 @@ export class EuropeLife implements Life {
   }
 
   far(ctx: CanvasRenderingContext2D, frame: Frame) {
-    if (this.railway && !frame.ending) this.plane(ctx, frame.sheet, frame.now);
-    if (!closed(frame)) this.harbor.drawSea(ctx, frame.sheet, this.land, frame.tick, frame.light.dark, frame.now);
+    if (this.railway && !closed(frame)) this.plane(ctx, frame.sheet, frame.now);
+    if (!closed(frame)) this.harbor.drawSea(ctx, this.land, frame);
   }
 
   behind() {}
 
   among(ctx: CanvasRenderingContext2D, frame: Frame) {
+    if (frame.plan.era === "future") {
+      const mast = this.land.standing.find(({ piece, ruined, up }) => piece.name === "elevator" && !ruined && up === 1);
+      if (mast) {
+        const { x, piece } = mast;
+        const travel = clamp(0.5 - 0.68 * Math.cos(this.liftSeconds / 3.4));
+        const y = piece.y + piece.h - 9 - Math.round(travel * (piece.h - 17));
+        ctx.fillStyle = "#334b64";
+        ctx.fillRect(x + 8, y, 7, 5);
+        ctx.fillStyle = frame.light.dark > 0.55 ? "#adede4" : "#85bdbd";
+        ctx.fillRect(x + 9, y + 1, 5, 2);
+        ctx.fillStyle = "#e4d1a6";
+        ctx.fillRect(x + 9, y + 4, 5, 1);
+      }
+    }
     if (this.land.era.path === "road" && this.land.standing.some((s) => s.piece.name === "tunnel")) this.traffic(ctx, frame);
     this.harbor.drawCarts(ctx, frame.sheet, this.land, frame.plan.path, frame.tick);
   }
 
   near(ctx: CanvasRenderingContext2D, frame: Frame) {
-    const { plan, right, now, light, hero, resting } = frame;
+    const { plan } = frame;
     if (this.land.height > H && plan.ruin < 0.5) this.promenade(ctx, frame);
-    if (plan.points >= 4) this.harbor.drawFerry(ctx, hero, this.land, right, now, light.dark, plan.points, closed(frame), resting);
+    if (plan.points >= 4) this.harbor.drawFerry(ctx, this.land, frame, closed(frame));
+  }
+
+  private inspectMachines({ probe, pc }: Frame) {
+    if (!probe || !pc) return;
+    for (const { x, piece, ruined } of this.land.standing) {
+      if (ruined) continue;
+      if (piece.breaks === 4 && pc.now[2] !== null && inside(probe, x, piece.y, piece.w, piece.h)) {
+        probe.hint = { title: "GPU · " + pc.now[2] + "%", detail: t("상징 건물에서 솟는 빛", "Light rising from the landmark") };
+      }
+      const rotor = piece.rotor;
+      const spinning = rotor && inside(probe, x + rotor[0] - piece.x - 11, rotor[1] - 11, 23, 23);
+      const smoking = piece.smoke?.some(([cx, cy]) => inside(probe, x + cx - piece.x - 4, cy - 6, 9, 10));
+      if (spinning || smoking) {
+        probe.hint = { title: "CPU · " + pc.now[0] + "%", detail: spinning ? t("날개의 회전 속도", "Rotor speed") : t("굴뚝의 연기", "Chimney smoke") };
+        return;
+      }
+    }
   }
 
   /** 열차는 자주 그려야 미끄러지듯 달린다. 아무도 일하지 않으면 배와 열차가 부두에서 쉰다. */
@@ -144,7 +186,7 @@ export class EuropeLife implements Life {
       ctx.fillStyle = dark ? "#85a6c6" : "#d7ffff";
       for (let i = 0; i < 6; i++) ctx.fillRect(84 + i * 2, 144 - ((tick + 3 * i) % 4), 2, 1);
     }
-    if (land.hasSquare) {
+    if (land.hasSquare && !(frame.storm && square === "camp")) {
       if (square === "camp") {
         for (let i = -4; i <= 4; i++) {
           const h = Math.round(8 - Math.abs(i) + noise(i, tick, 812) * 5);
@@ -159,9 +201,10 @@ export class EuropeLife implements Life {
         for (const sign of [-1, 1]) {
           for (const [jet, { spout, height, reach, lift }] of jets.entries()) {
             const pressure = height <= 3 ? 0.82 + 0.21 * Math.sin(now / 780 - jet * 1.2) : 1;
+            const wind = frame.storm ? 9 + 3 * Math.sin(now / 430) : 0;
             for (let j = 0; j < 30; j++) {
               const t = (now / 960 + j / 30 + jet * 0.2) % 1;
-              const x = center + sign * Math.round(spout + (reach - spout) * t);
+              const x = center + Math.round(sign * (spout + (reach - spout) * t) - wind * t * t);
               const y = basin - Math.round((height + lift * pressure * t) * (1 - t));
               ctx.fillStyle =
                 j % 4
@@ -175,7 +218,7 @@ export class EuropeLife implements Life {
             }
             const ripple = (tick + jet) % 4;
             ctx.fillStyle = light.dark > 0.6 ? "#8af7ff" : "#f5ffff";
-            ctx.fillRect(center + sign * reach - ripple, basin + 1, ripple * 2, 1);
+            ctx.fillRect(center + sign * reach - Math.round(wind) - ripple, basin + 1, ripple * 2, 1);
           }
         }
       }

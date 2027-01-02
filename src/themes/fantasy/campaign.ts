@@ -4,6 +4,24 @@ import type { Age } from "../../theme";
 // 매 턴 한 전선에 영토를 더한다. 한 도트 미만도 버리지 않고 지형의 각 행에 나누어 반영한다.
 const limits = [209, 296, 448, 556, 668, 750];
 export const bosses = ["king", "chief", "cyclops", "lich", "dreadlord"];
+export const bridgePostAt = 655;
+
+/** 돌다리 전선이 되찾은 땅으로 공사도 진행된다. 장부의 점수에서 바로 복원된다. */
+export function bridgePost(stage: number, roadFront: number) {
+  if (stage < 3) return null;
+  const gained = roadFront - bridgePostAt;
+  if (gained < 0) return "enemy";
+  if (gained < 0.8) return "captured";
+  if (gained < 2.4) return "building";
+  return "open";
+}
+
+// 첫 대형 충돌 뒤의 지연(초), 접근 시간, 반지름과 수평 진입 거리(도트).
+export const siegeMeteors = [
+  { name: "gate", delay: 0, flight: 17, radius: 18, drift: 163 },
+  { name: "castle", delay: 3, flight: 28, radius: 28, drift: -214 },
+  { name: "throne", delay: 6, flight: 19, radius: 23, drift: 144 },
+] as const;
 
 export function campaign(eras: Age[], end: number, points: number) {
   const value = Math.min(end, Math.max(0, points));

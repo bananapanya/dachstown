@@ -2,6 +2,9 @@
 import { GY, RISE, noise, shadow, widthOf, type Sheet } from "../../art";
 import { random } from "../../folk";
 import type { Path, Pc } from "../../state";
+import type { Frame } from "../../theme";
+import { inside } from "../../inspection";
+import { t } from "../../tongue";
 import type { EuropeLand } from "./land";
 import { Shipping, freighter } from "./ships";
 
@@ -98,22 +101,18 @@ export class Harbor {
   get moored() {
     return this.shipping.resting;
   }
-  drawFerry(
-    ctx: CanvasRenderingContext2D,
-    sheet: Sheet,
-    land: EuropeLand,
-    right: number,
-    now: number,
-    dark: number,
-    points: number,
-    closed: boolean,
-    idle: boolean,
-  ) {
-    this.shipping.draw(ctx, sheet, land, this.era, right, now, dark, points, closed, idle);
+  drawFerry(ctx: CanvasRenderingContext2D, land: EuropeLand, frame: Frame, closed: boolean) {
+    this.shipping.draw(ctx, land, frame, closed);
   }
-  drawSea(ctx: CanvasRenderingContext2D, sheet: Sheet, land: EuropeLand, tick: number, dark: number, now: number) {
-    for (const b of [...this.boats].sort((a, b) => a.y - b.y))
-      freighter(ctx, this.era, b.x, b.y, b.going !== "out", b.going !== "stay", now, dark);
+  drawSea(ctx: CanvasRenderingContext2D, land: EuropeLand, { sheet, tick, light: { dark }, now, pc, probe }: Frame) {
+    for (const b of [...this.boats].sort((a, b) => a.y - b.y)) {
+      const inbound = b.going !== "out";
+      freighter(ctx, this.era, b.x, b.y, inbound, b.going !== "stay", now, dark);
+      if (pc && inside(probe, Math.round(b.x), GY + b.y - 12, 24, 14)) {
+        const rate = pc.now[inbound ? 3 : 4] / 10;
+        probe.hint = { title: inbound ? t("네트워크 수신", "Network receive") : t("네트워크 송신", "Network send"), detail: rate.toFixed(1) + " MB/s" };
+      }
+    }
     if (land.era.crossing && land.bridgeEnd) sheet.draw(ctx, "fisher", 0, land.x(806));
     if (dark < 0.6) {
       for (let i = 0; i < 3; i++) {

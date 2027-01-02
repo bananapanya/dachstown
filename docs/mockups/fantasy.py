@@ -856,6 +856,38 @@ def raiders():
         sprites['raider' if rider else 'standard']=[26,frames]
 
 
+def grain_cart():
+    # 두 시대가 같은 외바퀴 손수레를 쓴다. 낮은 적재함 위로 자루를 따로 쌓는다.
+    wheels = []
+    for step in range(2):
+        start(17, 9)
+        poly(ink, (0,0), (3,2), (16,2), (14,6), (4,6), (2,4))
+        line('e9ba83', (0,0), (2,1), (14,1), (16,2))
+        rect(3,2,12,1,'553a40')
+        rect(3,3,12,1,'a55f3b')
+        rect(4,4,10,1,'d29a60')
+        for x in (4,13):
+            rect(x,2,1,3,'ffe0a3')
+        poly(ink, (6,3), (9,3), (11,5), (11,6), (9,8), (6,8), (4,6), (4,5))
+        rect(6,4,4,4,'865638')
+        if step:
+            line('dba96b', (6,4), (9,7))
+            line('dba96b', (9,4), (6,7))
+        else:
+            rect(7,4,1,4,'dba96b')
+            rect(5,5,6,1,'dba96b')
+        rect(7,5,2,2,'f6d8a0')
+        wheels.append(frame())
+    sprites['grain-cart'] = [17,wheels]
+    start(7, 7)
+    poly('54394a', (1,0), (4,0), (4,2), (6,4), (6,6), (1,6), (0,5), (1,3), (2,2))
+    poly('d69a50', (2,2), (4,2), (5,4), (5,5), (1,5), (1,4))
+    rect(2,0,2,1,'f9dc8a')
+    rect(2,1,3,1,'86532e')
+    line('ffe49b', (1,4), (2,3), (3,3))
+    sprites['grain-sack'] = [7,[frame()]]
+
+
 def field_camp():
     """협곡의 야전 초소. 입구 앞을 비워 병사와 등불이 목책에 묻히지 않게 한다."""
     start(34, 26)
@@ -941,6 +973,7 @@ if __name__ == '__main__':
     raiders()
     island()
     field_camp()
+    grain_cart()
     DEST.mkdir(exist_ok=True,parents=True)
     DATA.parent.mkdir(exist_ok=True,parents=True)
     town.save(DEST / 'town.png')

@@ -1,4 +1,6 @@
-import { GY, noise, pen, surface, type Sheet } from "../../art";
+import { GY, noise, pen, surface } from "../../art";
+import type { Frame } from "../../theme";
+import { inside } from "../../inspection";
 import { railOpen, pickup, harborClock, voyageTime } from "./freight";
 import { drawPort, voyage } from "./port";
 import type { EuropeLand } from "./land";
@@ -398,18 +400,8 @@ export class Shipping {
   private firstFreight = Infinity;
   /** 배와 열차가 부두에 서서 쉬는 중인지. */
   resting = false;
-  draw(
-    ctx: CanvasRenderingContext2D,
-    sheet: Sheet,
-    land: EuropeLand,
-    era: string,
-    right: number,
-    now: number,
-    dark: number,
-    points: number,
-    closed: boolean,
-    idle: boolean,
-  ) {
+  draw(ctx: CanvasRenderingContext2D, land: EuropeLand, frameState: Frame, closed: boolean) {
+    const { hero: sheet, plan: { era, points }, right, now, light: { dark }, resting: idle, probe } = frameState;
     const restart = this.era !== era || closed || points < 9;
     if (restart) {
       this.era = era;
@@ -433,7 +425,7 @@ export class Shipping {
     const w = lengths[era];
     const ship = { x: offset, y, width: w, inbound };
     const port = () =>
-      drawPort(ctx, sheet, land, era, points, now, t, dark, closed, ship, link, elapsed >= this.firstFreight, this.resting);
+      drawPort(ctx, sheet, land, era, points, now, t, dark, closed, ship, link, elapsed >= this.firstFreight, this.resting, probe);
     if (closed) {
       port();
       return;
@@ -463,6 +455,12 @@ export class Shipping {
     }
     ctx.globalAlpha = 1;
     ctx.drawImage(sprite, 0, -waterline);
+    // 뒷항로의 통신선이 큰 배의 선체 뒤로 들어가면 수신·송신 표찰도 가린다.
+    if (probe?.hint && inside(probe, x, y - waterline, w, sprite.height)) {
+      const column = Math.floor(probe.x - x);
+      const row = Math.floor(probe.y - y + waterline);
+      if (pen(sprite).getImageData(inbound ? w - 1 - column : column, row, 1, 1).data[3]) probe.hint = undefined;
+    }
     if (era === "industrial") {
       for (const stack of [32, 42])
         for (let i = 0; i < 6; i++) {

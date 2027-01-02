@@ -61,6 +61,7 @@ pub struct Folders {
     names: (Option<SystemTime>, HashMap<String, String>),
     /// Codex 세션의 프로젝트. 기록 첫 줄에 있어 한 번만 읽는다.
     projects: HashMap<String, String>,
+    codex_app: Option<(std::time::Instant, bool)>,
     /// 편집기의 확장에서 켠 세션(프로세스와 시작한 시각)이 도는 편집기의 주소. 한 번만 알아본다.
     editors: HashMap<(u32, Option<i64>), Option<&'static str>>,
 }
@@ -93,6 +94,7 @@ impl Folders {
             found: HashMap::new(),
             names: (None, HashMap::new()),
             projects: HashMap::new(),
+            codex_app: None,
             editors: HashMap::new(),
         }
     }
@@ -185,6 +187,12 @@ impl Folders {
         }
         if !held.is_empty() {
             self.read_names();
+            if self
+                .codex_app
+                .is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(300))
+            {
+                self.codex_app = Some((std::time::Instant::now(), codex::app_available()));
+            }
         }
         held.into_iter()
             .filter_map(|id| {
@@ -202,8 +210,10 @@ impl Folders {
                     pups: 0,
                     name: self.names.1.get(&id).cloned(),
                     project: self.projects.get(&id).cloned(),
-                    // Codex 세션을 여는 주소는 아직 다루지 않는다.
-                    link: None,
+                    link: codex::thread_link(
+                        &id,
+                        self.codex_app.is_some_and(|(_, available)| available),
+                    ),
                     asked: None,
                     id,
                 })

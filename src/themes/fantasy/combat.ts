@@ -4,6 +4,16 @@ function ease(t: number) {
   return x * x * (3 - 2 * x);
 }
 
+/** 반격 한 번의 박자. 화살이 닿아 앞줄이 갈라진 뒤에만 기병이 들어간다. */
+export function bridgeCounter(seconds: number) {
+  return {
+    brace: ease(seconds / 0.7),
+    shot: [0, 0.18, 0.36].map(delay => (seconds - 1.05 - delay) / 0.63),
+    gap: ease((seconds - 1.68) / 0.8),
+    charge: ease((seconds - 2.35) / 2.25),
+  };
+}
+
 export function motion(age: number, blocked: boolean, ranged: boolean) {
   const draw = ease((age + 0.78) / 0.29) * (1 - ease((age + 0.49) / 0.22));
   const step = ease((age + 0.44) / 0.44) * (1 - ease((age - 0.12) / 0.61));

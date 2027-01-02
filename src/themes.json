@@ -27,5 +27,13 @@
       { "id": "siege", "name": "최후의 전쟁", "en": "Last Siege", "at": 1600, "key": 4 }
     ]
   },
-  {"id": "windport", "name": "바람빛 항구", "en": "Windlit Harbor", "end": 0, "eras": []}
+  {
+    "id": "archipelago",
+    "name": "하늘 군도",
+    "en": "Sky Archipelago",
+    "end": 2100,
+    "eras": [
+      { "id": "islands", "name": "하늘 군도", "en": "Sky Archipelago", "at": 0, "key": 0 }
+    ]
+  }
 ]

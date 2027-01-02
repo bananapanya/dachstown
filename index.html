@@ -3,15 +3,21 @@
   <head>
     <meta charset="utf-8" />
     <title>DachsTown</title>
+    <link rel="stylesheet" href="/monitor/board.css" />
+    <script src="/monitor/board.js"></script>
     <style>
       html, body { margin: 0; overflow: hidden; background: transparent; }
       canvas { position: absolute; left: 0; bottom: 0; image-rendering: pixelated; }
+      #archipelago { position:absolute; left:0; bottom:0; width:100%; height:min(100%,18.75vw); border:0; }
+      body.sky-window { background:#142237; }
+      body.sky-window #archipelago { bottom:max(0px,calc((100% - 18.75vw) / 2)); }
+      .sky-drag { position:absolute; top:0; left:25%; width:50%; height:20px; }
       /* 창 버튼(`buttons.ts`). 창 맨 위 몇 픽셀은 크기를 바꾸는 자리라 조금 띄운다. */
       nav { position: absolute; top: 6px; right: 6px; display: flex; border-radius: 6px; overflow: hidden; background: rgba(20, 24, 34, 0.55); opacity: 0; transition: opacity 0.15s; }
       body:hover nav, nav:has(:focus-visible) { opacity: 1; }
       nav button { display: grid; place-content: center; width: 36px; height: 26px; padding: 0; border: 0; color: #fff; background: none; }
       nav button:hover { background: rgba(255, 255, 255, 0.2); }
-      nav button:last-child:hover { background: #c42b1c; }
+      nav .window-close:hover { background: #c42b1c; }
       nav button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
       nav svg { width: 10px; height: 10px; fill: none; stroke: currentColor; }
     </style>

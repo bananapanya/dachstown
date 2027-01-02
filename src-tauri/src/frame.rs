@@ -17,6 +17,10 @@ pub const TOWN_DOTS: u32 = 920;
 const SKY_DOTS: u32 = 88;
 /// 창 버튼(macOS의 신호등, Windows는 `buttons.ts`)이 마을을 가리지 않게 가장 낮은 창에도 남기는 하늘.
 const BUTTONS: u32 = 40;
+#[tauri::command]
+pub fn minimum_window_size() -> (u32, u32) {
+    (TOWN_DOTS, STRIP_DOTS + BUTTONS)
+}
 const FILE: &str = "window.json";
 
 /// 보통 창의 자리(물리 픽셀). x, y, 너비, 높이.
@@ -79,7 +83,8 @@ fn open_window(app: &AppHandle, data: &Path) -> tauri::Result<WebviewWindow> {
     let builder = builder.decorations(false);
     let window = builder.build()?;
     // 배율이 가장 낮은 모니터로 옮겨도 마을이 잘리지 않게 논리 픽셀로 정한다.
-    window.set_min_size(Some(LogicalSize::new(TOWN_DOTS, STRIP_DOTS + BUTTONS)))?;
+    let (width, height) = minimum_window_size();
+    window.set_min_size(Some(LogicalSize::new(width, height)))?;
 
     let screens: Vec<Frame> = window
         .available_monitors()?

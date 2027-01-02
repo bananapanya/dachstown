@@ -21,6 +21,8 @@ const {output} = await build({
 });
 if(output.length!==1 || output[0].type!=="chunk") throw Error("Preview must be self-contained");
 const source=JSON.stringify(output[0].code).replaceAll("<","\\u003c");
+const monitorMarkup=JSON.stringify("<style>"+readFileSync("public/monitor/board.css","utf8")+"</style><script>"+
+  readFileSync("public/monitor/board.js","utf8")+"</script>").replaceAll("<","\\u003c");
 const {eras}=theme;
 const fantasy=theme.id==="fantasy";
 const loop=eras.length*36+58+12;
@@ -49,15 +51,16 @@ section{margin:0 0 20px;overflow-x:auto}b{color:#ffdc94}strong{color:#8edcff}spa
 <label>지형 깊이<select id="depth"><option value="small">기본</option><option value="medium">중간 · 1.5배</option><option selected value="large">크게 · 2배</option></select></label>
 <label>확대<select id="zoom"><option value="1">전체</option><option value="2">두 배</option><option value="port">${fantasy?"전선":"항구"} 확대</option></select></label>
 ${fantasy?`<label>갈림길<select id="path"><option value="read">마법 첨탑</option><option value="edit">기사단 숙소</option><option value="run">제련소</option><option value="web">그리핀 둥지</option></select></label>
-<label>진행<select id="progress"><option value="0">첫날</option><option selected value="0.5">중반</option><option value="1">마지막 날</option></select></label>
+<label>진행<select id="progress"><option value="0">첫날</option><option selected value="0.5">중반</option><option value="bridge">초소 탈환 직전</option><option value="1">마지막 날</option></select></label>
 <button id="advance">한 턴 완료</button>`:""}
 <button id="tour" onclick="toggleTour()">전체 순환</button><button onclick="show()">다시 보기</button>
 </nav></main>
 <section><iframe title="마을 풍경"></iframe></section>
 <main><span id="agents"></span>
-<p id="hint">상태판 아래 두 줄은 PC 사용량이에요. 각 닥스가 자기 세션의 소식을 말해요. 건설 과정은 한 시대를 약 30초로 압축해요. 화재·허리케인과 복구는 약 27초 동안 진행돼요.</p></main>
+<p id="hint">오른쪽 아래 상태판에서 세션과 PC 지표를 누를 수 있어요. 화면 모양 아이콘을 누르면 렌더링 진단이 열려요. 건설 과정은 한 시대를 약 30초로 압축해요. 화재·허리케인과 복구는 약 27초 동안 진행돼요.</p></main>
 <script>
 const code=${source};
+const monitorMarkup=${monitorMarkup};
 const panel=document.querySelector("iframe");
 const hint=document.getElementById("hint"), normalHint=hint.textContent;
 let restartTimer;
@@ -99,7 +102,12 @@ function show(){
  const starts=${JSON.stringify(eras.map(e=>e.at))};
  const end=(starts[era+1]??${theme.end-9})-1;
  const progress=document.getElementById("progress");
- const points=value("scene")==="growth"?starts[era]:progress?Math.floor(starts[era]+(end-starts[era])*Number(progress.value)):end;
+ if(progress){
+   const bridge=progress.querySelector('[value="bridge"]');
+   bridge.disabled=bridge.hidden=era!==${eras.findIndex(e=>e.id==="river")};
+   if(bridge.disabled && progress.value==="bridge")progress.value="0.5";
+ }
+ const points=value("scene")==="growth"?starts[era]:progress?.value==="bridge"?1510:progress?Math.floor(starts[era]+(end-starts[era])*Number(progress.value)):end;
  const port=value("zoom")==="port";
  const width=port?Math.round(Math.min(6,innerWidth/${fantasy?360:222})*960):Math.max(960,Math.floor(innerWidth))*Number(value("zoom"));
  const depth=value("depth");
@@ -135,7 +143,7 @@ function show(){
  if(sessions.length && query.get("agent")!=="codex")legend.push("<b>CLAUDE</b> 크림색 닥스훈트");
  if(sessions.length>1 || query.get("agent")==="codex")legend.push("<strong>CODEX</strong> 검정 닥스훈트");
  document.getElementById("agents").innerHTML=touring?"시연 중에는 가상 닥스들이 작업 완료, 커밋, 푸시 소식을 전해요.":sessions.length?legend.join("　 ")+"　 RUN 작업·생각 중　 WAIT 승인 대기　 IDLE 휴식　 + 새끼 수":"연결된 세션이 없어 PC 사용량만 표시해요.";
- panel.srcdoc='<!doctype html><style>body{margin:0;overflow:hidden}canvas{image-rendering:pixelated}</style><canvas id="strip"></canvas><script type="module">window.demoQuery="'+query+'";'+code+'<\\/script>';
+ panel.srcdoc='<!doctype html>'+monitorMarkup+'<style>body{margin:0;overflow:hidden}canvas{image-rendering:pixelated}</style><canvas id="strip"></canvas><script type="module">window.demoQuery="'+query+'";'+code+'<\\/script>';
  const focus=${fantasy?"[0.26,0.39,0.53,0.64,0.74][era]":".819"};
  panel.parentElement.scrollLeft=port?Math.max(0,Math.round(width*focus-innerWidth/2)):0;
 }
@@ -160,6 +168,8 @@ if(fantasy){
   const river=eras.find(e=>e.id==="river").name;
   const battle=html.replace('<option selected>','<option>')
     .replace('<option>'+river,'<option selected>'+river)
+    .replace('<option selected value="0.5">','<option value="0.5">')
+    .replace('<option value="bridge">','<option selected value="bridge">')
     .replace('<option value="port">','<option selected value="port">')
     .replace('<option value="dusk">','<option selected value="dusk">')
     .replace('<select id="dogs">','<select id="dogs"><option selected value="work:run">명령 실행</option>');

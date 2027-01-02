@@ -10,6 +10,7 @@ mod fullscreen;
 mod gpu;
 mod ledger;
 mod monitors;
+mod monitor;
 mod options;
 mod pc;
 mod photo;
@@ -129,24 +130,22 @@ type Spot = (PhysicalPosition<i32>, PhysicalSize<u32>);
 
 /// 도트 크기와, 모니터 작업 영역의 바닥이나 천장에 붙일 자리.
 fn place(screen: &Screen, options: &Options) -> (u32, Spot) {
-    place_strip(screen, options, cfg!(target_os = "windows"))
-}
-
-fn place_strip(screen: &Screen, options: &Options, windows: bool) -> (u32, Spot) {
     let (at, size) = screen.area;
     let dots = dots(screen);
     let dot = dots[options.zoom_step().min(dots.len() - 1)];
     let fit = f64::from(size.width) / f64::from(frame::TOWN_DOTS);
-    let rows = STRIP_DOTS + options.extra_rows();
-    let height = if windows && options.harbor() {
-        // Keep the default near 1/14 of the display even at fractional Windows DPI.
-        let short = f64::from(screen.size.width.min(screen.size.height));
-        let zoom = 1.0 + 0.5 * f64::from(dot - dots[0]);
-        let base = (short / 14.0 * zoom).round().max(1.0);
-        (base * f64::from(rows) / f64::from(STRIP_DOTS)).round() as u32
+    let unit = f64::from(dot).min(fit);
+    let height = if options.theme == "archipelago" {
+        // Preserve the 1920 × 360 panorama and its walkable foreground on a wide strip.
+        let compact = f64::from(size.width) * 270.0 / 1920.0;
+        let zoom = unit / f64::from(dots[0]).min(fit);
+        (compact * zoom)
+            .min(f64::from(size.width) * 360.0 / 1920.0)
+            .min(f64::from(size.height))
     } else {
-        (f64::from(rows) * f64::from(dot).min(fit)).ceil() as u32
-    };
+        f64::from(STRIP_DOTS + options.extra_rows()) * unit
+    }
+    .ceil() as u32;
     let below = if options.mode == "top" {
         0
     } else {
@@ -169,7 +168,12 @@ fn watch(app: &AppHandle, mut town: Town) {
     let mut offered = None;
     let (mut screens, mut wanted) = (Vec::new(), String::new());
     loop {
-        let options = shared.options.lock().unwrap().clone();
+        let mut options = shared.options.lock().unwrap().clone();
+        if options.theme == "archipelago" {
+            options.tour = false;
+            options.pc = false;
+            options.disaster = disaster::Often::Off;
+        }
         let windowed = options.windowed();
         // 모니터를 고르거나, 꽂거나 빼거나, 다시 늘어놓았으면 메뉴를 고치고 띠를 새로 놓는다.
         let found = monitors::list(app);
@@ -249,11 +253,14 @@ fn watch(app: &AppHandle, mut town: Town) {
         let view = town.view(&options, visible, dot);
         *shared.strip.lock().unwrap() = screen
             .zip(last)
-            // macOS는 닥스가 없어도 바탕화면으로 갈 클릭을 막아야 한다. 항구는 마우스로 걷는다.
+            // macOS는 닥스가 없어도 바탕화면으로 갈 클릭을 막아야 한다.
             .filter(|_| {
                 visible
                     && !windowed
-                    && (cfg!(target_os = "macos") || options.harbor() || !view.dogs.is_empty())
+                    && (cfg!(target_os = "macos")
+                        || options.board
+                        || options.theme == "archipelago"
+                        || !view.dogs.is_empty())
             })
             .map(|(screen, (at, size))| pointer::Area::new(screen, at, size, options.sky_share()));
         let mut sent = shared.view.lock().unwrap();
@@ -315,6 +322,9 @@ fn main() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             ready,
+            frame::minimum_window_size,
+            monitor::pc_samples,
+            monitor::session_activity,
             records,
             welcome,
             photo,
@@ -345,9 +355,12 @@ fn main() {
             tray::build(app, &options)?;
             let first = !ledger::exists(&data);
             let town = Town::new(&data, Folders::from_env());
+            app.manage(town.monitor.clone());
+            // Show the saved theme while the first agent history scan is in progress.
+            let initial = town.view(&options, options.show, 1);
             app.manage(Shared {
                 options: Mutex::new(options),
-                view: Mutex::new(None),
+                view: Mutex::new(Some(initial)),
                 report: Mutex::new(None),
                 strip: Mutex::new(None),
                 bare: AtomicBool::new(false),
@@ -424,25 +437,6 @@ mod tests {
         // 세운 화면은 짧은 변으로 재고, 마을이 들어가는 데까지만 키운다.
         assert_eq!(dots(1.0, 1080, 1920), [1]);
         assert_eq!(dots(2.0, 800, 600), [1]);
-    }
-
-    #[test]
-    fn windport_height_adds_only_sky_and_ignores_windows_dpi_rounding() {
-        let mut options = Options::default();
-        options.choose("theme", "windport");
-        options.choose("depth", "large");
-        for (sky, rows) in [("small", 84), ("medium", 105), ("large", 126)] {
-            options.choose("size", sky);
-            let (_, (_, size)) = place_strip(&screen(2.0, 3600, 2338), &options, false);
-            assert_eq!(size.height, rows * 2);
-            for dpi in [1.0, 1.25, 1.5, 1.75, 2.0] {
-                for (w, h, base) in [(1920, 1080, 77), (2560, 1440, 103), (3840, 2160, 154)] {
-                    let (_, (pos, size)) = place_strip(&screen(dpi, w, h), &options, true);
-                    assert_eq!(size.height, (base * rows + 42) / 84);
-                    assert_eq!(pos.y as u32 + size.height, h);
-                }
-            }
-        }
     }
 
     #[test]

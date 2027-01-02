@@ -191,10 +191,6 @@ impl Ledger {
 
     /// 새로 읽은 사실로 점수를 매긴다.
     pub fn count(&mut self, facts: &Facts) {
-        self.record(facts, true);
-    }
-
-    pub fn record(&mut self, facts: &Facts, grow: bool) {
         for (at, fact) in facts {
             if *at < self.since {
                 continue;
@@ -202,9 +198,7 @@ impl Ledger {
             let day = || clock::day(*at);
             match fact {
                 Fact::Tool(spot) => {
-                    if grow {
-                        *self.tools.entry(*spot).or_default() += 1;
-                    }
+                    *self.tools.entry(*spot).or_default() += 1;
                     let day = self.days.entry(day()).or_default();
                     *day.tools.entry(*spot).or_default() += 1;
                 }
@@ -223,16 +217,14 @@ impl Ledger {
                     if self.seen.len() > SEEN {
                         self.seen.pop_front();
                     }
-                    if grow {
-                        self.points += 1;
-                        self.damage = self.damage.saturating_sub(1);
-                    }
+                    self.points += 1;
                     self.days.entry(day()).or_default().turns += 1;
+                    self.damage = self.damage.saturating_sub(1);
                 }
                 _ => {}
             }
         }
-        if grow && self.damage == 0 {
+        if self.damage == 0 {
             self.built = self.points;
         }
     }
@@ -328,17 +320,6 @@ mod tests {
         let reading = ledger.files.entry("f".into()).or_default();
         read(Program::Claude, path, reading, &mut facts);
         ledger.count(&facts);
-    }
-
-    #[test]
-    fn harbor_records_turns_without_scoring_or_repairing() {
-        let mut ledger = Ledger::new(0);
-        ledger.damage = 2;
-        ledger.record(&vec![(1, Fact::Turn(11))], false);
-        assert_eq!((ledger.points, ledger.built, ledger.damage), (0, 0, 2));
-        ledger.count(&vec![(1, Fact::Turn(11)), (2, Fact::Turn(12))]);
-        assert_eq!((ledger.points, ledger.built, ledger.damage), (1, 0, 1));
-        assert_eq!(ledger.days.values().map(|day| day.turns).sum::<u32>(), 2);
     }
 
     #[test]

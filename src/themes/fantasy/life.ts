@@ -1,10 +1,12 @@
-import { GY, H, clamp, noise, shadow, widthOf } from "../../art";
+import { GY, H, Sheet, clamp, noise, pen, shadow, surface, widthOf } from "../../art";
+import { inside } from "../../inspection";
+import { theme, type Frame, type Life } from "../../theme";
+import { t } from "../../tongue";
 import type { Notice } from "../../state";
-import type { Frame, Life } from "../../theme";
 import { Rally, bosses, clash, orders } from "./campaign";
-import { Duel, motion } from "./combat";
+import { bridgeCounter, Duel, motion } from "./combat";
 import type { Basin } from "./land";
-import { along } from "./routes";
+import { along, grainTrip } from "./routes";
 
 type Ctx = CanvasRenderingContext2D;
 const enemies = [
@@ -47,6 +49,9 @@ export class Company implements Life {
   private duels = [0, 1, 2, 4, 5].map((id) => new Duel(id));
   private rally = new Rally();
   private time = 0;
+  private depotOpen = false;
+  private firstSupply = 0;
+  private cartSamples = new Map<number, HTMLCanvasElement>();
   private march = [0, 0, 0, 0];
 
   constructor(private land: Basin) {}
@@ -60,6 +65,9 @@ export class Company implements Life {
   }
 
   settle() {
+    const open = this.land.post === "open";
+    if (open && !this.depotOpen) this.firstSupply = this.time;
+    this.depotOpen = open;
     // 섬광과 승전 깃발은 한 도트보다 작은 영토 증가도 알아볼 수 있게 한다.
     if (this.previous.some((x, i) => x > this.land.fronts[i])) this.clear();
     this.land.fronts.forEach((x, i) => {
@@ -123,6 +131,7 @@ export class Company implements Life {
     if (this.lastVolley === volley) return;
     this.lastVolley = volley;
     const lane = volley % 3;
+    if (lane === 1 && this.land.stage >= 2 && since < 5) return;
     const source = this.land.fronts[lane];
     const line = clash(this.time + 0.86, lane, this.task.pressure, since + 0.86).line;
     const foot = (x: number) => GY + this.land.footing(x, lane);
@@ -284,8 +293,8 @@ export class Company implements Life {
     }
     if (this.land.stage < 4) this.advance(ctx, f, 3);
     this.advance(ctx, f, 1);
-    this.charge(ctx, f);
     this.road(ctx, f);
+    this.grainCart(ctx, f, true);
   }
 
   among(ctx: Ctx, f: Frame) {
@@ -293,9 +302,127 @@ export class Company implements Life {
     // 돔과 행군하는 병사들 뒤로만 후광이 비친다.
     const { chapel } = this.land;
     if (chapel && !chapel.dark) this.halo(ctx, f, this.land.x(chapel.u) + 0.5, chapel.y - 32 + 0.5);
+    this.bridgePost(ctx, f);
     this.advance(ctx, f, 2);
     this.fight(ctx, f, 2);
     this.flanks(ctx, f);
+    this.grainCart(ctx, f, false);
+  }
+
+  private bridgePost(ctx: Ctx, f: Frame) {
+    const { post, postX: x } = this.land;
+    if (!post) return;
+    const y = this.land.roadY(x) - 3;
+    if (inside(f.probe, x - 11, y - (post === "captured" ? 5 : 16), 22, post === "captured" ? 7 : 18)) {
+      const detail = {
+        enemy: t("마왕군이 점령 중", "Held by the enemy"),
+        captured: t("군기 파괴 · 울타리 공사 대기", "Enemy banner down · Awaiting repairs"),
+        building: t("목수가 울타리를 세우는 중", "Carpenter rebuilding the fence"),
+        open: t("운영 중 · 서쪽 농가에서 곡물 보급", "Supplied with grain from the western farm"),
+      };
+      f.probe.hint = { title: t("돌다리 동쪽 초소", "East bridge outpost"), detail: detail[post] };
+    }
+    const dark = f.light.dark > 0.45;
+    const wood = dark ? "#785d58" : "#9d6d45";
+    const rim = dark ? "#b2997e" : "#dfb87c";
+    shadow(ctx, x - 10, 20, y - GY);
+    if (post === "captured" || post === "building") {
+      dot(ctx, x - 10, y - 1, wood, 11, 2);
+      dot(ctx, x - 7, y - 2, "#993e44", 6, 2);
+      dot(ctx, x - 11, y - 4, rim, 1, 4);
+    }
+    if (post === "captured") return;
+    for (let i = 0; i < (post === "building" ? 3 : 6); i++) {
+      const left = x - 9 + 3 * i;
+      dot(ctx, left, y - 6, "#483240", 3, 7);
+      dot(ctx, left + 1, y - 7, rim, 1, 6);
+    }
+    if (post === "building") {
+      soldier(ctx, f, `man/${f.plan.era}/2`, 0, x + 4, y, 1, true);
+      const swing = Math.sin(this.time * 5);
+      dot(ctx, x + 1, y - 8 - 2 * swing, rim, 1, 4);
+      dot(ctx, x, y - 9 - 2 * swing, "#aebbc3", 3, 2);
+      return;
+    }
+    dot(ctx, x - 1, y - 16, wood, 2, 15);
+    dot(ctx, x, y - 16, rim);
+    for (let i = 1; i <= 8; i++) {
+      const top = y - 15 + Math.sin(this.time * 3 - i * 0.55);
+      dot(ctx, x + i, top, post === "enemy" ? "#a44050" : "#3e83b9", 1, i > 5 ? 3 : 5);
+      dot(ctx, x + i, top, post === "enemy" ? "#de8269" : "#a9dcea");
+    }
+    if (post === "open") {
+      dot(ctx, x - 9, y - 11, wood, 6);
+      dot(ctx, x - 7, y - 10, "#42333e", 4, 5);
+      dot(ctx, x - 6, y - 9, dark ? "#ffe7a2" : "#bb844b", 2, 3);
+    }
+  }
+
+  private grainCart(ctx: Ctx, f: Frame, behindRail: boolean) {
+    const land = this.land;
+    const stops = land.grainStops;
+    if (!stops || f.plan.damage >= 3) return;
+    const trip = grainTrip(this.depotOpen ? this.time - this.firstSupply : this.time);
+    const x = Math.round(stops.farm + (stops.delivery - stops.farm) * trip.progress);
+    const night = f.light.dark > 0.5;
+    // 길가의 받침과 자루는 짐을 들어 올리고 내려놓는 자리다.
+    if (!behindRail) {
+      for (const store of [stops.farm - 15, stops.delivery + 15]) {
+        const foot = land.roadY(store) - 2;
+        dot(ctx, store - 5, foot - 1, night ? "#5d4c4a" : "#85583f", 11, 2);
+        f.hero.draw(ctx, "grain-sack", 0, store - 4, foot - 1 - GY);
+      }
+    }
+    // 다리에서는 앞 난간을 나중에 합성해 바퀴가 난간을 뚫고 나오지 않게 한다.
+    const onBridge = land.stage >= 3 && Math.abs(x - land.crossing) <= 37 + 14;
+    if (onBridge !== behindRail) return;
+    const foot = land.roadY(x) + 1;
+    // 주민은 수레 뒤에서 민다. 정차하면 하역대와 적재함 사이로 몸을 기울인다.
+    const handleSide = trip.returning ? 1 : -1;
+    const reach = trip.moving ? 0 : 3 * Math.sin(Math.PI * trip.sacks) ** 2;
+    const step = trip.moving ? Math.floor(x / 3) % 2 : 0;
+    const handle = x + handleSide * 12;
+    const porter = Math.round(handle - handleSide * reach);
+    const handY = land.roadY(handle) - 3;
+    shadow(ctx, x - 8, 16, foot - GY);
+    f.hero.draw(ctx, `man/${f.plan.era}/2`, step, porter - 2, land.roadY(porter) + 1 - GY, trip.returning);
+    for (let i = 0; i <= 6; i++)
+      dot(ctx, x + handleSide * (5 + i), foot - 5 + (handY - foot + 5) * i / 6, night ? "#97836c" : "#a47750");
+    // 두 자루는 나란히, 마지막 자루는 그 위에 얹어 빈 적재함과 다른 윤곽을 만든다.
+    const store = trip.returning ? stops.delivery + 15 : stops.farm - 15;
+    for (let i = 0; i < Math.ceil(trip.sacks); i++) {
+      const lift = Math.min(1, trip.sacks - i);
+      const bedX = x + [-6, 0, -3][i];
+      const bedY = foot - (i === 2 ? 12 : 7);
+      const bagX = bedX + (store - 3 - bedX) * (1 - lift);
+      const bagY = bedY + (land.roadY(store) - 3 - bedY) * (1 - lift) - 4 * Math.sin(Math.PI * lift);
+      f.hero.draw(ctx, "grain-sack", 0, Math.round(bagX), Math.round(bagY) - GY);
+    }
+    f.hero.draw(ctx, "grain-cart", step, x - 8, foot - GY, !trip.returning);
+    const sacks = Math.floor(trip.sacks);
+    const height = sacks ? 19 : 9;
+    if (inside(f.probe, x - 8, foot - height, 17, height)) {
+      const destination = this.depotOpen ? t("동쪽 초소", "East outpost")
+        : land.stage === 2 ? t("장터", "Market") : t("동쪽 하역대", "East landing");
+      const action = trip.moving ? trip.returning ? t("농가로 복귀", "Returning to the farm") : destination
+        : trip.returning ? t("하역 중", "Unloading") : t("싣는 중", "Loading");
+      f.probe.hint = { title: t("곡물 수레", "Grain cart"),
+        detail: (sacks ? t("곡물 "+sacks+"자루",sacks+" grain "+(sacks===1?"sack":"sacks")) : t("빈 수레","Empty cart"))+" · "+action,
+        sample: this.cartSample(sacks) };
+    }
+  }
+
+  private cartSample(sacks: number) {
+    let sample = this.cartSamples.get(sacks);
+    if (!sample) {
+      sample = surface(17, 20);
+      const ctx = pen(sample), sheet = new Sheet(theme.art);
+      for (let i = 0; i < sacks; i++)
+        sheet.draw(ctx, "grain-sack", 0, [2, 8, 5][i], (i === 2 ? 8 : 13) - GY);
+      sheet.draw(ctx, "grain-cart", 0, 0, 20 - GY);
+      this.cartSamples.set(sacks, sample);
+    }
+    return sample;
   }
 
   /** 반격 때 뒤쪽 성문에서 나와 방패병을 지나쳐 달리는 기병대. */
@@ -328,14 +455,49 @@ export class Company implements Life {
     }
   }
 
+  private bridgeFormation(ctx: Ctx, f: Frame, age: number) {
+    const { brace, shot, gap, charge } = bridgeCounter(age);
+    const land = this.land, x = land.fronts[1];
+    const foot = (at: number) => land.roadY(at);
+    const foe = enemies[land.stage][1];
+    for (let i = 0; i < 2; i++) {
+      const guard = x - 9 - i * 5 + brace * 5;
+      soldier(ctx, f, "guard", 4, guard, foot(guard) - i * 3, 0.85, false);
+      const enemy = x + 13 + i * 8 + gap * (9 + i * 5);
+      const hit = shot[i] >= 1 && shot[i] < 1.65;
+      soldier(ctx, f, foe, hit ? 5 : f.tick % 2, enemy, foot(enemy) + (i ? 3 : -3) * gap, 0.82, true);
+    }
+    shot.forEach((t, i) => {
+      const bow = x - 31 - 5 * i, startY = foot(bow) - 9 - i;
+      soldier(ctx, f, "archer", t < -0.9 ? 0 : t < 0 ? 2 : t < 0.6 ? 3 : 0, bow, foot(bow) - i, 0.78, false);
+      if (t < 0 || t >= 1) return;
+      const target = x + 13 + (i % 2) * 8;
+      const ax = bow + 6 + (target - bow - 6) * t;
+      const ay = startY + (foot(target) - 7 - startY) * t - 42 * t * (1 - t);
+      dot(ctx, ax - 4, ay, "#8b6247", 4);
+      dot(ctx, ax, ay, "#fff1c1", 2);
+    });
+    for (let i = 0; i < 2; i++) {
+      const at = x - 54 - i * 11 + (92 + i * 4) * charge;
+      const pose = charge === 0 ? 0 : charge > 0.55 && charge < 0.85 ? 4 : Math.floor(charge * 23) % 4;
+      soldier(ctx, f, "knight", pose, at, foot(at) + i * 2, 0.82, false);
+      if (charge > 0.05 && charge < 0.96) dot(ctx, at - 12, foot(at) - i, "#ccab80", 3);
+    }
+  }
+
   private bossX() {
     return this.land.fronts[1] + 54;
   }
 
   private road(ctx: Ctx, f: Frame) {
     if (f.fleeing || f.ending) return;
-    this.fight(ctx, f, 1);
     const { land } = this;
+    const rallyAge = (f.now - this.rally.start) / 1000;
+    if (land.stage >= 2 && rallyAge >= 0 && rallyAge < 5) this.bridgeFormation(ctx, f, rallyAge);
+    else {
+      this.charge(ctx, f);
+      this.fight(ctx, f, 1);
+    }
     const boss = bosses[land.stage];
     const elapsed = this.victory && this.victory.kind !== "done" ? f.now - this.victory.start : 0;
     const x = this.bossX();

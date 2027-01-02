@@ -176,7 +176,7 @@ export class Dogs {
   /** 마우스를 올린 닥스가 어느 세션이고 무엇을 얼마나 하고 있는지 적는다. */
   card(ctx: CanvasRenderingContext2D, scene: Scene) {
     const dog = this.list.find((d) => d.session.id === this.pointed && !d.gone);
-    if (!dog) return;
+    if (!dog) return false;
     const { doing, spot, error, codex, pups, since, name, project, opens } = dog.session;
     const names = t(labels.korean, labels.english);
     const join = (...parts: unknown[]) => parts.filter(Boolean).join(" · ");
@@ -204,6 +204,7 @@ export class Dogs {
       ctx.fillText(text, x + 7, y + 12 + i * 12);
     });
     ctx.restore();
+    return true;
   }
 
   private seen = new Map<string, number>();

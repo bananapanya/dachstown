@@ -49,13 +49,13 @@ impl Pc {
         }
     }
 
-    pub fn refresh(&mut self) {
+    pub fn refresh(&mut self) -> bool {
         let elapsed = self.read.map(|at| at.elapsed());
         if elapsed.is_some_and(|elapsed| elapsed < EVERY) {
-            return;
+            return false;
         }
         let Some((system, networks)) = &mut self.source else {
-            return;
+            return false;
         };
         system.refresh_cpu_usage();
         system.refresh_memory();
@@ -64,7 +64,9 @@ impl Pc {
         self.read = Some(Instant::now());
         // 첫 번째는 비교할 앞 값이 없다. 오래 쉬었다면 그동안의 합이라 역시 쓰지 않는다.
         let Some(elapsed) = elapsed.filter(|elapsed| *elapsed < EVERY * 3) else {
-            return;
+            self.values = None;
+            self.gpu_value = None;
+            return false;
         };
         // 가상 어댑터가 같은 통신을 되풀이해 세므로 더하지 않고 가장 큰 것을 쓴다.
         let busiest = |bytes: fn(&sysinfo::NetworkData) -> u64| {
@@ -82,12 +84,13 @@ impl Pc {
             smooth(self.values.map(|values| values[i]), now[i])
         }));
         self.gpu_value = gpu.map(|now| smooth(self.gpu_value, now));
+        true
     }
 
-    pub fn levels(&self) -> Levels {
+    pub fn levels(&self) -> Option<Levels> {
         const NETWORK: [f64; 3] = [50e3, 1e6, 10e6];
-        let [cpu, memory, down, up] = self.values.unwrap_or_default();
-        Levels {
+        let [cpu, memory, down, up] = self.values?;
+        Some(Levels {
             cpu: level(cpu, [15.0, 45.0, 80.0]),
             memory: level(memory, [50.0, 75.0, 90.0]),
             gpu: self.gpu_value.map(|gpu| level(gpu, [15.0, 45.0, 80.0])),
@@ -100,11 +103,13 @@ impl Pc {
                 (down / 1e5).round() as u32,
                 (up / 1e5).round() as u32,
             ),
-        }
+        })
     }
 
     pub fn summary(&self) -> String {
-        let [cpu, memory, down, up] = self.values.unwrap_or_default();
+        let Some([cpu, memory, down, up]) = self.values else {
+            return t("PC 측정값 없음", "No computer sample").into();
+        };
         let gpu = self
             .gpu_value
             .map_or(String::new(), |gpu| format!(" · GPU {gpu:.0}%"));
@@ -120,6 +125,20 @@ impl Pc {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distinguishes_a_missing_sample_from_zero_usage() {
+        let mut pc = Pc {
+            source: None,
+            read: None,
+            values: None,
+            gpu: None,
+            gpu_value: None,
+        };
+        assert_eq!(pc.levels(), None);
+        pc.values = Some([0.0, 42.0, 120_000.0, 0.0]);
+        assert_eq!(pc.levels().unwrap().now, (0, 42, None, 1, 0));
+    }
 
     #[test]
     fn first_reading_is_shown_as_it_is() {

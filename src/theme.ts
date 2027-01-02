@@ -6,6 +6,7 @@ import type { Art, Piece, Sheet } from "./art";
 import type { Scene } from "./dogs";
 import type { Effects } from "./effects";
 import type { Festival } from "./festival";
+import type { Probe } from "./inspection";
 import type { Land, Plan } from "./land";
 import type { Light, Weather } from "./sky";
 import type { Notice, Pc, Place, Session } from "./state";
@@ -15,6 +16,8 @@ export type Age = { id: string; name: string; en: string; at: number };
 
 /** 한 장면을 그릴 때 테마에 건네는 것. */
 export type Frame = Scene & {
+  /** 포인터 아래의 그림이 설명을 남긴다. 앞에 그린 그림이 우선한다. */
+  probe?: Probe;
   sessions: readonly Session[];
   plan: Plan;
   light: Light;
@@ -41,6 +44,8 @@ export type Frame = Scene & {
 
 /** 테마에 사는 것들. 뒤에서 앞으로 다섯 겹이며, 사이사이에 엔진이 건물과 닥스를 그린다. */
 export type Life = {
+  /** 창고에 쌓을 시대별 재료와 그 이름. */
+  stock?(frame: Frame): { image: HTMLCanvasElement; name: string };
   /** 닥스의 축하 장면이 실제로 시작될 때 한 번만 알린다. */
   celebrate?(kind: Notice["kind"], now: number): void;
   /** 마을이 바뀌었다. 시대가 그대로여도 건물이 늘거나 무너지면 부른다. */
@@ -82,8 +87,6 @@ export type Works = {
 export type Rescue = "pool" | "well" | "engine" | "hover";
 
 export type Paint = (x: number, y: number, w: number, h: number, color: string) => void;
-/** 상태판의 틀. 글자는 엔진이 쓴다. 색은 틀, 밝은 모서리, 바탕, 이름표 순서다. */
-export type Frontage = { colors: [string, string, string, string]; trim(rect: Paint, width: number, height: number): void };
 
 /** 전체 순환에서 한 시대가 보여 주는 것. */
 export type Act = {
@@ -102,7 +105,6 @@ export type Look = {
   art: Art;
   works: Works;
   rescue: Record<string, Rescue>;
-  board: Record<string, Frontage>;
   acts: Act[];
   /** 땅과 거기 사는 것을 새로 만든다. */
   open(): { land: Land; life: Life };

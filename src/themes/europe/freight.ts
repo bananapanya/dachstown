@@ -1,4 +1,5 @@
 import type { Sheet } from "../../art";
+import type { Probe } from "../../inspection";
 
 // 열차와 크레인 모두 같은 두 화차의 중심점을 사용한다.
 export const wagons = [49, 64];
@@ -86,6 +87,7 @@ export function freight(
   dark: number,
   closed: boolean,
   resting: boolean,
+  probe?: Probe,
 ) {
   const steam = era === "industrial",
     future = era === "future",
@@ -94,8 +96,11 @@ export function freight(
     bottom = ground + 21;
   const height = (x: number) => Math.round(base + (bottom - base) * smooth(Math.min(1, Math.max(0, (x - rail.end) / 122))));
   const r = (x: number, y: number, w: number, h: number, color: string) => {
+    x = Math.round(x);
+    y = Math.round(y);
     ctx.fillStyle = color;
-    ctx.fillRect(Math.round(x), Math.round(y), w, h);
+    ctx.fillRect(x, y, w, h);
+    if (probe?.hint && probe.x >= Math.max(x, rail.mouth) && probe.x < x + w && probe.y >= y && probe.y < y + h) probe.hint = undefined;
   };
   const ink = "#202237",
     metal = night ? "#525570" : "#686775",

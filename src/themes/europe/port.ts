@@ -2,8 +2,12 @@ import { clamp, GY, type Sheet } from "../../art";
 import { blue, copper, ice, slate, thatch, tile } from "./style";
 import { season } from "../../season";
 import { theme } from "../../theme";
+import { inside, type Probe } from "../../inspection";
+import { t as say } from "../../tongue";
+import { stamp, trades } from "./trade";
+import { bench, workshop } from "./workshop";
 import { RAIL, type EuropeLand } from "./land";
-import { freight, railStart, portEquipment, exchange, pickup as pick, release as drop, depart } from "./freight";
+import { freight, railStart, exchange, pickup as pick, release as drop, depart } from "./freight";
 
 const ease = (v: number) => {
   const p = clamp(v);
@@ -42,15 +46,16 @@ export function drawPort(
   link: number,
   dispatch: boolean,
   resting: boolean,
+  probe?: Probe,
 ) {
   const age = theme.eras.findIndex((e) => e.id === era);
-  const { tier, lift } = portEquipment(age, points);
+  const { tier, lift } = land.port;
   const camp = tier === 0,
     wood = tier < 2,
     steam = tier === 4,
     industrial = tier >= 5,
     auto = tier === 6;
-  const width = industrial ? 10 : 7;
+  const trade = trades[tier];
   const night = dark > 0.55;
   const iron = night ? "#1c233c" : "#344460",
     gold = night ? "#c18a3d" : "#ffb735";
@@ -74,8 +79,11 @@ export function drawPort(
   ctx.save();
   ctx.translate(land.shore, 0);
   const r = (x: number, y: number, w: number, h: number, c: string) => {
+    x = Math.round(x);
+    y = Math.round(y);
     ctx.fillStyle = c;
-    ctx.fillRect(Math.round(x), Math.round(y), w, h);
+    ctx.fillRect(x, y, w, h);
+    if (probe?.hint && inside(probe, land.shore + x, y, w, h)) probe.hint = undefined;
   };
   const line = (x: number, y: number, b: number, d: number, color: string) => {
     const count = Math.max(1, Math.ceil(Math.max(Math.abs(b - x), Math.abs(d - y))));
@@ -93,38 +101,19 @@ export function drawPort(
       r(x - 3, y - 9, 7, 1, glow);
     }
   };
-  const cargo = (p: Point, incoming: boolean) => {
-    const x = p.x - Math.floor(width / 2),
-      y = p.y - 6;
-    if (camp) {
-      // 나뭇가지와 짚 다발은 가죽끈으로 묶어 나른다.
-      r(x, y + 3, 7, 3, timber);
-      r(x, y + 2, 7, 2, incoming ? plank : night ? "#97724a" : "#e7ac48");
-      r(x + 1, y + 1, 5, 1, trim);
-      for (const at of [1, 5]) r(x + at, y + 1, 1, 5, timber);
-      return;
+  const ageName = () => say(theme.eras[tier].name, theme.eras[tier].en);
+  const cargo = (p: Point, incoming: boolean, clipped = false) => {
+    const goods = incoming ? trade.incoming : trade.outgoing;
+    const sprite = stamp(goods, night);
+    const x = Math.round(p.x) - (sprite.width >> 1), y = Math.round(p.y) - sprite.height;
+    ctx.drawImage(sprite, x, y);
+    if (inside(probe, land.shore + x - 1, y - 1, sprite.width + 2, sprite.height + 2) && (!clipped || probe.x >= RAIL.mouth)) {
+      probe.hint = {
+        title: say(...goods.name),
+        detail: ageName() + " · " + (incoming ? say("수입품", "Import") : say("수출품", "Export")),
+        sample: stamp(goods, false),
+      };
     }
-    const side = incoming ? "#206079" : "#933e2c",
-      face = incoming ? "#38a7aa" : "#df6631",
-      top = incoming ? "#91ece1" : "#ffbc62";
-    if (!industrial) {
-      r(x, y, width, 6, timber);
-      r(x + 1, y + 1, width - 2, 4, plank);
-      r(x + 1, y - 1, width, 2, trim);
-      r(x + width - 1, y, 1, 5, timber);
-      if (incoming) {
-        for (const dy of [1, 4]) r(x, y + dy, width, 1, iron);
-      } else {
-        line(x + 1, y + 1, x + width - 2, y + 4, trim);
-        line(x + 1, y + 4, x + width - 2, y + 1, timber);
-      }
-      return;
-    }
-    r(x, y, width, 6, "#30273a");
-    r(x + 1, y + 1, width - 2, 4, face);
-    r(x + 1, y - 1, width, 2, top);
-    r(x + width - 1, y, width > 7 ? 2 : 1, 5, side);
-    for (let i = 2; i < width - 1; i += 2) r(x + i, y + 1, 1, 4, side);
   };
 
   // 부두 상판, 말뚝, 계선주와 방충재.
@@ -157,6 +146,14 @@ export function drawPort(
   if (edge < 46) {
     ctx.restore();
     return;
+  }
+  workshop(r, floor, tier, closed ? 0 : t, night);
+  if (inside(probe, land.shore + bench.x, floor - bench.height, bench.width, bench.height)) {
+    probe.hint = {
+      title: ageName() + " · " + say(...trade.shop),
+      detail: say("수입 ", "Import · ") + say(...trade.incoming.name) + "  /  " + say("수출 ", "Export · ") + say(...trade.outgoing.name),
+      sample: stamp(trade.outgoing, false),
+    };
   }
   // 창고는 마을과 같은 2:1 옆벽을 갖는다. 판문은 양옆으로, 철제 셔터는 위로 열린다.
   if (!camp) {
@@ -213,7 +210,7 @@ export function drawPort(
     if (tier >= 2) {
       r(0, floor - 25, 1, 20, iron);
       for (let j = 0; j < 11; j++)
-        r(1 + j, floor - 25 + Math.round(Math.sin(j / 2 + now / 370)), 1, j < 6 ? 5 : 3, auto ? "#55ecfd" : "#e74941");
+        r((closed ? -1 : 1) * (1 + j), floor - 25 + Math.round(Math.sin(j / 2 + now / (closed ? 90 : 370))), 1, j < 6 ? 5 : 3, auto ? "#55ecfd" : "#e74941");
     }
   }
   if (!camp) {
@@ -309,7 +306,7 @@ export function drawPort(
   }
   const wagons =
     age >= 4 && points >= railStart && land.standing.some((s) => s.piece.name === "tunnel" && s.up === 1 && !s.ruined)
-      ? freight(ctx, sheet, RAIL, GY, land.shore, era, points, t, dark, closed || !dispatch, resting)
+      ? freight(ctx, sheet, RAIL, GY, land.shore, era, points, t, dark, closed || !dispatch, resting, probe)
       : null;
   if (closed) {
     ctx.restore();
@@ -356,7 +353,7 @@ export function drawPort(
       ctx.beginPath();
       ctx.rect(RAIL.mouth - land.shore, 0, land.shore, GY + 24);
       ctx.clip();
-      cargo(at, load.imported);
+      cargo(at, load.imported, true);
       ctx.restore();
     }
   } else {
@@ -396,11 +393,12 @@ export function drawPort(
           ? mix(to.y, top, ease((p - drop) / 0.16))
           : mix(from.y, top, ease(u / 0.24)) + (to.y - top) * ease((u - 0.76) / 0.24);
     const hook = { x: hookX, y: hookY };
+    const jaw = Math.round(hook.y) - (imported ? trade.incoming : trade.outgoing).pixels.length - 1;
     r(hook.x - 5, rail + 3, 11, 5, iron);
     r(hook.x - 4, rail + 4, 9, 2, beam);
-    for (const dx of [-3, 3]) r(hook.x + dx, rail + 8, 1, Math.round(hook.y) - rail - 14, auto ? glow : iron);
-    r(hook.x - 5, hook.y - 9, 11, 2, beam);
-    r(hook.x - 4, hook.y - 7, 9, 1, iron);
+    for (const dx of [-3, 3]) r(hook.x + dx, rail + 8, 1, jaw - rail - 8, auto ? glow : iron);
+    r(hook.x - 5, jaw - 2, 11, 2, beam);
+    r(hook.x - 4, jaw, 9, 1, iron);
     if (carrying) cargo(hook, imported);
     person(1, wagons ? 37 + Math.round(Math.sin(t * 1.5) * 3) : 11 + Math.round(Math.sin(t * 1.5) * 7), floor + 2, true);
   } else {

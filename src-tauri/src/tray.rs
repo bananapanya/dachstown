@@ -21,13 +21,13 @@ type Choices = Vec<(String, String)>;
 
 /// 고른 값에 따라 표시가 바뀌는 항목.
 struct Marks {
-    choices: Vec<CheckMenuItem<Wry>>,
     town: Submenu<Wry>,
-    scenery: Vec<Submenu<Wry>>,
+    display: Submenu<Wry>,
+    framing: Submenu<Wry>,
+    scenery: Vec<(usize, Submenu<Wry>)>,
     tour: CheckMenuItem<Wry>,
-    stroll: CheckMenuItem<Wry>,
     pc: CheckMenuItem<Wry>,
-    board: CheckMenuItem<Wry>,
+    choices: Vec<CheckMenuItem<Wry>>,
     show: MenuItem<Wry>,
     size: Submenu<Wry>,
     depth: Submenu<Wry>,
@@ -256,14 +256,6 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         options.tour,
         None::<&str>,
     )?;
-    let stroll = CheckMenuItem::with_id(
-        app,
-        "stroll",
-        t("항구 유람", "Harbor stroll"),
-        true,
-        options.stroll,
-        None::<&str>,
-    )?;
     let login = CheckMenuItem::with_id(
         app,
         "login",
@@ -324,6 +316,8 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
     let (mut size, mut depth, mut eras) = (None, None, None);
     let screens = Submenu::new(app, t("모니터", "Display"), true)?;
     let zoom = Submenu::new(app, t("마을 크기", "Town size"), true)?;
+    let framing = Submenu::new(app, t("크기와 구도", "Size and framing"), true)?;
+    framing.append(&zoom)?;
     for (group, title, choices) in groups(options) {
         let submenu = Submenu::new(app, title, true)?;
         for (value, name) in choices {
@@ -336,12 +330,15 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
             }
         }
         match group {
-            "mode" => display.append_items(&[&submenu, &screens, &zoom])?,
-            SIZE | DEPTH | "transparency" => display.append(&submenu)?,
-            _ => town.append(&submenu)?,
-        }
-        if matches!(group, ERA | "time" | "weather" | "disaster") {
-            scenery.push(submenu.clone());
+            "mode" => display.append_items(&[&submenu, &screens, &framing])?,
+            SIZE | DEPTH => framing.append(&submenu)?,
+            "transparency" => display.append(&submenu)?,
+            _ => {
+                if matches!(group, ERA | "weather" | "disaster") {
+                    scenery.push((town.items()?.len(), submenu.clone()));
+                }
+                town.append(&submenu)?;
+            }
         }
         match group {
             SIZE => size = Some(submenu),
@@ -350,15 +347,13 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
             _ => {}
         }
     }
-    town.append_items(&[&PredefinedMenuItem::separator(app)?, &photo])?;
+    town.append_items(&[&tour, &PredefinedMenuItem::separator(app)?, &photo])?;
     display.append_items(&[&behind, &PredefinedMenuItem::separator(app)?, &board, &pc])?;
     let menu = Menu::with_items(
         app,
         &[
             &show,
             &records,
-            &tour,
-            &stroll,
             &line,
             &town,
             &display,
@@ -368,13 +363,13 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
         ],
     )?;
     app.manage(Marks {
-        choices: marks,
-        town: town.clone(),
+        town,
+        display,
+        framing,
         scenery,
         tour: tour.clone(),
-        stroll: stroll.clone(),
         pc: pc.clone(),
-        board: board.clone(),
+        choices: marks,
         show,
         size: size.expect("크기 메뉴"),
         depth: depth.expect("지형 깊이 메뉴"),
@@ -458,7 +453,6 @@ pub fn build(app: &App, options: &Options) -> tauri::Result<TrayIcon> {
                 mark(app, &options);
             }
             None if id == "tour" => options.tour = tour.is_checked().unwrap_or(false),
-            None if id == "stroll" => options.stroll = stroll.is_checked().unwrap_or(false),
             None if id == "behind" => options.behind = behind.is_checked().unwrap_or(false),
             None if id == "automatic" => {
                 options.auto_update = automatic.is_checked().unwrap_or(true);
@@ -588,6 +582,28 @@ fn refill<T: std::fmt::Display>(
 /// 메뉴의 표시를 지금 옵션에 맞춘다.
 pub fn mark(app: &AppHandle, options: &Options) {
     let marks = app.state::<Marks>();
+    let islands = options.theme == "archipelago";
+    if islands == marks.town.get(marks.tour.id()).is_some() {
+        if islands {
+            let _ = marks.town.remove(&marks.tour);
+            for (_, sub) in &marks.scenery {
+                let _ = marks.town.remove(sub);
+            }
+            let _ = marks.display.remove(&marks.framing);
+            let _ = marks.framing.remove(&marks.zoom);
+            let _ = marks.display.insert(&marks.zoom, 2);
+            let _ = marks.display.remove(&marks.pc);
+        } else {
+            for (index, sub) in &marks.scenery {
+                let _ = marks.town.insert(sub, *index);
+            }
+            let _ = marks.town.insert(&marks.tour, 5);
+            let _ = marks.display.remove(&marks.zoom);
+            let _ = marks.framing.insert(&marks.zoom, 0);
+            let _ = marks.display.insert(&marks.framing, 2);
+            let _ = marks.display.append(&marks.pc);
+        }
+    }
     for item in &marks.choices {
         if let Some((group, value)) = item.id().as_ref().split_once(':') {
             let _ = item.set_checked(options.chosen(group) == value);
@@ -608,21 +624,6 @@ pub fn mark(app: &AppHandle, options: &Options) {
             let _ = item.set_checked(i == chosen);
         }
     }
-    let harbor = options.harbor();
-    let items = marks.town.items().unwrap_or_default();
-    for (i, submenu) in marks.scenery.iter().enumerate() {
-        let present = items.iter().any(|item| item.id() == submenu.id());
-        if harbor && present {
-            let _ = marks.town.remove(submenu);
-        }
-        if !harbor && !present {
-            let _ = marks.town.insert(submenu, 1 + i);
-        }
-    }
-    let _ = marks.tour.set_enabled(!harbor);
-    let _ = marks.stroll.set_enabled(harbor);
-    let _ = marks.pc.set_enabled(!harbor);
-    let _ = marks.board.set_enabled(!harbor);
     let _ = marks.show.set_text(visibility_action(options.show));
     // 창의 자리와 크기는 끌어서 바꾼다.
     let _ = marks.monitors.set_enabled(!options.windowed());
@@ -630,7 +631,7 @@ pub fn mark(app: &AppHandle, options: &Options) {
         .zoom
         .set_enabled(!options.windowed() && zooms.len() > 1);
     let _ = marks.size.set_enabled(!options.windowed());
-    let _ = marks.depth.set_enabled(!options.windowed() && !harbor);
+    let _ = marks.depth.set_enabled(!options.windowed());
     let _ = marks.behind.set_enabled(options.windowed());
 }
 

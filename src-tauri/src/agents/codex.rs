@@ -9,6 +9,48 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+pub fn thread_link(id: &str, app_available: bool) -> Option<String> {
+    let uuid = id.len() == 36
+        && id.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        });
+    (app_available && uuid).then(|| format!("codex://threads/{id}"))
+}
+
+#[cfg(windows)]
+pub fn app_available() -> bool {
+    // Packaged apps register a protocol delegate, which need not expose an executable.
+    use windows_sys::Win32::UI::Shell::{
+        ASSOCF_IS_PROTOCOL, ASSOCSTR_FRIENDLYAPPNAME, AssocQueryStringW,
+    };
+    let scheme: Vec<u16> = "codex\0".encode_utf16().collect();
+    let mut name = [0u16; 512];
+    let mut length = name.len() as u32;
+    // SAFETY: Both buffers remain valid throughout this synchronous call.
+    unsafe {
+        AssocQueryStringW(
+            ASSOCF_IS_PROTOCOL,
+            ASSOCSTR_FRIENDLYAPPNAME,
+            scheme.as_ptr(),
+            std::ptr::null(),
+            name.as_mut_ptr(),
+            &mut length,
+        ) == 0
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn app_available() -> bool {
+    std::process::Command::new("/usr/bin/open")
+        .args(["-Ra", "Codex"])
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
 #[derive(Deserialize)]
 struct Line {
     #[serde(rename = "type")]
@@ -291,6 +333,15 @@ pub fn line(bytes: &[u8], reading: &mut Reading, facts: &mut Facts) {
 mod tests {
     use super::super::{Milestone, hash};
     use super::*;
+
+    #[test]
+    fn thread_links_need_a_registered_app_and_a_local_thread_id() {
+        let id = "fb0e2867-9915-431a-aeb5-a90b8b6c1192";
+        assert_eq!(thread_link(id, true), Some(format!("codex://threads/{id}")));
+        assert!(thread_link(id, false).is_none());
+        assert!(thread_link("../elsewhere", true).is_none());
+        assert!(thread_link("fb0e2867-9915-431a-aeb5-a90b8b6c119z", true).is_none());
+    }
 
     #[test]
     fn counts_new_tokens_and_keeps_the_limits() {

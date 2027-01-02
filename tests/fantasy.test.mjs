@@ -3,12 +3,76 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import themes from "../src/themes.json" with { type: "json" };
 import art from "../src/themes/fantasy/art.json" with { type: "json" };
-import { Rally, campaign, orders, bosses, clash } from "../src/themes/fantasy/campaign.ts";
-import { along, dogRoad, lowlandFront, lowlandLanes, routes } from "../src/themes/fantasy/routes.ts";
-import { Duel, motion } from "../src/themes/fantasy/combat.ts";
+import { Rally, bridgePost, campaign, orders, bosses, clash, siegeMeteors } from "../src/themes/fantasy/campaign.ts";
+import { impactRuin, reachedByWave } from "../src/meteor.ts";
+import { along, dogRoad, grainTrip, lowlandFront, lowlandLanes, routes } from "../src/themes/fantasy/routes.ts";
+import { bridgeCounter, Duel, motion } from "../src/themes/fantasy/combat.ts";
 import { facades } from "../src/themes/fantasy/facades.ts";
 
 const { eras, end } = themes.find((t) => t.id === "fantasy");
+
+test("검은 강의 초소는 완료한 턴으로 탈환·공사·보급 단계를 복원한다", () => {
+  for (const [points,expected] of [[839,null],[840,"enemy"],[1510,"enemy"],[1511,"captured"],
+    [1516,"captured"],[1517,"building"],[1528,"building"],[1529,"open"],[1600,"open"],[end,"open"],[0,null]]) {
+    const {stage,fronts}=campaign(eras,end,points);
+    assert.equal(bridgePost(stage,fronts[1]),expected);
+  }
+});
+
+test("방패병이 버티고 세 화살이 순서대로 날아 적 대열이 벌어진 뒤 기병이 돌격한다", () => {
+  const ready=bridgeCounter(0.8);
+  assert.equal(ready.brace,1);
+  assert.ok(ready.shot.every(flight=>flight<0));
+  const volley=bridgeCounter(1.55);
+  assert.ok(volley.shot.every(flight=>flight>0 && flight<1));
+  assert.ok(volley.shot[0]>volley.shot[1] && volley.shot[1]>volley.shot[2]);
+  assert.equal(volley.gap,0);
+  const hit=bridgeCounter(1.8);
+  assert.ok(hit.shot[0]>=1 && hit.gap>0 && hit.charge===0);
+  assert.ok(bridgeCounter(2.8).charge>0);
+  assert.equal(bridgeCounter(4.9).charge,1);
+});
+
+test("대형 운석 세 개가 각 거점을 차례로 무너뜨리고 충격파가 돌다리까지 닿는다", () => {
+  assert.deepEqual(siegeMeteors.map(m => m.name), ["gate", "castle", "throne"]);
+  for (const width of [920, 960, 1440, 3840]) {
+    const positions = [48, 353, 790];
+    const sites = siegeMeteors.map((m, i) => ({ ...m,
+      x: Math.round(positions[i] * width / 960) + Math.round(art.buildings[m.name].w / 2), y: 53,
+    }));
+    const speed = width / 13;
+    const reached = (time, x) => reachedByWave(sites, impactRuin(time, speed, width), width, speed, x);
+    for (const [i, site] of sites.entries()) {
+      assert.equal(reachedByWave(sites, 0.55, width, speed, site.x), false);
+      if (i) assert.equal(reached(site.delay - 0.01, site.x), false);
+      assert.equal(reached(site.delay, site.x), true);
+    }
+    const bridge = Math.round(601 * width / 960);
+    assert.equal(reached(3, bridge), false);
+    assert.equal(reached(7, bridge), true);
+    for (let x = 0; x < width; x += 5) assert.ok(reached(13, x));
+  }
+});
+
+test("곡물 수레는 정차 중에 짐을 옮기고 같은 길을 가득 실어 갔다가 빈 채 돌아온다", () => {
+  const legs = { loaded: [], empty: [] };
+  let previous = grainTrip(0);
+  for (let i = 1; i <= 288; i++) {
+    const trip = grainTrip(i / 10);
+    if (trip.sacks !== previous.sacks) assert.equal(trip.progress, previous.progress);
+    if (trip.moving) {
+      const back = trip.returning;
+      assert.equal(trip.sacks, back ? 0 : 3);
+      assert.ok(back ? trip.progress <= previous.progress : trip.progress >= previous.progress);
+      legs[back ? "empty" : "loaded"].push(trip.progress);
+    }
+    previous = trip;
+  }
+  assert.deepEqual(previous, grainTrip(0));
+  for (const samples of Object.values(legs)) {
+    assert.ok(Math.min(...samples) < 0.01 && Math.max(...samples) > 0.99);
+  }
+});
 
 test("계곡 시설은 왕성 절반보다 낮고 색을 빼도 서로 다른 윤곽을 가진다", () => {
   const silhouettes = new Set();
@@ -177,6 +241,8 @@ test("건물과 밤 조명, 전투 동작, 닥스 복장이 도트 시트 안에
     sprite = checkSheet("sprites");
   for (const { src, w, h, lit } of Object.values(art.buildings)) town([...src, w, lit ? 2 * h : h]);
   for (const [, boxes] of Object.values(art.sprites)) boxes.forEach(sprite);
+  assert.equal(art.sprites["grain-cart"][1].length, 2);
+  assert.equal(art.sprites["grain-sack"][1].length, 1);
   for (const name of ["standard", "raider"]) assert.equal(art.sprites[name][1].length, 4);
   for (const name of ["guard", "archer", "axe", "mage", "goblin", "orc", "skeleton", "demon"])
     assert.equal(art.sprites[name][1].length, 6);

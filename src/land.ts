@@ -3,14 +3,13 @@ import { BAYER, GY, H, clamp, noise, pen, rgb, surface, type Art, type Era, type
 import { progress, previousDistrict } from "./construction";
 import { paintSky, type Light, type Weather } from "./sky";
 import type { Path } from "./state";
+import { IMPACT_RUIN, reachedByWave, type Meteor } from "./meteor";
 
 /** 시안의 폭과, 화면이 넓거나 좁을 때 늘고 줄어드는 숲의 자리. */
 const TOWN_W = 960;
 const SEAM = 260;
 export const LANDMARK = 4;
-export const IMPACT_RUIN = 0.6;
 export const FRAGMENTS = 15;
-export const SHOCK_SPEED = 185;
 /** 수평선이 땅보다 이만큼 위에 있다. */
 export const SEA = 6;
 /** 하늘과 먼 풍경은 이 줄까지 옅어진다. 위쪽은 다른 창을 가리므로 마을의 윤곽만 남긴다. */
@@ -57,6 +56,8 @@ export abstract class Land<A extends Art = Art> {
   front = surface(1, H);
   canopy = surface(1, H);
   protected ruin = 0;
+  meteors: Meteor[] = [];
+  private masonry = new WeakMap<Piece, HTMLCanvasElement>();
   /** 눈이 그친 뒤에도 지붕과 나뭇가지에 남는 눈. */
   protected snowCaps = false;
   private color = new Uint8ClampedArray(0);
@@ -91,6 +92,10 @@ export abstract class Land<A extends Art = Art> {
     return x >= 0 && x < this.width && y >= -this.extra && y < GY && (y<0 || this.depth[y * this.width + x] === Kind.Sky);
   }
 
+  openWater(x: number, y: number) {
+    return x >= 0 && x < this.width && y >= 0 && y < this.height && this.depth[y * this.width + x] === Kind.Water;
+  }
+
   /** 시안의 x를 화면의 x로. */
   x(x: number) {
     return x < SEAM ? x : x + this.gap;
@@ -118,9 +123,30 @@ export abstract class Land<A extends Art = Art> {
     }
   }
 
-  impactCenter() {
+  get shockSpeed() { return 185; }
+
+  shockFloor(_x: number) { return GY; }
+
+  protected meteorTargets(): Meteor[] {
     const p = this.era.pieces.find(piece => piece.breaks === LANDMARK);
-    return p ? Math.round(this.x(p.x) + p.w/2) : this.x(570);
+    const x = p ? Math.round(this.x(p.x) + p.w/2) : this.x(570);
+    return [{ x, y: GY, delay: 0, flight: 30, radius: 22, drift: 216 }];
+  }
+
+  protected shockReached(x: number) {
+    return reachedByWave(this.meteors, this.ruin, this.width, this.shockSpeed, x);
+  }
+
+  /** 충돌 때 날아갈 건물의 원래 지붕과 벽체. 낮 원화 부분만 한 번 잘라 쓴다. */
+  masonryOf(piece: Piece) {
+    let tile = this.masonry.get(piece);
+    if (!tile) {
+      const [x, y] = piece.src;
+      tile = surface(piece.w, piece.h);
+      pen(tile).putImageData(this.art.town, -x, -y, x, y, piece.w, piece.h);
+      this.masonry.set(piece, tile);
+    }
+    return tile;
   }
 
   fragment(i: number) {
@@ -130,14 +156,13 @@ export abstract class Land<A extends Art = Art> {
 
   build(plan: Plan) {
     this.era = this.art.eras[plan.era];
+    this.meteors = this.meteorTargets();
     this.ruin = plan.ruin;
     this.standing = [];
     this.site = null;
     const sites: Standing[] = [];
 
     const strikes = Array.from({length: Math.min(FRAGMENTS,Math.round(plan.ruin * FRAGMENTS / 0.55))}, (_,i)=>this.fragment(i));
-    const center = this.impactCenter();
-    const reach = (plan.ruin-IMPACT_RUIN) * this.width / (1-IMPACT_RUIN);
     for (const piece of this.era.pieces) {
       if (piece.path && piece.path !== plan.path) continue;
       if (piece.until !== undefined && plan.points >= piece.until) continue;
@@ -152,8 +177,9 @@ export abstract class Land<A extends Art = Art> {
       const rank = piece.breaks ?? 99;
       // 소형 운석은 맞은 곳만, 마지막 충돌은 충격파가 도착한 곳부터 무너뜨린다.
       const middle = this.x(piece.x)+piece.w/2;
-      const struck = rank !== LANDMARK && strikes.some(x=>Math.abs(x-middle)<10+piece.w/2);
-      const fallen = !offshore && piece.name !== "bell" && (struck || Math.abs(middle-center)<=reach);
+      const directHit = this.meteors.some(m => Math.abs(m.x - middle) <= 0.5);
+      const struck = rank !== LANDMARK && !directHit && strikes.some(x=>Math.abs(x-middle)<10+piece.w/2);
+      const fallen = !offshore && piece.name !== "bell" && (struck || this.shockReached(middle));
       const ruined = fallen || (rank < LANDMARK ? plan.damage > rank - 1 : rank < 99 && plan.damage > LANDMARK - 1);
       const up = !ruined ? 1 : fallen ? 0 : rank < LANDMARK ? clamp(rank - plan.damage) : clamp((6 - plan.damage) / 3);
       this.standing.push({ piece, x: this.x(piece.x), up, ruined });

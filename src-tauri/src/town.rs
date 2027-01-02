@@ -111,6 +111,8 @@ struct Rest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct View {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub monitor: Option<(u64, u64)>,
     pub visible: bool,
     pub english: bool,
     /// 1도트의 물리 픽셀 수.
@@ -157,6 +159,7 @@ impl Dog {
 }
 
 pub struct Town {
+    pub monitor: crate::monitor::Monitor,
     folders: Option<Folders>,
     store: Store,
     ledger: Ledger,
@@ -199,6 +202,7 @@ impl Town {
         }
         Self {
             folders,
+            monitor: Default::default(),
             store,
             ledger,
             disaster: Hazards::default(),
@@ -218,8 +222,11 @@ impl Town {
 
     /// 읽을 때가 됐으면 읽는다. 자주 불러도 된다. `seen`은 마을이 정말 눈에 보이는지 묻는다.
     pub fn update(&mut self, options: &Options, visible: bool, seen: impl FnOnce() -> bool) {
-        if visible && !options.harbor() && (options.pc || options.board) {
-            self.pc.refresh();
+        if visible && (options.pc || options.board) && self.pc.refresh()
+            && let Some(levels) = self.pc.levels()
+        {
+            let (cpu, memory, gpu, down, up) = levels.now;
+            self.monitor.lock().unwrap().sample((now(), cpu, memory, gpu, down, up));
         }
         let every = match (visible, self.dogs.is_empty()) {
             (false, false) if options.alert || options.done => ALERT,
@@ -232,9 +239,6 @@ impl Town {
             self.read_sessions(options);
             // 저장하지 못해도 메모리의 마을은 계속된다. 다음 읽기에서 다시 저장한다.
             let _ = self.store.save(&self.ledger);
-        }
-        if options.harbor() {
-            return;
         }
         if self.disaster.tick(now()) {
             self.ledger.trophies += 1;
@@ -274,28 +278,31 @@ impl Town {
         let scan = self.scanned.is_none_or(|at| at.elapsed() >= SCAN);
         if scan {
             self.scanned = Some(Instant::now());
-            for record in folders.records(self.ledger.since) {
-                if !records.contains(&record) {
-                    records.push(record);
-                }
-            }
+            let mut known: HashSet<_> = records.iter().cloned().collect();
+            records.extend(
+                folders
+                    .records(self.ledger.since)
+                    .into_iter()
+                    .filter(|r| known.insert(r.clone())),
+            );
         }
         for (program, path) in records {
             let mut facts = Facts::new();
-            let mut reading = self
-                .ledger
-                .files
-                .get(&files::key(&path))
-                .cloned()
-                .unwrap_or_default();
+            let key = files::key(&path);
+            let mut reading = self.ledger.files.get(&key).cloned().unwrap_or_default();
+            let previous_end = reading.ended;
             let whole = files::read(program, &path, &mut reading, &mut facts);
             drop_copies(&mut facts, whole, self.ledger.scanned, &mut self.billed);
             self.counted |= !facts.is_empty();
-            self.ledger.files.insert(files::key(&path), reading);
-            self.ledger.record(&facts, !options.harbor());
-            if !options.harbor() {
-                self.handle_hazards(hash(&files::key(&path)), &facts, options, now);
+            if (!facts.is_empty() || previous_end != reading.ended)
+                && let Some(session) = live.iter().find(|s| s.record.as_ref() == Some(&path))
+            {
+                let ended = if previous_end != reading.ended { reading.ended } else { 0 };
+                self.monitor.lock().unwrap().record(session, &facts, self.started, ended);
             }
+            self.ledger.files.insert(key.clone(), reading);
+            self.ledger.count(&facts);
+            self.handle_hazards(hash(&key), &facts, options, now);
         }
         if scan && let Some(folders) = &self.folders {
             let unfilled = self.ledger.scanned == 0;
@@ -309,23 +316,33 @@ impl Town {
                 self.counted = false;
             }
         }
-        let ledger = &self.ledger;
-        let before = std::mem::take(&mut self.dogs);
-        self.dogs = live
-            .iter()
-            .map(|l| dog(l, ledger, self.started.max(now - 30_000)))
-            .collect();
-        self.go_on(&before, now);
-        send_home(&mut self.dogs, &live);
-        self.dogs.sort_by(|a, b| a.id.cmp(&b.id));
+        self.assign_dogs(&live, now);
         let working = self.dogs.iter().any(|dog| dog.doing == Doing::Work);
-        if !options.harbor() && working && now >= self.ledger.raid && self.ledger.doom.is_none() {
+        if working && now >= self.ledger.raid && self.ledger.doom.is_none() {
             self.ledger.raid = next_raid(now);
             if options.disaster != crate::disaster::Often::Off {
                 let level = 2 + u32::from(hash(&now.to_string()).is_multiple_of(3));
                 self.disaster.start(level, now, &mut self.ledger.damage);
             }
         }
+    }
+
+    fn assign_dogs(&mut self, live: &[Live], now: i64) {
+        let before = std::mem::take(&mut self.dogs);
+        self.dogs = live
+            .iter()
+            .map(|l| dog(l, &self.ledger, self.started.max(now - 30_000)))
+            .collect();
+        self.go_on(&before, now);
+        for (dog, session) in self.dogs.iter().zip(live) {
+            if dog.doing == Doing::Wait && !before.iter().any(|old|
+                old.id == dog.id && old.doing == Doing::Wait && old.since == dog.since)
+            {
+                self.monitor.lock().unwrap().event(session, "wait", dog.since, 0);
+            }
+        }
+        send_home(&mut self.dogs, live);
+        self.dogs.sort_by(|a, b| a.id.cmp(&b.id));
     }
 
     /// 앞서 읽은 닥스가 하던 일을 잇는다. 오래 일하다 쉬기 시작한 세션은 적어 둔다.
@@ -379,6 +396,8 @@ impl Town {
 
     pub fn view(&self, options: &Options, visible: bool, dot: u32) -> View {
         View {
+            monitor: (options.board || options.theme == "archipelago")
+                .then(|| self.monitor.lock().unwrap().revisions),
             visible,
             english: tongue::english(),
             dot,
@@ -390,7 +409,11 @@ impl Town {
             doom: self.ledger.doom,
             dogs: self.dogs.clone(),
             event: self.disaster.event.clone(),
-            pc: (options.pc || options.board).then(|| self.pc.levels()),
+            pc: if options.pc || options.board {
+                self.pc.levels()
+            } else {
+                None
+            },
             options: options.clone(),
         }
     }
@@ -494,21 +517,6 @@ impl Town {
 
     /// 트레이 아이콘 설명. Windows는 127자까지만 보여 준다. `news`는 새 버전의 표시다.
     pub fn summary(&self, options: &Options, news: Option<&str>) -> String {
-        if options.harbor() {
-            let mut text = format!(
-                "{} · {} {}",
-                themes::find(&options.theme).name(),
-                t("세션", "Sessions"),
-                self.dogs.len()
-            );
-            if self.waiting() > 0 {
-                text += &format!("\n{} {}", t("승인 대기", "Waiting:"), self.waiting());
-            }
-            if let Some(news) = news {
-                text += &format!("\n{news}");
-            }
-            return text;
-        }
         let points = self.ledger.points - self.ledger.base;
         let theme = themes::find(&options.theme);
         let (era, end) = (theme.era_at(points), theme.end);

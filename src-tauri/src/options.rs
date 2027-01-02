@@ -23,8 +23,6 @@ pub struct Options {
     pub depth: String,
     pub transparency: String,
     pub tour: bool,
-    /// 바람빛 항구에서 주인공이 혼자 걸으며 풍경을 둘러본다.
-    pub stroll: bool,
     /// `themes.json`에 있는 테마의 이름표.
     pub theme: String,
     /// `auto`, `cycle` 또는 고른 값의 이름.
@@ -60,7 +58,6 @@ impl Default for Options {
             depth: "small".into(),
             transparency: "off".into(),
             tour: false,
-            stroll: false,
             theme: themes::THEMES[0].id.clone(),
             era: auto(),
             time: auto(),
@@ -141,10 +138,6 @@ impl Options {
         }
     }
 
-    pub fn harbor(&self) -> bool {
-        self.theme == "windport"
-    }
-
     pub fn windowed(&self) -> bool {
         self.mode == "window"
     }
@@ -165,10 +158,6 @@ impl Options {
 
     /// 띠에서 하늘만 있는 위쪽의 비율.
     pub fn sky_share(&self) -> f64 {
-        // 항구는 하늘까지 그림으로 채운다.
-        if self.harbor() {
-            return 0.0;
-        }
         let ground = Self {
             size: "small".into(),
             ..self.clone()
@@ -184,9 +173,6 @@ impl Options {
             "large" => 2,
             _ => 0,
         };
-        if self.harbor() {
-            return crate::STRIP_DOTS / 4 * steps(&self.size);
-        }
         let sky = 44 * steps(&self.size);
         sky + crate::STRIP_DOTS / 2 * steps(&self.depth)
     }
@@ -267,7 +253,7 @@ mod tests {
         assert_eq!(options.extra_rows(), 88);
         let old: Options = serde_json::from_str(r#"{"board":false,"war":"off"}"#).unwrap();
         assert_eq!(old.depth, "small");
-        assert!(!old.tour && !old.stroll && !old.board);
+        assert!(!old.tour && !old.board);
         assert_eq!(old.chosen("monitor"), monitors::AUTO);
         assert_eq!(old.zoom_step(), 0);
         assert_eq!(old.disaster, Often::Off);
@@ -278,17 +264,17 @@ mod tests {
     #[test]
     fn a_theme_keeps_only_the_eras_it_has() {
         let mut options = Options::default();
-        for (theme, era, kept) in [
-            ("europe", "medieval", "medieval"),
-            ("없는 테마", "cycle", "cycle"),
-            ("없는 테마", "없는 시대", "auto"),
+        for (theme, era, expected) in [
+            ("europe", "medieval", ("europe", "medieval")),
+            ("archipelago", "medieval", ("archipelago", "auto")),
+            ("archipelago", "islands", ("archipelago", "islands")),
+            ("fantasy", "islands", ("fantasy", "auto")),
+            ("없는 테마", "cycle", ("europe", "cycle")),
+            ("없는 테마", "없는 시대", ("europe", "auto")),
         ] {
             options.choose("era", era);
             options.choose("theme", theme);
-            assert_eq!(
-                (options.chosen("theme"), options.chosen("era")),
-                ("europe", kept)
-            );
+            assert_eq!((options.chosen("theme"), options.chosen("era")), expected);
         }
     }
 }

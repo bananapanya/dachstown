@@ -1,11 +1,12 @@
 import drawing from "./art.json";
 import { GY, H, clamp, mix, noise, rgb } from "../../art";
-import { Kind, Land, type Plan, type Standing } from "../../land";
+import { FRAGMENTS, Kind, Land, type Plan, type Standing } from "../../land";
+import type { Meteor } from "../../meteor";
 import { season } from "../../season";
 import { theme } from "../../theme";
 import { Mason } from "./city";
 import type { Facade, imperial } from "./facades";
-import { campaign } from "./campaign";
+import { bridgePost, bridgePostAt, campaign, siegeMeteors } from "./campaign";
 import { along, dogRoad, lowlandFront, lowlandLanes, lowlandY, route, routes, type Route } from "./routes";
 
 const snow = ["6683ae", "90b4d2", "b9daeb", "eefafa"].map(rgb);
@@ -44,6 +45,9 @@ export class Basin extends Land {
   stage = 0;
   imperialCity = false;
   chapel: { u: number; y: number; dark: boolean } | null = null;
+  grainStops: { farm: number; delivery: number } | null = null;
+  post: ReturnType<typeof bridgePost> = null;
+  get postX() { return this.x(bridgePostAt); }
   readonly workplaces: { kind: "smithy" | "mill" | "barn" | "target"; x: number; y: number }[] = [];
   lanes!: ReturnType<typeof lowlandLanes>;
   links: Route[] = [];
@@ -55,6 +59,24 @@ export class Basin extends Land {
 
   override x(x: number) {
     return Math.round((x * this.width) / 960);
+  }
+
+  override get shockSpeed() { return this.width / 13; }
+
+  override shockFloor(x: number) { return this.roadY(x); }
+
+  protected override meteorTargets(): Meteor[] {
+    return siegeMeteors.map(({ name, ...orbit }) => {
+      const building = this.era.pieces.find(p => p.name === name);
+      // 다른 시대에서 엔딩을 미리 봐도 마지막 시대의 세 터가 착탄점이 된다.
+      const site = building ?? this.art.eras.siege.pieces.find(p => p.name === name)!;
+      return { ...orbit, x: this.x(site.x) + Math.round(site.w / 2), y: site.y + site.h, building };
+    });
+  }
+
+  override fragment(i: number) {
+    // 왕국 전체를 열다섯 구역으로 나누고 서로 먼 구역을 번갈아 때린다.
+    return Math.round(this.width * (((i * 7) % FRAGMENTS) + 0.25 + 0.5 * noise(i, 1, 470)) / FRAGMENTS);
   }
 
   override dogRoad(index: number, count: number) {
@@ -203,7 +225,7 @@ export class Basin extends Land {
     }
   }
 
-  private bridge() {
+  private bridge(broken: boolean) {
     // 먼 쪽이 높은 경사로. 아치 아래로 물을 보이고 앞 난간만 발끝을 가린다.
     const stone = this.stage >= 3;
     const mat = stone ? granite : lumber;
@@ -211,6 +233,14 @@ export class Basin extends Land {
       const x = this.crossing + u;
       const y = this.roadY(x);
       const edge = Math.abs(u);
+      if (broken && edge < 21) {
+        // 가운데 아치는 강으로 꺼지고 양 끝에 끊어진 교각과 떨어진 석재가 남는다.
+        if (edge >= 16 || (edge >= 8 && u % 7 === 0)) {
+          this.put(x, y + 11 + (edge % 3), granite[2], Kind.Front);
+          this.put(x, y + 12 + (edge % 3), granite[0], Kind.Front);
+        }
+        continue;
+      }
       const post = (u + 36) % 12 === 0;
       const pier = edge >= 22 && edge < 28;
       const keel = stone ? Math.round(3 + 10 * Math.min(1, edge / 22) ** 3) : 3;
@@ -537,7 +567,7 @@ export class Basin extends Land {
   /** 성문 아래로 내려가는 상가와 성벽. 한 블록 안에서도 처마와 기단의 높이를 달리한다. */
   private districts(plan: Plan) {
     const margin = (u: number, y: number) => this.frontDistance(u, y);
-    const fallen = this.ruin >= 0.6 || plan.damage >= 3;
+    const fallen = (u: number) => plan.damage >= 3 || this.shockReached(this.x(u));
 
     const mason: Mason = new Mason(
       (x, y, color, light) => {
@@ -560,12 +590,13 @@ export class Basin extends Land {
     const landmark = (name: keyof typeof drawing.buildings, u: number, foot: number) => {
       const tile = drawing.buildings[name],
         x = this.x(u) - (tile.w >> 1);
+      const ruined = fallen(u);
       this.groundShadow(x, foot, tile.w, 6);
       this.piece(
         {
           x,
-          up: fallen ? 0 : 1,
-          ruined: fallen,
+          up: ruined ? 0 : 1,
+          ruined,
           piece: {
             name,
             x: u,
@@ -580,14 +611,14 @@ export class Basin extends Land {
         },
         { color: townHaze, amount: name === "market" || name === "stalls" ? 0.34 : 0.21 },
       );
-      if (tile.lit && !fallen) this.addGlow(this.x(u), foot - 4, 6);
+      if (tile.lit && !ruined) this.addGlow(this.x(u), foot - 4, 6);
     };
     const outpost = (name: keyof typeof imperial, u: number, y: number, mirrored = false) => {
-      if (!fallen && margin(u, y) < -55) mason.facade(name, this.x(u), y, mirrored);
+      if (!fallen(u) && margin(u, y) < -55) mason.facade(name, this.x(u), y, mirrored);
     };
     const house = (u: number, y: number, floors: number, style: number, shop = false) => {
       const gap = margin(u, y);
-      if (fallen || Math.abs(gap) < 47) return;
+      if (fallen(u) || Math.abs(gap) < 47) return;
       if (gap < 0 && y < 168) {
         if (gap > -75) return landmark("tent", u, y);
         return outpost(shop ? "bazaar" : floors > 1 ? "manor" : "tenement", u, y, style % 2 === 1);
@@ -602,7 +633,7 @@ export class Basin extends Land {
     };
     // 시설의 위치와 작업자의 기준점을 함께 정한다. 전선에 걸친 작업장은 비워 둔다.
     const facility = (name: Facade, u: number, y: number, mirrored = false) => {
-      if (fallen || margin(u, y) <= 56) return false;
+      if (fallen(u) || margin(u, y) <= 56) return false;
       const x = this.x(u);
       mason.facade(name, x, y, mirrored);
       if (name === "smithy" || name === "mill" || name === "barn" || name === "target") {
@@ -611,13 +642,13 @@ export class Basin extends Land {
       return true;
     };
     const tower = (u: number, y: number, h: number, r: number, steeple = false) => {
-      if (Math.abs(margin(u, y)) <= 50 || fallen) return;
+      if (Math.abs(margin(u, y)) <= 50 || fallen(u)) return;
       mason.tower(this.x(u), y, h, r, margin(u, y) < 0, steeple);
     };
 
     // 왕성의 정문에서 시장 광장까지 꺾여 내려오는 방벽.
     const evil = margin(371, 92) < 0;
-    if (Math.abs(margin(371, 92)) > 64 && !fallen) {
+    if (Math.abs(margin(371, 92)) > 64 && !fallen(371)) {
       mason.wall(this.x(307), this.x(371), 84, 100, 9, evil);
       mason.wall(this.x(371), this.x(450), 100, 82, 9, evil);
       this.stairs(371, 99, 338, 119, 5, evil);
@@ -625,7 +656,7 @@ export class Basin extends Land {
       tower(357, 99, 15, 5);
       tower(385, 98, 14, 5);
     }
-    if (!fallen) {
+    if (!fallen(815)) {
       mason.wall(this.x(758), this.x(845), 102, 78, 9, true);
       mason.wall(this.x(845), this.x(910), 78, 87, 8, true);
       mason.gate(this.x(815), 88, true);
@@ -649,7 +680,7 @@ export class Basin extends Land {
     else outpost("arsenal", 434, 96);
 
     // 동쪽 병영 앞의 다져진 흙마당과 과녁.
-    if (!fallen && margin(526, 104) > 56) {
+    if (!fallen(526) && margin(526, 104) > 56) {
       for (let j = -6; j <= 6; j++) {
         const span = Math.round(this.x(24) * Math.sqrt(1 - (j / 6) ** 2));
         for (let i = -span; i <= span; i++) {
@@ -674,7 +705,7 @@ export class Basin extends Land {
     outpost("orrery", 779, 96);
     outpost("manor", 850, 88);
     outpost("tenement", 872, 100, true);
-    if (!fallen) {
+    if (!fallen(895)) {
       this.imperialCity = true;
       mason.facade("smelter", this.x(895), 105);
       mason.facade("hoist", this.x(927), 99);
@@ -691,7 +722,7 @@ export class Basin extends Land {
     } else house(103, 131, 1, 1);
 
     const chapelMargin = margin(257, 140);
-    if (!fallen && Math.abs(chapelMargin) > 56) {
+    if (!fallen(259) && Math.abs(chapelMargin) > 56) {
       const dark = chapelMargin < 0;
       this.chapel = { u: 259, y: 140, dark };
       mason.wall(this.x(233), this.x(283), 144, 151, 6, dark);
@@ -719,7 +750,7 @@ export class Basin extends Land {
       }
       landmark("market", 386, 128);
       facility("cart", 364, 134);
-      if (!fallen) {
+      if (!fallen(383)) {
         const left = this.x(348),
           right = this.x(409);
         for (let x = left; x <= right; x++) {
@@ -741,7 +772,7 @@ export class Basin extends Land {
     }
     if (!facility("arcade", 430, 128)) outpost("smelter", 426, 128);
     house(453, 135, 1, 0);
-    if (!fallen && Math.abs(margin(480, 144)) > 56) mason.clock(this.x(480), 144, margin(480, 144) < 0);
+    if (!fallen(480) && Math.abs(margin(480, 144)) > 56) mason.clock(this.x(480), 144, margin(480, 144) < 0);
     if (!facility("guild", 505, 152, true)) house(505, 152, 2, 1, true);
     if (!facility("burrow", 529, 143, true)) outpost("arsenal", 532, 142);
     tower(571, 137, 18, 7);
@@ -750,7 +781,7 @@ export class Basin extends Land {
     outpost("bazaar", 735, 135, true);
     outpost("manor", 770, 132);
     outpost("bazaar", 793, 143);
-    if (!fallen) {
+    if (!fallen(840)) {
       mason.wall(this.x(800), this.x(827), 152, 145, 8, true);
       mason.wall(this.x(853), this.x(883), 145, 135, 8, true);
       this.stairs(840, 141, 832, 157, 8, true);
@@ -1156,6 +1187,17 @@ export class Basin extends Land {
     this.chapel = null;
     this.workplaces.length = 0;
     this.stage = stage;
+    this.post = plan.ruin || plan.damage >= 3 ? null : bridgePost(stage, fronts[1]);
+    this.grainStops = null;
+    if ((stage === 2 || stage === 3 || this.post === "open") && !plan.ruin) {
+      // 강 시대에는 돌다리에서 가장 가까운 서쪽 농가가 동쪽 교두보에 곡물을 댄다.
+      const farm = stage === 2
+        ? this.standing.find(s => s.piece.name === "farm")
+        : this.standing.find(s => s.piece.name === "grange" && s.piece.x === 482);
+      const market = this.standing.find(s => s.piece.name === "stalls" && !s.ruined);
+      const delivery = this.post === "open" ? this.postX - 9 : stage === 3 ? this.crossing + 60 : market && market.x - 9;
+      if (farm && !farm.ruined && delivery !== undefined) this.grainStops = { farm: farm.x + farm.piece.w + 5, delivery };
+    }
     this.fronts = fronts.map((x) => (x * this.width) / 960);
     for (const far of [true, false]) {
       for (let x = 0; x < this.width + 60; x += far ? 74 : 53) {
@@ -1200,11 +1242,9 @@ export class Basin extends Land {
     ])
       this.shelf(this.x(center), h, this.x(r), wall, this.x(center) > this.fronts[0], center);
     this.ravine();
-    if (this.ruin < 0.6) {
-      this.pass();
-      this.banks(layers);
-      this.bridge();
-    }
+    if (!this.shockReached(this.tracks.gorge.points[0][0])) this.pass();
+    this.banks(layers);
+    this.bridge(this.shockReached(this.crossing));
     this.avenueTrees();
     for (const s of layers) {
       const lane = s.piece.lane ?? 0;
@@ -1216,7 +1256,7 @@ export class Basin extends Land {
       const keep = ["throne", "fort", "barracks", "tower"].includes(s.piece.name);
       this.piece(s, keep ? { color: fortressHaze, amount: lane < -9 ? 0.24 : 0.14 } : undefined);
     }
-    if (this.ruin < 0.6) this.copse();
+    if (!this.shockReached(this.tracks.woods.points[0][0])) this.copse();
     if (this.height > H) {
       this.valley(plan);
       return;

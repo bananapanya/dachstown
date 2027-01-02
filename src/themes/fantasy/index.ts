@@ -1,6 +1,6 @@
 /** 잿빛 왕관. 기존 점수로 거점을 탈환하며 갈림길에 따라 전초기지가 달라진다. */
 import { readArt, type Drawn, type Era, type Piece } from "../../art";
-import type { Frontage, Look } from "../../theme";
+import type { Look } from "../../theme";
 import list from "../../themes.json";
 import drawing from "./art.json";
 import { Basin } from "./land";
@@ -101,26 +101,6 @@ function district(stage: number): Era {
   };
 }
 
-function crest(gem: string): Frontage {
-  const colors: Frontage["colors"] = ["#6b4051", "#f6bf68", "#1c1932", "#ffde9c"];
-  return {
-    colors,
-    trim(rect, w, h) {
-      for (const x of [0, w - 2]) {
-        rect(x, -3, 2, h + 4, colors[1]);
-        rect(x - 1, -5, 4, 4, colors[0]);
-        rect(x, -4, 2, 2, gem);
-      }
-      const x = w >> 1;
-      for (let i = 0; i < 5; i++) {
-        rect(x - 14 + i * 3, -i - 1, 29 - i * 6, 1, i % 2 ? colors[0] : colors[1]);
-        const r = 2 - Math.abs(i - 2);
-        rect(x - r, -7 + i, 1 + 2 * r, 1, gem);
-      }
-    },
-  };
-}
-
 export async function look(): Promise<Look> {
   const byAge = <T>(make: (i: number) => T) => Object.fromEntries(eras.map((era, i) => [era.id, make(i)]));
   const drawn: Drawn = { eras: byAge(district), sprites: drawing.sprites as unknown as Drawn["sprites"] };
@@ -137,7 +117,6 @@ export async function look(): Promise<Look> {
       burns: (p) => ["market", "home", "tent", "bower", "farm"].includes(p.name),
     },
     rescue: byAge(() => "well" as const),
-    board: byAge((i) => crest(["#ff864a", "#73ffce", "#62baff", "#b68aff", "#ff496b"][i])),
     acts: [
       { season: "winter", festivals: ["christmas", "newyear", "seollal"], sky: "aurora", weather: ["snow", 0, 8] },
       { season: "spring", festivals: ["spring", "valentine", "fireworks"], sky: "meteors" },

@@ -69,10 +69,6 @@ mod tests {
         assert!(unique(THEMES.iter().map(|theme| &theme.id).collect()));
         for theme in THEMES.iter() {
             let eras = &theme.eras;
-            if theme.id == "windport" {
-                assert!(eras.is_empty());
-                continue;
-            }
             assert!(unique(eras.iter().map(|era| &era.id).collect()));
             assert_eq!((eras[0].at, eras[0].key), (0, 0));
             assert!(eras.windows(2).all(|pair| pair[0].at < pair[1].at));

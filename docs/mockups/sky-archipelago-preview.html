@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>하늘 군도 · 모니터 띠 미리보기</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100svh; display: grid; align-content: center;
+    background: #0d1627; color: #edf3ff; font: 14px/1.4 system-ui, sans-serif;
+    color-scheme: dark;
+  }
+  main { --full-height: 18.75vw; --strip-height: 14.0625vw; }
+  main[data-size="expanded"] { --strip-height: var(--full-height); }
+  .frame {
+    position: relative; width: 100%; height: var(--strip-height);
+    overflow: hidden; background: #193962;
+    touch-action: none; user-select: none; cursor: grab;
+  }
+  .frame[data-dragging] { cursor: grabbing; }
+  .frame:focus-visible { outline-offset: -2px; }
+  .scene {
+    position: absolute; width: 100%; height: var(--full-height);
+    /* Keep the mage's footing and the observatory's apex inside the compact frame. */
+    bottom: calc((var(--strip-height) - var(--full-height)) * .64);
+  }
+  .landscape, .motion { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+  .motion { pointer-events: none; }
+  .village-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .passage-veil { position: absolute; inset: 0; z-index: 3; background: #182b49; opacity: 0; pointer-events: none; }
+  .foreground-clouds { position: absolute; inset: 0; pointer-events: none; }
+  [data-place="village"] .foreground-clouds { mask-image: linear-gradient(to right,transparent 66%,#000 84%); opacity:.7; }
+  .foreground-clouds canvas { position: absolute; top: 0; left: 0; height: auto; will-change: transform; }
+  .mage { position: absolute; left: 4.9%; bottom: 18.65%; width: 5.52%; height: auto; }
+  .mage {
+    transform-origin: 65% 96%;
+    pointer-events: none;
+  }
+  main { --cast-material: url(#scene-material); }
+  .mage:not([data-painted]) img { filter:var(--cast-material); }
+  .mage img { display: block; width: 100%; height: auto; image-rendering: pixelated; }
+  .mage-glide, .mage-hover, .mage-inbound { position: absolute; left: 0; bottom: 0; opacity: 0; }
+  .mage img.mage-hover { width: 94.23%; left: 3%; }
+  .mage[data-painted] img { visibility: hidden; }
+  .mage-drawing { position:absolute; left:-75%; top:-75%; pointer-events:none; }
+  .scene img { pointer-events: none; }
+  [hidden] { display: none !important; }
+  nav {
+    display: flex; align-items: center; flex-wrap: wrap; justify-content: center;
+    gap: 12px 22px; padding: 14px 12px; background: #101c30;
+  }
+  .group { display: flex; padding: 3px; border-radius: 7px; background: #091222; }
+  button, label, a { font: inherit; }
+  button {
+    color: #b7c6db; border: 0; background: transparent;
+    border-radius: 5px; padding: 5px 12px; cursor: pointer;
+  }
+  button[aria-pressed="true"] { background: #304461; color: white; }
+  label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+  input { accent-color: #9bbbea; }
+  a { color: #c4d6f0; text-underline-offset: 3px; }
+  output { color: #b7c6db; font-variant-numeric: tabular-nums; }
+  :focus-visible { outline: 2px solid #ffd887; outline-offset: 2px; }
+</style>
+<link rel="stylesheet" href="sky-archipelago-sessions.css">
+<main data-time="day" data-size="compact">
+  <svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
+    <filter id="scene-material" color-interpolation-filters="sRGB"><feComponentTransfer>
+      <feFuncR type="table" tableValues="0 0.5 1"/><feFuncG type="table" tableValues="0 0.5 1"/><feFuncB type="table" tableValues="0 0.5 1"/>
+    </feComponentTransfer></filter>
+  </defs></svg>
+  <div class="frame" data-place="lookout" tabindex="0" role="region" aria-label="하늘 군도 전망대" aria-describedby="pilot-help" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown W A S D Q E Space">
+    <div class="scene">
+      <img class="landscape" id="backdrop" src="sky-archipelago-layers/day-still.webp" width="3840" height="720" alt="절벽 마을 아래로 폭포가 흐르고, 해무 사이로 범선과 갤리선 세 무리가 오가는 하늘 군도">
+      <img class="landscape" id="next-light" width="3840" height="720" alt="" hidden>
+      <canvas class="motion" aria-hidden="true"></canvas>
+      <div class="island-familiars" aria-label="프로젝트별 세션" role="group"></div>
+      <canvas class="village-layer" id="village-street" hidden role="img" aria-label="공방과 화단 사이에서 일하는 주민들, 광장을 거니는 동료들과 강아지, 고양이"></canvas>
+      <div class="mage" role="img" aria-label="바다 위에 잠시 떠 있다가 먼 성을 돌아 화면 앞으로 날아오는 흰 뾰족모자의 마법사">
+        <img class="mage-standing" src="sky-archipelago-mage.png" width="312" height="236" alt="">
+        <img class="mage-glide" src="sky-archipelago-layers/mage-glide.png" width="312" height="229" alt="">
+        <img class="mage-hover" src="sky-archipelago-layers/mage-hover.png" width="294" height="244" alt="">
+        <img class="mage-inbound" src="sky-archipelago-layers/mage-inbound.png" width="312" height="244" alt="">
+      </div>
+      <button type="button" class="courier" data-scope="waiting" aria-controls="session-panel" hidden>
+        <img class="courier-hover" src="sky-archipelago-layers/familiar-letter.png" width="152" height="126" alt="">
+        <img class="courier-flight" src="sky-archipelago-layers/familiar.png" width="130" height="98" alt="">
+        <span class="cat-count"></span>
+      </button>
+      <canvas class="village-layer" id="village-party" hidden aria-hidden="true"></canvas>
+      <div class="foreground-clouds" aria-hidden="true">
+        <canvas width="768" height="144"></canvas>
+        <canvas width="768" height="144"></canvas>
+      </div>
+      <div class="village-agents" role="group" aria-label="마을에서 담당 세션 보기" hidden></div>
+    </div>
+    <div class="passage-veil" aria-hidden="true"></div>
+  </div>
+  <section class="session-dock" aria-label="예시 세션 모니터">
+    <div class="session-bar">
+      <strong>세션 미리보기</strong>
+      <div class="session-filters" aria-label="세션 목록" role="group">
+        <button type="button" data-scope="all" aria-controls="session-panel">전체 <b></b></button>
+        <button type="button" data-scope="working" aria-controls="session-panel">작업 중 <b></b></button>
+        <button type="button" data-scope="waiting" aria-controls="session-panel">승인 대기 <b></b></button>
+      </div>
+      <button type="button" id="replay-spirits">세션 시작 재생</button>
+      <button type="button" id="reset-sessions" hidden>처음 상태로</button>
+    </div>
+    <div id="session-panel" hidden>
+      <div class="panel-heading">
+        <h2 tabindex="-1" id="session-heading"></h2>
+        <button id="close-sessions" type="button" aria-label="세션 목록 닫기">닫기</button>
+      </div>
+      <div id="session-content"></div>
+    </div>
+  </section>
+  <nav aria-label="모니터 띠 미리보기">
+    <div class="group" role="group" aria-label="시간대">
+      <button type="button" data-time="dawn" aria-pressed="false">새벽</button>
+      <button type="button" data-time="day" aria-pressed="true">낮</button>
+      <button type="button" data-time="dusk" aria-pressed="false">저녁</button>
+      <button type="button" data-time="night" aria-pressed="false">밤</button>
+      <button type="button" data-time="auto" aria-pressed="false" title="컴퓨터의 현지 시각에 맞춰 조명이 바뀝니다">현재 시각</button>
+    </div>
+    <div class="group" role="group" aria-label="띠 높이">
+      <button type="button" data-size="compact" aria-pressed="true">기본</button>
+      <button type="button" data-size="expanded" aria-pressed="false">펼침</button>
+    </div>
+    <div class="pilot-tools" role="group" aria-label="마법사 조종">
+      <button type="button" id="change-place">고지대 마을로</button>
+      <button type="button" id="pilot-mode" aria-pressed="false">자유 탐방</button>
+      <button type="button" data-flight="ArrowLeft" aria-label="왼쪽 이동">←</button>
+      <button type="button" data-flight="ArrowUp" aria-label="위로 이동">↑</button>
+      <button type="button" data-flight="ArrowDown" aria-label="아래로 이동">↓</button>
+      <button type="button" data-flight="ArrowRight" aria-label="오른쪽 이동">→</button>
+      <button type="button" data-flight="KeyQ">멀리</button>
+      <button type="button" data-flight="KeyE">가까이</button>
+      <button type="button" id="land-mage">착륙</button>
+      <span id="flight-status" aria-live="polite"></span>
+    </div>
+    <span id="pilot-help">WASD·방향키로 이동 · Shift 달리기 · Space 이착륙 · 휠 위로 가까이, 아래로 멀리 · Q/E로도 비행 거리 조절</span>
+    <output aria-label="현재 표시 크기"></output>
+    <a id="original" href="sky-archipelago-day-concept.png" target="_blank" rel="noopener">낮 원화 보기</a>
+  </nav>
+</main>
+<script>
+  const main = document.querySelector("main");
+  const frame = document.querySelector(".frame");
+  const sizes = document.querySelectorAll("button[data-size]");
+  for (const button of sizes) {
+    button.addEventListener("click", () => {
+      main.dataset.size = button.dataset.size;
+      for (const option of sizes) option.setAttribute("aria-pressed", String(option === button));
+    });
+  }
+  new ResizeObserver(() => {
+    document.querySelector("output").textContent = frame.clientWidth + " × " + frame.clientHeight + " px";
+  }).observe(frame);
+</script>
+<script src="sky-archipelago-water.js"></script>
+<script src="sky-archipelago-village.js"></script>
+<script src="sky-archipelago-mage.js"></script>
+<script src="sky-archipelago-spirits.js"></script>
+<script src="sky-archipelago-sessions.js"></script>
+<script src="sky-archipelago-motion.js"></script>
+</html>

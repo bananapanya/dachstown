@@ -2,7 +2,6 @@
 import { readArt } from "../../art";
 import type { Act, Look, Rescue } from "../../theme";
 import drawn from "./art.json";
-import { board } from "./board";
 import { EuropeLand, lane, settle, type EuropeDrawn } from "./land";
 import { EuropeLife } from "./life";
 import { works } from "./works";
@@ -34,7 +33,6 @@ export async function look(): Promise<Look> {
     art,
     works,
     rescue,
-    board,
     acts,
     open() {
       const land = new EuropeLand(art);

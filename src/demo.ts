@@ -8,6 +8,23 @@
 import type { Notice, Path, Place, Session, View } from "./state";
 import { speak, t } from "./tongue";
 
+/** Stand-in for the two native history commands in the browser preview. */
+export function monitorPreview(detail: string, view: View) {
+  const at = Date.now();
+  if (detail === "pc_samples") {
+    const pc = view.pc;
+    if (!pc) return [];
+    return Array.from({length:120}, (_, i) => [at - (119-i)*5000, ...pc.now.map((v,j) =>
+      v === null ? null : Math.max(0, Math.min(j < 3 ? 100 : Infinity, Math.round(v*(1 + .2*Math.sin((119-i)/(5+j)))))))]);
+  }
+  return view.dogs.flatMap(d => {
+    const session = {session:d.id, name:d.name || d.project || (d.codex ? "Codex" : "Claude Code")};
+    const events = (d.notices ?? []).filter(n => n.kind === "done").map(n => ({...session, kind:"done", at:n.at}));
+    if (d.doing === "wait" || d.error) events.push({...session, kind:d.doing === "wait" ? "wait" : "error", at:d.since ?? at});
+    return events;
+  }).sort((a,b) => b.at-a.at);
+}
+
 export function start(receive: (view: View) => void) {
   const query = new URLSearchParams(location.search);
   const number = (name: string, or = 0) => Number(query.get(name) ?? or);
@@ -54,7 +71,6 @@ export function start(receive: (view: View) => void) {
     options: {
       phase: query.get("phase") ? number("phase") : undefined,
       tour: query.get("scene") === "tour",
-      stroll: query.has("stroll"),
       mode: query.get("mode") ?? "bottom",
       depth: query.get("depth") ?? "small",
       transparency: query.get("transparency") ?? "off",

@@ -3,19 +3,20 @@ import { GY, H, Sheet, bellLane, clamp, noise, pen, type Rgb } from "./art";
 import { drawMoon, upperSky, skyMotion, driftingLeaves } from "./atmosphere";
 import { Hazards } from "./disaster";
 import { celebrate, festivalAt, greeting } from "./festival";
-import { boardSize, boardSpace, drawBoard } from "./board";
+import { openBoard, readHistory } from "./board";
 import { addButtons } from "./buttons";
 import { Dogs } from "./dogs";
 import { Doom } from "./doom";
 import { Effects } from "./effects";
 import { Folk } from "./folk";
+import { inside, inspectionCard } from "./inspection";
 import { LANDMARK, type Land, type Plan } from "./land";
 import { setSeason } from "./season";
 import { daylight, lightAt, type Light, type Weather } from "./sky";
 import type { View } from "./state";
 import { eraOf, nextEra, theme, wear, type Frame, type Life, type Theme } from "./theme";
-import { Harbor, loadHarbor } from "./themes/windport";
 import { known, load } from "./themes/load";
+import { openArchipelago } from "./themes/archipelago";
 import { speak, t } from "./tongue";
 import { tourFrame } from "./tour";
 
@@ -30,6 +31,7 @@ const TOWN = 920;
 
 const canvas = document.getElementById("strip") as HTMLCanvasElement;
 const ctx = pen(canvas);
+const showHint = inspectionCard();
 /** 테마를 입을 때 새로 만든다. */
 let land: Land;
 let life: Life;
@@ -41,7 +43,6 @@ let effects: Effects;
 /** 밤에 어두워지는 벌, 닥스가 묻히지 않게 덜 어두워지는 벌, 늘 밝은 벌. */
 let sheet: Sheet, hero: Sheet, glow: Sheet;
 
-let harbor: Harbor | null = null;
 let view: View | null = null;
 let light: Light;
 let weather: Weather = "clear";
@@ -58,8 +59,8 @@ let shown = nowhere;
 let nextFall = 0,
   hitAt = 0;
 
-/** 상태판의 크기. 도트가 작은 화면에서는 글자가 큰 판을 세운다. */
-let board = boardSize(2, 0);
+let board: ReturnType<typeof openBoard> | undefined;
+let overBoard = false;
 
 /** 사진을 찍는 동안. 띠에서도 비치지 않는 하늘을 높게 그린다. */
 let posing = false;
@@ -67,20 +68,17 @@ let posing = false;
 /** 1도트가 물리 픽셀의 정수배가 되게 맞춘다. 배율 125%에서 2.5픽셀이 되면 도트 크기가 들쭉날쭉해진다. */
 function layout() {
   if (!view) return;
-  const windowed = view.options.mode === "window";
-  canvas.toggleAttribute("data-tauri-drag-region", windowed && !aimed);
-  if (harbor) { harbor.resize(view); return; }
   const scale = window.devicePixelRatio;
   const [wide, high] = [window.innerWidth * scale, window.innerHeight * scale];
-  // 확대해도 부두와 상태판 사이에 앞쪽 항로를 확보한다.
   const fit = wide / TOWN;
+  const windowed = view.options.mode === "window";
   land.solid = posing || windowed;
+  canvas.toggleAttribute("data-tauri-drag-region", windowed && !aimed);
   // 창은 마을이 다 들어가는 가장 큰 도트로 그리고 남는 높이는 지형과 하늘에 쓴다. 띠는 사진을 찍는 동안에도
   // 도트를 바꾸지 않는다. 너비가 달라지면 배와 주민이 처음부터 다시 나온다.
   const dot = windowed ? Math.max(1, Math.floor(Math.min(fit, high / H))) : Math.min(view.dot, fit);
   const width = Math.max(1, Math.ceil(wide / dot));
   canvas.width = width;
-  board = boardSize(dot / scale, width);
   const steps = (value: string) => value === "large" ? 2 : value === "medium" ? 1 : 0;
   const spare = Math.max(0, Math.ceil(high / dot) - H);
   // 띠의 하늘과 지형은 따로 고른다. 창에서는 지형을 먼저 펼친 뒤 남는 자리를 하늘로 채운다.
@@ -91,6 +89,8 @@ function layout() {
   composed = -1e9;
   canvas.style.width = `${(width * dot) / scale}px`;
   canvas.style.height = `${(canvas.height * dot) / scale}px`;
+  pointer = townPoint(pointerAt);
+  showHint();
   if (width === land.width && H + ground === land.height) return;
   const sameWidth = width === land.width;
   land.resize(width, H + ground);
@@ -148,7 +148,6 @@ function follow(now: number) {
   const first = shown.points < 0;
   const target = view!.damage;
   let damage = shown.damage;
-  hazards.vortex?.track(land, now, damage, target);
   const approaching = hazards.approaching(now);
   if (first || shown.era === "" || doom.active) {
     damage = target;
@@ -168,7 +167,7 @@ function follow(now: number) {
       nextFall = now + (hazards.fire && damage < 4 ? 1250 : 500);
     }
   }
-  const next = { ...wanted(), damage, ruin: doom.ruin(now, land.width) };
+  const next = { ...wanted(), damage, ruin: doom.ruin(now, land) };
   if ((Object.keys(next) as (keyof Plan)[]).every((k) => next[k] === shown[k])) return;
 
   const before = { plan: shown, standing: land.standing };
@@ -194,7 +193,7 @@ function follow(now: number) {
     } else if (s.up > was.up) {
       effects.add("spark", middle, GY + (s.piece.lane ?? 0) - s.up * s.piece.h, 650, now);
     } else if (s.ruined && s.up < was.up) {
-      if (!was.ruined) hazards.vortex?.lift(was, now);
+      if (!was.ruined) hazards.hurricane?.lift(was, now);
       const foot = GY + (s.piece.lane ?? 0);
       effects.add("debris", middle, foot, 1350, now, 0, s.piece.w, (foot - s.piece.y) * was.up);
       effects.collapse(s.x, s.piece.w, now);
@@ -209,6 +208,8 @@ let tourStart = 0,
 
 /** 마을을 처음부터 다시 연다. 테마를 갈아입거나 전체 순환을 켜고 끌 때다. */
 function reopen() {
+  showHint();
+  board?.resetFrames();
   ({ land, life } = theme.open());
   folk = new Folk();
   dogs = new Dogs();
@@ -233,41 +234,51 @@ function dress(next: Theme) {
 
 /** 마지막으로 받은 마을. 테마의 그림을 읽는 사이에 온 것 중에서는 가장 새것만 쓴다. */
 let latest: View | null = null;
+let islands: ReturnType<typeof openArchipelago> | null = null;
+let skyDrag: HTMLElement | null = null;
 
 // Apply the effect once to the composited scene. Window controls and saved photos stay clear.
 function setTransparency(value: string) {
   const match = /^(all|top)(15|30|40|50|70|100)$/.exec(value);
   const alpha = match ? 1 - Number(match[2]) / 100 : 1;
-  canvas.style.opacity = match?.[1] === "all" ? String(alpha) : "";
+  const surface = islands?.frame ?? canvas;
+  surface.style.opacity = match?.[1] === "all" ? String(alpha) : "";
   const mask = match?.[1] === "top"
     ? `linear-gradient(to bottom, rgba(0,0,0,${alpha}), black 72%)` : "";
-  canvas.style.setProperty("-webkit-mask-image", mask);
-  canvas.style.maskImage = mask;
+  surface.style.setProperty("-webkit-mask-image", mask);
+  surface.style.maskImage = mask;
 }
 
 function receive(next: View) {
-  if (latest?.options.transparency !== next.options.transparency)
-    setTransparency(next.options.transparency);
   latest = next;
   const id = known(next.options.theme);
-  if (id === "windport") {
-    if (harbor) showHarbor(next);
-    else void loadHarbor().then(() => {
-      if (latest !== next) return;
-      harbor = new Harbor(canvas);
+  if (id === "archipelago") {
+    if (!islands) {
+      board?.destroy(); board = undefined; overBoard = false;
       aim(null);
-      tour = null;
-      view = null;
-      showHarbor(next);
-    });
+      showHint();
+      pointerAt = null;
+      view = sourceView = null; tour = null; pointer = null;
+      wake(); canvas.hidden = true;
+      islands = openArchipelago(id => { void tell?.("visit",{id}).catch(console.error); });
+    }
+    speak(next.english);
+    const windowed=next.options.mode === "window";
+    document.body.classList.toggle("sky-window",windowed);
+    if (windowed && !skyDrag) {
+      skyDrag=document.createElement("div"); skyDrag.className="sky-drag";
+      skyDrag.setAttribute("data-tauri-drag-region",""); document.body.insertBefore(skyDrag,canvas);
+    } else if (!windowed) { skyDrag?.remove(); skyDrag=null; }
+    islands.update(next);
+    setTransparency(next.options.transparency);
     return;
   }
-  if (harbor) {
-    harbor = null;
-    aim(null);
-    view = null;
-    if (theme?.id === id) dress(theme);
+  if (islands) {
+    aim(null); islands.close(); islands=null; skyDrag?.remove(); skyDrag=null;
+    document.body.classList.remove("sky-window"); canvas.hidden=false;
+    if (theme?.id === id) reopen();
   }
+  setTransparency(next.options.transparency);
   if (id === theme?.id) show(next);
   else
     void load(id).then((ready) => {
@@ -277,19 +288,15 @@ function receive(next: View) {
     });
 }
 
-function showHarbor(next: View) {
-  const resized = !view || view.options.size !== next.options.size || view.options.mode !== next.options.mode;
-  view = next;
-  harbor!.sync(next.dogs);
-  if (!next.visible) harbor!.rest();
-  if (resized) layout();
-  wake();
-}
-
 function show(next: View) {
   const now = performance.now();
   if (sourceView && Boolean(next.options.tour) !== Boolean(sourceView.options.tour)) reopen();
   sourceView = next;
+  board ??= openBoard({
+    visit: id => { void tell?.("visit", {id}).catch(console.error); },
+    readHistory: detail => readHistory(detail, sourceView!),
+  });
+  board.update(next);
   speak(next.english);
   if (next.options.tour) advanceTour(now);
   else applyView(next);
@@ -315,6 +322,8 @@ function applyView(next: View) {
   const resized = next.dot !== view?.dot || next.options.size !== view?.options.size ||
     next.options.depth !== view?.options.depth || next.options.mode !== view?.options.mode;
   view = next;
+  if (overBoard && !next.options.board) point(pointerAt);
+  if (!next.visible) showHint();
   doom.sync(next.doom, now);
   if (resized) layout();
   const storm = hazards.storm;
@@ -350,8 +359,7 @@ function compose(now: number) {
   composed = now;
 }
 
-function statusBoard() {
-  if (view!.options.board) drawBoard(ctx, board, land.width, shown.era, view!.pc, view!.dogs);
+function tourLabel() {
   if (tour) {
     ctx.save();
     ctx.font = 'bold 10px "Malgun Gothic", sans-serif';
@@ -369,7 +377,7 @@ function statusBoard() {
 
 function frame() {
   const now = performance.now();
-  if (harbor) { aim(harbor.draw(view!, now)); return; }
+  if (hazards.finishStorm(now)) composed = -1e9;
   if (tour && Math.floor((now - tourStart) / 500) !== tourTick) advanceTour(now);
   const dt = Math.min(0.6, (now - last) / 1000);
   last = now;
@@ -381,10 +389,12 @@ function frame() {
   if (now - composed > (options.time === "lunarDay" ? 120 : doom.busy(now) || tour ? 600 : quick ? 3000 : 10_000)) compose(now);
 
   doom.update(land, now, effects);
-  const fleeing = hazards.active || doom.active;
+  const fleeing = hazards.active || hazards.storm || doom.active;
+  const right = land.width;
   const scene: Frame = {
     sessions: view!.dogs,
-    right: Math.max(24, land.width - (options.board ? boardSpace(board) : 0)),
+    right,
+    probe: !posing && !fleeing && !doom.busy(now) && pointer && pointer.x < right ? { ...pointer } : undefined,
     land,
     now,
     dt,
@@ -412,20 +422,22 @@ function frame() {
 
   ctx.clearRect(0, -land.extra, land.width, land.height + land.extra);
   ctx.save();
-  doom.shake(ctx, now);
+  doom.shake(ctx, now, land);
   upperSky(ctx, land, light, weather, now);
   ctx.drawImage(land.canvas, 0, 0);
   drawMoon(ctx, land, light, weather);
   if (!doom.busy(now) && !hazards.storm) skyMotion(ctx, land, light, weather, now, tour?.sky);
   life.floor(ctx, scene);
+  hazards.hurricane?.behind(ctx, land, now, light.dark);
   // 충돌 뒤에는 폐허와 먼지층만 그린다. 통신량과 상관없이 모든 운항을 중단한다.
   if (scene.over) {
-    aim(null);
+    showHint();
+    aim(null, overBoard);
     ctx.drawImage(land.front, 0, 0);
     ctx.drawImage(land.canopy, 0, 0);
     doom.draw(ctx, land, now);
     ctx.restore();
-    statusBoard();
+    tourLabel();
     return;
   }
   machines(now, pc?.cpu ?? 1);
@@ -439,7 +451,7 @@ function frame() {
   life.behind(ctx, scene);
   folk.draw(ctx, sheet, tick, true);
   ctx.drawImage(land.front, 0, 0);
-  if (shown.ruin < 0.5 && shown.points >= 2) cargo(pc?.memory ?? 1);
+  if (shown.ruin < 0.5 && shown.points >= 2) cargo(scene);
   life.among(ctx, scene);
   folk.draw(ctx, sheet, tick, false);
   ctx.drawImage(land.canopy, 0, 0);
@@ -453,10 +465,11 @@ function frame() {
   dogs.draw(ctx, hero, scene, effects);
   if (!doom.busy(now) && !hazards.active) dogs.bubbles(ctx, scene, greeting(event, now), effects, life);
   dogs.point(pointer);
-  aim(dogs.door);
-  if (!posing) dogs.card(ctx, scene);
+  aim(overBoard ? null : dogs.door, overBoard);
+  const dogCard = !posing && dogs.card(ctx, scene);
+  showHint(dogCard ? undefined : scene.probe?.hint, pointerAt);
   ctx.restore();
-  statusBoard();
+  tourLabel();
   if (doom.busy(now)) doom.draw(ctx, land, now);
   else if (hazards.storm) return;
   else if (weather === "rain") rain(now);
@@ -533,15 +546,32 @@ function energy(now: number, gpu: number) {
 }
 
 /** 창고 앞의 짐. 메모리가 찰수록 쌓이고, 넘치면 길까지 흘러나온다. */
-function cargo(memory: number) {
+function cargo(scene: Frame) {
   const [x, sprite] = land.era.cargo;
-  const w = sprite === "crate" ? 6 : 7;
+  const stock = life.stock?.(scene);
+  const w = stock ? stock.image.width + 1 : sprite === "crate" ? 6 : 7;
+  const h = stock ? stock.image.height - 1 : sprite === "crate" ? 5 : 4;
+  const memory = scene.pc?.memory ?? 1;
   const count = [1, 3, 6, 11][memory];
   let placed = 0;
   for (let row = 0; placed < count; row++) {
     const wide = memory === 3 ? 5 - row : 3 - row;
-    for (let i = 0; i < Math.max(1, wide) && placed < count; i++, placed++)
-      sheet.draw(ctx, sprite, i + row, land.x(x) + (i + row / 2) * w, 8 - row * (sprite === "crate" ? 5 : 4));
+    for (let i = 0; i < Math.max(1, wide) && placed < count; i++, placed++) {
+      const left = Math.round(land.x(x) + (i + row / 2) * w), foot = 8 - row * h;
+      if (!stock) {
+        sheet.draw(ctx, sprite, i + row, left, foot);
+        continue;
+      }
+      const top = GY + foot - stock.image.height;
+      ctx.drawImage(stock.image, left, top);
+      if (inside(scene.probe, left, top, w, stock.image.height)) {
+        scene.probe.hint = {
+          title: stock.name,
+          detail: scene.pc ? t("창고 · 메모리 ", "Warehouse · Memory ") + scene.pc.now[1] + "%" : t("창고", "Warehouse"),
+          sample: stock.image,
+        };
+      }
+    }
   }
 }
 
@@ -625,38 +655,46 @@ function fireflies() {
 
 /** 마우스가 있는 자리(도트). 닥스가 걸어와 마우스 밑에 설 수도 있어 기억해 둔다. */
 let pointer: { x: number; y: number } | null = null;
+let pointerAt: [number, number] | null = null;
+
+function townPoint(at: [number, number] | null) {
+  if (!at) return null;
+  const box = canvas.getBoundingClientRect();
+  const dot = box.width / canvas.width;
+  return { x: (at[0] - box.left) / dot, y: (at[1] - box.top) / dot - land.extra };
+}
 
 /** `at`은 화면 왼쪽 위에서 잰 CSS 픽셀이다. */
 function point(at: [number, number] | null) {
-  if (harbor) { harbor.point(at); return; }
+  if (islands) { aim(null,islands.interactive(at)); return; }
   if (!view || !dogs) return;
-  const box = canvas.getBoundingClientRect();
-  const dot = box.width / canvas.width;
-  pointer = at && { x: (at[0] - box.left) / dot, y: (at[1] - box.top) / dot - land.extra };
+  pointerAt = at;
+  overBoard = Boolean(at && document.elementFromPoint(...at)?.closest(".town-monitor"));
+  pointer = overBoard ? null : townPoint(at);
+  if (!pointer) showHint();
   if (dogs.point(pointer)) wake();
-  aim(dogs.door);
+  aim(overBoard ? null : dogs.door, overBoard);
 }
 
 /** 앱의 명령(`door.rs`). 브라우저 미리보기에는 열 세션이 없다. */
-let tell: ((command: "aim" | "visit", args: { id: string | null }) => Promise<unknown>) | undefined;
+let tell: ((command: "aim" | "visit", args: { id: string | null; interactive?: boolean }) => Promise<unknown>) | undefined;
 let aimed: string | null = null;
+let sceneControl = false;
 
 /** 누르면 열리는 닥스 위에서만 클릭을 받는다. 그동안은 창도 끌리지 않는다. */
-function aim(id: string | null) {
-  if (id === aimed) return;
+function aim(id: string | null, interactive=false) {
+  if (id === aimed && interactive === sceneControl) return;
+  sceneControl=interactive;
   aimed = id;
   canvas.style.cursor = id ? "pointer" : "";
   canvas.toggleAttribute("data-tauri-drag-region", !id && view?.options.mode === "window");
-  void tell?.("aim", { id });
+  void tell?.("aim", { id, interactive });
 }
 
 /** 지금 마을을 PNG로 만든다. 한 번에 그리고 되돌려 화면에는 티가 나지 않는다. */
 function photo(): Promise<Blob | null> {
+  if (islands) return islands.photo();
   if (!view) return Promise.resolve(null);
-  if (harbor) {
-    frame();
-    return new Promise((done) => canvas.toBlob(done, "image/png"));
-  }
   posing = true;
   layout();
   frame();
@@ -673,7 +711,6 @@ function photo(): Promise<Blob | null> {
 }
 
 function frameInterval(now: number, view: View) {
-  if (harbor) return MOTION_MS;
   const pace = life.pace(shown.points);
   const lively =
     (pace === "busy" && !hazards.storm) ||
@@ -696,6 +733,7 @@ function paint(stamp: number) {
   if (stamp + 1 >= nextFrameAt) {
     frame();
     const interval = frameInterval(stamp, view);
+    board?.recordFrame(stamp, canvas.width, canvas.height, interval);
     // 그리는 데 걸린 시간이 쌓이지 않게 화면 갱신 시각에 맞춘다. 밀린 장면은 건너뛴다.
     nextFrameAt = (nextFrameAt && stamp - nextFrameAt < interval ? nextFrameAt : stamp) + interval;
     if (interval > MOTION_MS) {
@@ -721,20 +759,14 @@ function wake() {
 }
 
 // 띠에는 마우스가 닿지 않아 `pointer.rs`가 대신 알려 준다.
-canvas.addEventListener("pointermove", (event) => point([event.clientX, event.clientY]));
-canvas.addEventListener("pointerleave", () => point(null));
+document.addEventListener("pointermove", (event) => point([event.clientX, event.clientY]));
+document.documentElement.addEventListener("pointerleave", () => point(null));
 canvas.addEventListener("click", (event) => {
   // 띠가 자리를 전해 듣기 전에 눌렀을 수 있다.
   point([event.clientX, event.clientY]);
-  if (aimed) void tell?.("visit", { id: aimed });
+  if (aimed) void tell?.("visit", { id: aimed }).catch(console.error);
 });
 canvas.addEventListener("contextmenu", (event) => event.preventDefault());
-
-for (const type of ["keydown", "keyup"] as const)
-  window.addEventListener(type, event => {
-    if (harbor?.key(event.code, type === "keydown")) event.preventDefault();
-  });
-window.addEventListener("blur", () => harbor?.rest());
 
 window.addEventListener("resize", () => {
   layout();

@@ -129,6 +129,25 @@ class Model:
             self.rect(mid-2,y-wall-4,5,5,plaster)
             self.window(mid-1,y-wall-2,3,2)
             self.roof(mid-3,y-wall-4,7,2,4,p,True)
+        if style == 'village':
+            # Eaves of bundled straw hang past the wattle wall.
+            for i in range(1,w,3):
+                self.rect(x+i,y-wall+1,2,1+(i%2),p[2])
+            for j in range(3,wall-2,3):
+                self.rect(x+2,y-j,min(3,w//4),1,'bb9062')
+        if style == 'medieval' and w >= 13:
+            # A street-facing timber gable projects in front of the long roof.
+            span = min(13,w-3)
+            g = x+2
+            eave = y-wall+3
+            peak = eave-span//2-2
+            self.poly([(g,eave),(g+span//2,peak),(g+span,eave)],plaster)
+            self.line(g,eave,g+span//2,peak,beam)
+            self.line(g+span//2,peak,g+span,eave,beam)
+            self.rect(g+span//2,peak+1,1,eave-peak,beam)
+            self.rect(g,eave,span+1,2,beam)
+            self.rect(g+3,eave-2,2,2,INK,'ffce85')
+            self.rect(g+span-4,eave-2,2,2,INK,'ffce85')
         if chimney: self.stack(x+w-3,y-wall-2,max(4,r-4))
 
     def keep(self,x,y,total,h,p,spire=True):
@@ -148,22 +167,21 @@ class Model:
                 self.rect(x+i,y-h+1,2,4,'e3d4ba')
                 self.rect(x+i,y-h+1,2,1,BONE)
 
-    def court(self,royal):
+    def fortress(self):
         w,h = self.w,self.h
-        p = BLUE if royal else RED
+        p = SLATE
         mid = w//2
-        # Rear keep, flanking galleries, projecting gatehouse and corner turrets.
-        self.keep(mid-15,-6,28,h-12,p)
+        # Square donjon behind the curtain wall; a pair of low conical gate towers.
+        self.keep(mid-15,-6,28,h-10,p,False)
         self.flag(mid-2,1-h,'e33836')
-        for a in (12,w-35): self.keep(a,-5,21,h-16,p,royal)
-        self.box(6,0,w-20,18,9,'ffebce' if royal else 'c8b8a7','877785','dac9ac')
-        if royal: self.roof(4,-17,w-16,8,9,BLUE)
-        else:
-            for i in range(6,w-16,5): self.box(i,-17,3,4,2,'ecdec1','857682',BONE)
+        for a in (12,w-35): self.keep(a,-5,21,h-16,p,False)
+        self.box(6,0,w-20,18,9,'c8b8a7','877785','dac9ac')
+        for i in range(6,w-16,5): self.box(i,-17,3,4,2,'ecdec1','857682',BONE)
         for i in range(9,w-17,6):
-            self.window(i,-5,3,6)
-            if royal: self.window(i,-13,3,3)
-        self.box(mid-12,0,20,24,6,'ffedcf' if royal else 'b9a795','766776','e5c7a0')
+            self.rect(i,-12,1,5,'534851')
+            self.rect(i-1,-11,3,1,'534851')
+            self.rect(i+1,-4,3,1,'ac9a91')
+        self.box(mid-12,0,20,24,6,'b9a795','766776','e5c7a0')
         self.roof(mid-13,-23,22,6,10,p)
         self.rect(mid-8,-10,12,11,INK)
         self.rect(mid-6,-12,8,3,INK)
@@ -173,6 +191,105 @@ class Model:
         for a in (mid-15,mid+9):
             self.rect(a,-15,4,10,'ab2c39')
             self.rect(a+1,-13,2,4,GOLD)
+
+    def arcade(self,x,y,span,height):
+        # Recessed arches, projecting springers and sunlit column faces.
+        for a in range(x,x+span-5,7):
+            self.rect(a,y-height+2,5,height-2,'544e59')
+            self.rect(a+1,y-height+1,3,1,'665b60')
+            self.rect(a+1,y-height+3,2,height-4,'87715e','d59455')
+            self.rect(a-1,y-height+2,1,height-2,'f6dbad')
+            self.rect(a-2,y-height+2,3,1,'fae4bd')
+
+    def cupola(self,cx,y,r,h):
+        for j in range(h):
+            half = max(1,round(r*(1-(j/h)**2)**0.5))
+            self.rect(cx-half,y-j,2*half+1,1,TEAL[1])
+            self.rect(cx+half//3,y-j,half-half//3+1,1,TEAL[2])
+            for u in (-half,-half//2,half//2,half):
+                self.rect(cx+u,y-j,1,1,TEAL[0] if u<0 else TEAL[3])
+        self.rect(cx-r-1,y+1,2*r+3,2,TEAL[3])
+        self.rect(cx-2,y-h-3,5,4,'e5c99a')
+        self.rect(cx,y-h-3,1,3,INK,'ffc35f')
+        self.rect(cx-2,y-h-4,5,1,TEAL[2])
+        self.rect(cx,y-h-6,1,3,GOLD)
+
+    def palace(self):
+        w,h = self.w,self.h
+        cx = w//2
+        for left in (1,w-22):
+            self.box(left,-2,15,23,5,'efd6af','9c7d75','dcc396')
+            self.roof(left-1,-24,17,4,7,SLATE)
+            for x in (left+3,left+9): self.window(x,-12,2,6)
+        self.box(4,0,w-14,18,7,'e7c998','8c7480','ebd3aa')
+        self.roof(3,-17,w-13,6,7,SLATE)
+        for x in range(8,w-12,8):
+            self.rect(x-1,-23,5,4,'d6c1a6')
+            self.rect(x,-23,3,3,'42566b','ffd88d')
+            self.window(x,-11,3,4)
+        self.arcade(7,-1,w-16,9)
+        self.box(cx-13,-1,23,24,6,'f7deaf','a3877a','e8c999')
+        self.cupola(cx,-25,12,h-32)
+        self.arcade(cx-9,-2,20,12)
+        self.poly([(cx-13,-14),(cx,-21),(cx+12,-14)],'c0a68b')
+        self.line(cx-13,-14,cx,-21,BONE)
+        self.line(cx,-21,cx+12,-14,BONE)
+        self.rect(cx-2,-18,4,3,GOLD,'ffd783')
+        self.rect(cx-12,-1,24,1,BONE)
+
+    def abbey(self):
+        w,h = self.w,self.h
+        self.box(11,0,w-18,18,6,'d8c4a1','877b79','f3dfbc')
+        self.roof(10,-17,w-17,6,9,SLATE)
+        for x in range(16,w-7,6):
+            self.rect(x,-10,3,7,INK)
+            self.rect(x+1,-12,1,9,'7799b0','ecc279')
+            self.box(x+4,0,2,12,2,'e7d5b4','988d83','ffe6bd')
+        self.keep(0,0,16,h-2,TEAL)
+        self.rect(5,-19,2,6,INK)
+        self.rect(9,-19,2,6,INK)
+        self.poly([(15,-1),(15,-16),(23,-26),(32,-16),(32,-1)],'e6d8b7')
+        self.line(14,-16,23,-27,SLATE[3])
+        self.line(23,-27,33,-16,SLATE[2])
+        for j,span in enumerate((3,5,7,7,7,5,3)):
+            self.rect(23-span//2,-21+j,span,1,'567385','f0ac61')
+        self.rect(23,-21,1,7,'c3ac95')
+        self.rect(20,-18,7,1,'c3ac95')
+        self.rect(20,-9,6,10,INK)
+        self.rect(21,-11,4,3,INK)
+        self.rect(22,-12,2,1,INK)
+
+    def library(self):
+        w,h = self.w,self.h
+        self.box(2,0,w-10,h-12,7,'e1cba9','8d8490','ebd8c0')
+        self.roof(0,12-h,w-8,7,7,BLUE)
+        for x in range(5,w-10,7): self.window(x,-12,3,6)
+        self.arcade(5,-1,w-10,10)
+        cx = (w-5)//2
+        self.poly([(cx-12,-12),(cx,-22),(cx+12,-12)],'ead4ae')
+        self.line(cx-12,-12,cx,-22,BONE)
+        self.line(cx,-22,cx+12,-12,'9f8f88')
+        for x in range(cx-10,cx+11,5):
+            self.rect(x,-11,2,10,BONE)
+            self.rect(x-1,-12,4,2,'f3d6a9')
+        self.rect(cx-12,-1,25,2,'bda991')
+
+    def campus(self,future):
+        w,h = self.w,self.h
+        self.box(1,-4,w-10,13,8,'dfdacc','657481','94b6bd')
+        glass = '529895' if future else '548495'
+        for x in range(4,w-11,5): self.rect(x,-14,4,8,glass,'addcd3')
+        if future:
+            self.cupola(w//2-3,-17,12,max(4,h-24))
+            for x in (1,w-18):
+                self.box(x,-1,11,9,5,'dae6dc','718696','57917d')
+                for dx in (1,4,7): self.rect(x+dx,-11,3,2,'65966b')
+        else:
+            self.box(3,-16,12,h-18,5,'b39980','7e7371','d6cfb5')
+            for x in (5,9,13): self.rect(x,3-h,1,9,'576877','ebb87b')
+            self.slab(15,-18,w-22,5,'50797c')
+        self.slab(0,-3,w-9,6,'a7b3b4')
+        self.rect(3,-1,w-12,1,'ede5ce')
 
     def highrise(self,x,y,total,h,mode):
         d = max(4,total//3)
@@ -262,6 +379,14 @@ class Model:
         self.line(mid,3-h,w-1-mid,1-h,p[0])
         self.line(0,0,mid,3-h,p[0])
         self.line(mid,3-h,mid*2,0,p[3])
+        # Joined hides, pegged hem and projecting ridge poles.
+        self.line(mid+1,4-h,w-5,-2,p[2])
+        self.line(mid+2,4-h,w-4,-2,p[0])
+        for j in range(3,h-5,4):
+            i = mid+2+j*(w-mid-6)//max(1,h-5)
+            self.rect(i,4-h+j,2,1,p[3])
+        self.line(0,-1,mid+1,1-h,WOOD)
+        self.rect(w-3,-3,1,3,WOOD)
         self.poly([(mid-3,0),(mid,6-h),(mid+2,0)],INK)
         self.rect(mid-1,-2,2,3,'8d4730','ff8833')
         for i in range(mid*2,w,3): self.rect(i,-3-(i-mid*2)//3,1,2,p[0])
@@ -303,6 +428,13 @@ class Model:
         r(0,-1,span,1,'6a3934')
         x=span//2
         if station:
+            # The train shed has a continuous barrel-vaulted glass roof behind the clock.
+            for start,bay in [(1,x-9),(x+13,span-x-13)]:
+                for i in range(bay):
+                    crown = round(8*(1-((i+.5)*2/bay-1)**2)**.5)
+                    self.rect(start+i,-20-crown,1,crown+1,'7dabad' if i%5 else '37505b')
+                    self.rect(start+i,-21-crown,1,1,'d1d7bf')
+                self.rect(start,-20,bay,2,'546c71')
             self.box(x-8,0,17,36,5,'b35639','703441','344052')
             self.roof(x-9,-36,19,5,9,TEAL,True)
             for j,b in enumerate([2,4,5,5,5,5,5,4,2]):
@@ -348,15 +480,29 @@ class Model:
             if era=='camp': self.shelter(SLATE)
             else: self.canopy(0,0,w,h,TEAL)
             for i in (1,7,14): self.box(i,0,5,4 if i!=7 else 7,3, HAY[2],WOOD,HAY[0])
-        elif n in ('needle','elevator'):
+        elif n=='needle':
             for j in range(h-3):
                 r = max(1,int((1-j/h)**4*(w//2-1)))
                 self.rect(w//2-r,-j,2*r,1,'b7c9dc')
                 self.rect(w//2,-j,r,1,'455167')
-            for j in ([15,31,40] if future else [32]):
-                self.box(0,-j,w-5,6,5,'4896ad','354057','cbecf0')
-                self.rect(1,-j-2,w-6,1,'6feaff','7affff')
-            self.rect(w//2,1-h,1,5,'ff6041','ff4435')
+            for j,span in enumerate((7,11,15,15,13,9)):
+                self.rect((w-span)//2,-34+j,span,1,['b5cac9','e0e4d6','45566a','548797','344558','a5b6b9'][j])
+            for x in (3,6,9,12): self.rect(x,-31,1,1,'d3e7dc','ffce85')
+            self.rect(w//2,1-h,1,10,'e8e6d7')
+            self.rect(w//2,1-h,1,2,'df644d','ff8455')
+        elif n=='elevator':
+            cx = w//2
+            for side in (-1,1):
+                self.poly([(cx+side*10,0),(cx+side*5,-12),(cx+side*2,3-h),(cx+side*7,-13),(cx+side*12,0)],'607a8a')
+                self.line(cx+side*10,0,cx+side*2,3-h,'d1e0d7')
+            self.rect(cx-1,1-h,1,h-3,'448d95')
+            self.rect(cx+1,1-h,1,h-3,'a9deda')
+            for y in (-12,-34):
+                self.box(cx-5,y,8,3,3,'50767b','38475f','c8dfd7')
+                self.rect(cx-4,y-1,6,1,'90cfcb','b4eddd')
+            self.box(cx-6,-1,11,6,3,'7f9699','4c6176','d8e1d9')
+            self.rect(cx-2,-5,4,5,'325a6c','a2ddd9')
+            self.rect(cx-2,1-h,5,2,'ddbd87','ffe6a6')
         elif n.startswith('dome'):
             self.box(0,0,w-6,5,6,'c2eff6','6581af','5fceba')
             for j in range(h-5):
@@ -377,8 +523,8 @@ class Model:
             for a in (40,54): self.box(a,-9,3,11,3,'eb784f',RED[3],GOLD)
         elif n.startswith('tent'):
             self.shelter(self.rng.choice([HAY,RED,SLATE]))
-        elif n in ('palace','castle'):
-            self.court(n=='palace')
+        elif n=='palace': self.palace()
+        elif n=='castle': self.fortress()
         elif n=='lighthouse':
             self.beacon(era)
         elif n.startswith(('stall','stop')):
@@ -392,8 +538,9 @@ class Model:
         elif n=='twin':
             for i in (0,18): self.highrise(i,0,15,h,'future')
             self.box(9,-18,14,4,4,'92dce8','6686ac','f4fffd')
-        elif n in ('abbey','university','library','campus'):
-            self.pavilion(RED if n in ('abbey','university') else TEAL)
+        elif n=='abbey': self.abbey()
+        elif n=='library': self.library()
+        elif n in ('university','campus'): self.campus(future)
         elif n in ('clock','tower1','tower2','watch','windmill'):
             self.keep(0,0,w,h,BLUE if n=='clock' else RED,n!='watch')
             if n=='clock':

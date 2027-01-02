@@ -4,6 +4,8 @@ import { Kind, Land, NEAR, SEA, smooth, type Plan, type Standing } from "../../l
 import { season } from "../../season";
 import { theme } from "../../theme";
 import { drawBorough } from "./borough";
+import { hillside } from "./hillside";
+import { portEquipment } from "./freight";
 import { sea, paving as stonePaving, pavement, dirt as trail, type Painter } from "./style";
 import { square } from "./square";
 import { coastExtension, squareX, stream, streets, trails, walk } from "./valley";
@@ -50,12 +52,15 @@ export class EuropeLand extends Land<Art & Scenery> {
     return this.ruin < 0.5 && (this.streets.square !== "camp" || this.standing.length >= 3);
   }
 
+  port = portEquipment(0, 0);
+
   protected beach() {
     return 727 + this.gap;
   }
 
   protected paint(plan: Plan, layers: Standing[]) {
     const { mountain } = this.art;
+    this.port = portEquipment(theme.eras.findIndex((age) => age.id === plan.era), plan.points);
     this.snowCaps = season === "winter";
     this.streets = streets(plan.era, (name) => this.standing.some((s) => s.piece.name === name));
     this.paths = trails(this.shore, this.streets.district);
@@ -67,6 +72,7 @@ export class EuropeLand extends Land<Art & Scenery> {
     this.blit(mountain, mountain.x);
     this.ground(plan.era, plan.points);
     this.uplands();
+    hillside((x, y, c, depth) => this.put(x, y, c, depth), this.x(350), this.port.tier, plan.ruin >= 0.45, this.snowCaps);
     this.trees(plan.era);
     this.yard(plan.era);
     this.foothills();
@@ -120,9 +126,36 @@ export class EuropeLand extends Land<Art & Scenery> {
     const end = 640 + this.gap;
     const mist = rgb("d9e8ef");
     const [far, hill] = this.art.ridges;
+    // 봉우리마다 햇빛 받는 사면, 눈이 남은 골, 그늘진 암벽을 한 실루엣에 잇는다.
+    const peaks = [
+      [0.04, 49, 0.38, 0.24], [0.16, 54, 0.48, 0.33], [0.23, 47, 0.37, 0.24],
+      [0.39, 44, 0.31, 0.40], [0.48, 51, 0.47, 0.31], [0.53, 46, 0.43, 0.35],
+      [0.69, 36, 0.26, 0.27], [0.80, 32, 0.4, 0.22], [0.90, 21, 0.26, 0.25],
+    ];
+    const [sun, face, rock, shade, snow, blueSnow] = ["c4c8bb", "a4b4b8", "879aab", "72889c", "f0f0df", "c4d6de"].map(rgb);
+    const snowline = season === "winter" ? 30 : season === "spring" ? 36 : 41;
+    for (let x = 0; x < this.shore + 55; x++) {
+      let summit = 0, height = 0, dx = 0;
+      for (const [position, top, left, right] of peaks) {
+        const run = x - position * this.shore;
+        const h = top - Math.abs(run) * (run < 0 ? left : right);
+        if (h > height) { height = h; summit = top; dx = run; }
+      }
+      height = Math.round(height + 1.7 * Math.sin(x / 6) + 0.7 * Math.sin(x / 2.5));
+      for (let z = height; z > 5; z--) {
+        const down = height - z;
+        const drop = Math.max(1, summit - z);
+        const facet = (dx + Math.sin(z * 0.47 + x / 25)) / drop;
+        const lit = facet < -0.66 || (facet > 0.15 && facet < 0.73);
+        const gully = Math.abs(facet + 0.47) < 0.19 || Math.abs(facet - 1.24) < 0.13;
+        const ledge = (Math.floor(x * 0.34) + z) % 9 === 0 && down > 2;
+        const snowy = z > snowline && down < 2 + (z - snowline) * (lit ? 0.68 : 0.31) || gully && z > snowline - 7;
+        const c = snowy ? (lit ? snow : blueSnow) : lit ? (ledge || facet < -1.5 ? sun : face) : ledge || facet > 1.4 ? rock : shade;
+        this.put(x, GY - z, c, Kind.Far);
+      }
+    }
     const ranges = [
-      { ...far, base: 35, amp: 10, scale: 71, phase: far.phase.map((v) => v + 2), color: "bcd2e4", lit: "cbdeeb" },
-      { ...far, base: 27 },
+      { ...far, base: 23 },
       { ...hill, base: 19 },
     ];
     for (const { base, amp, scale, phase, color, lit } of ranges) {
@@ -152,6 +185,25 @@ export class EuropeLand extends Land<Art & Scenery> {
     for (let y = GY - SEA; y < GY; y++)
       for (let x = Math.floor(this.shore - 20); x < this.width; x++)
         this.put(x, y, y === GY - SEA ? line : noise(x >> 1, y, 415) < 0.12 ? spark : far, 1);
+    // 해협 건너 석회암 곶. 층리와 반사가 앞바다의 수평선에서 만난다.
+    const [grass, heath, chalk, ledge, shadow] = ["879f89", "a3b197", "d9d2bc", "b6b8b0", "91a7aa"].map(rgb);
+    const tide = GY - SEA;
+    const headland = (x: number, span: number, rise: number) => {
+      for (let i = 0; i < span; i++) {
+        const u = i / span;
+        const top = Math.floor(rise * Math.sin(Math.PI * u) ** 0.65 * (0.68 + 0.32 * Math.cos(u * 9)) + noise(i >> 2, 1, 863));
+        for (let h = 0; h < top; h++) {
+          const edge = top - h;
+          const split = Math.floor(i + h * 0.5) % 17 < 3;
+          const c = edge < 3 ? (edge === 1 ? heath : grass) : split || h < 2 ? shadow : (h + (i >> 4)) % 5 === 1 ? ledge : chalk;
+          this.put(x + i, tide - h - 1, c, Kind.Far);
+        }
+        if (top > 2 && (i >> 2) % 4 !== 1) this.put(x + i, tide, chalk, Kind.Far);
+      }
+    };
+    headland(this.shore + 99, 78, 11);
+    headland(this.shore + 181, 15, 7);
+    headland(this.shore + 202, 8, 5);
   }
 
   /** 마을 뒤로 물러나는 들판. 작은 나무와 집이 흩어져 있다. */
@@ -822,10 +874,12 @@ export class EuropeLand extends Land<Art & Scenery> {
     this.grove(grove);
     // 침엽수를 개울을 따라 겹쳐 심고 능선 사이로 물길을 남긴다.
     for (const path of this.paths) {
-      for (let x = 2; x < (id === "camp" ? this.shore - 56 : 130); x += 6) {
-        const y = path.foot(x) - 6 - Math.floor(noise(x, 1, 754) * 5);
+      for (let slot = 2; slot < (id === "camp" ? this.shore - 56 : 130); slot += 6) {
+        const x = slot + Math.floor(noise(slot, path.right, 753) * 5);
+        const y = path.foot(x) - 5 - Math.floor(noise(x, 1, 754) * 14);
+        const density = 0.4 + 0.38 * Math.cos(x / 32 + (path === lower ? 2 : 0));
         if (this.mill && path === lower && x > 80 && x < 132) continue;
-        if (Math.abs(x - stream(y)) < 23 || noise(x, y, 750) > 0.72) continue;
+        if (Math.abs(x - stream(y)) < 23 || noise(x, y, 750) > density) continue;
         if (x > this.coast(y - GY) - 30 || Math.abs(x - aisle(y)) < 36) continue;
         const [sx, sy, w, h, left] = this.art.trees["pine" + Math.floor(noise(x, y, 751) * 4.99)];
         this.blit({ src: [sx, sy], w, h, y: y - h }, x + left, Kind.Canopy);
